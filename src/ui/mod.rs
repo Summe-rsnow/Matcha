@@ -8,7 +8,8 @@ pub use bento::ui::{
     external_link_button, filter_chip, focus_ring, hint_tooltip, icon_action, icon_action_disabled,
     icon_action_spinning_with_tip, icon_action_with_tip, meta_row, modal_dialog, mono_font,
     notice_toast, progress_bar, progress_modal_dialog, radio_option, radio_option_labeled, radius,
-    search_input, search_input_reactive, section_header, segmented_icon, segmented_icon_reactive,
+    search_input, search_input_reactive, search_input_with_submit, section_header, segmented_icon,
+    segmented_icon_reactive,
     segmented_text_group, segmented_text_item, sidebar_nav_item, sidebar_nav_item_reactive,
     status_badge, styled_context_menu, styled_menu, styled_menu_item, styled_menu_item_checked,
     styled_menu_separator, styled_popover, tag_input, text_field, textarea, toggle_switch,
@@ -25,6 +26,74 @@ use crate::store;
 
 pub fn t(key: &'static str) -> &'static str {
     i18n::t(store::locale(), key)
+}
+
+/// Returns the semantic icon SVG markup for Manga vs Light Novel.
+pub fn content_type_icon(ct: ContentType) -> &'static str {
+    match ct {
+        ContentType::Manga => icons::IMAGE,
+        ContentType::Novel => icons::FILE_TEXT,
+    }
+}
+
+/// Compact icon-only badge for media card covers (with tooltip).
+pub fn content_type_badge_icon_only(ct: ContentType) -> impl IntoElement {
+    let tip = move || {
+        SharedString::from(if ct == ContentType::Novel {
+            t("TypeNovel")
+        } else {
+            t("TypeManga")
+        })
+    };
+    view()
+        .w(px(22.0))
+        .h(px(22.0))
+        .rounded(px(6.0))
+        .items_center()
+        .justify_center()
+        .bg(move || color("reader-overlay"))
+        .border_1()
+        .border_color(move || color("reader-overlay-border"))
+        .tooltip(hint_tooltip(tip))
+        .child(icons::svg_icon(content_type_icon(ct), 12.0, move || {
+            color("reader-overlay-foreground")
+        }))
+}
+
+/// Compact icon + text pill badge for headers, details, and list rows.
+pub fn content_type_badge_with_text(ct: ContentType) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .bg(move || theme().accent)
+        .child(icons::svg_icon(content_type_icon(ct), 12.0, move || {
+            theme().accent_foreground
+        }))
+        .child(
+            text(move || {
+                if ct == ContentType::Novel {
+                    t("TypeNovel")
+                } else {
+                    t("TypeManga")
+                }
+            })
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || theme().accent_foreground),
+        )
+}
+
+/// Computes a responsive card width that evenly fills `container_w` without
+/// leaving large empty gaps on the right edge.
+pub fn compute_card_width(container_w: f32) -> f32 {
+    let w = container_w.max(320.0);
+    let gap = 12.0_f32;
+    let cols = ((w + gap) / (168.0 + gap)).floor().max(2.0);
+    ((w - gap * (cols - 1.0)) / cols).clamp(144.0, 224.0)
 }
 
 /// Renders an asynchronously fetched remote cover image with a clean semantic placeholder.
@@ -54,10 +123,24 @@ pub fn remote_cover_image(url: String, fit: ResizeMode) -> impl IntoElement {
     }))
 }
 
-/// Reusable 168×256 work card used across Discover, Category, Rank, and Search grids.
+/// Reusable responsive work card with bookshelf badge, icon-only content-type marker,
+/// and right-click context menu.
 pub fn work_card(work: WorkSummary, rank_badge: Option<usize>) -> impl IntoElement {
+    work_card_sized(work, rank_badge, || 164.0)
+}
+
+/// Responsive variant of [`work_card`] whose width reacts to container layout measurements.
+pub fn work_card_sized(
+    work: WorkSummary,
+    rank_badge: Option<usize>,
+    card_w: impl Fn() -> f32 + Copy + 'static,
+) -> impl IntoElement {
     let ct = work.content_type;
     let pw = work.path_word.clone();
+    let pw_shelf = work.path_word.clone();
+    let pw_menu_open = work.path_word.clone();
+    let pw_menu_check = work.path_word.clone();
+    let work_for_menu = work.clone();
     let title = work.title.clone();
     let cover = work.cover.clone();
     let subtitle = if !work.authors.is_empty() {
@@ -68,9 +151,9 @@ pub fn work_card(work: WorkSummary, rank_badge: Option<usize>) -> impl IntoEleme
         work.last_chapter_name.clone().unwrap_or_default()
     };
 
-    base_button()
+    let card_body = base_button()
         .on_press(move || store::open_detail(ct, pw.clone()))
-        .w(px(164.0))
+        .w(move || px(card_w()))
         .flex_shrink_0()
         .rounded_xl()
         .border_1()
@@ -87,7 +170,7 @@ pub fn work_card(work: WorkSummary, rank_badge: Option<usize>) -> impl IntoEleme
                 .child(
                     view()
                         .w_full()
-                        .h(px(212.0))
+                        .h(move || px((card_w() * 1.32).round()))
                         .relative()
                         .overflow_hidden()
                         .child(remote_cover_image(cover, ResizeMode::Cover))
@@ -124,26 +207,33 @@ pub fn work_card(work: WorkSummary, rank_badge: Option<usize>) -> impl IntoEleme
                                     )
                             },
                         ))
+                        .child(when(
+                            move || store::is_in_bookshelf(ct, &pw_shelf),
+                            || {
+                                view()
+                                    .absolute()
+                                    .top(px(6.0))
+                                    .right(px(6.0))
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(move || theme().primary)
+                                    .tooltip(hint_tooltip(move || {
+                                        SharedString::from(t("BookshelfAdded"))
+                                    }))
+                                    .child(icons::svg_icon(icons::BOOKMARK, 12.0, move || {
+                                        theme().primary_foreground
+                                    }))
+                            },
+                        ))
                         .child(
                             view()
                                 .absolute()
                                 .bottom(px(6.0))
                                 .right(px(6.0))
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded(px(4.0))
-                                .bg(move || color("reader-overlay"))
-                                .child(
-                                    text(move || {
-                                        if ct == ContentType::Novel {
-                                            t("TypeNovel")
-                                        } else {
-                                            t("TypeManga")
-                                        }
-                                    })
-                                    .text_xs()
-                                    .text_color(move || color("reader-overlay-foreground")),
-                                ),
+                                .child(content_type_badge_icon_only(ct)),
                         ),
                 )
                 .child(
@@ -164,5 +254,23 @@ pub fn work_card(work: WorkSummary, rank_badge: Option<usize>) -> impl IntoEleme
                                 .text_color(move || theme().muted_foreground),
                         ),
                 ),
-        )
+        );
+
+    styled_context_menu()
+        .trigger(card_body)
+        .child(styled_menu_item(
+            move || SharedString::from(t("ContextOpenDetail")),
+            move || store::open_detail(ct, pw_menu_open.clone()),
+        ))
+        .child(styled_menu_separator())
+        .child(styled_menu_item(
+            move || {
+                SharedString::from(if store::is_in_bookshelf(ct, &pw_menu_check) {
+                    t("BookshelfRemove")
+                } else {
+                    t("BookshelfAdd")
+                })
+            },
+            move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
+        ))
 }

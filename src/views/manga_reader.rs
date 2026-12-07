@@ -8,12 +8,6 @@ use nsh_core::prelude::IntoElement;
 
 use crate::store::{self, Route};
 
-fn preload_around(pages: &[String], idx: usize) {
-    for url in pages.iter().skip(idx).take(4) {
-        store::request_image(url);
-    }
-}
-
 fn step_page(delta: i32) {
     let pages = store::manga_pages();
     if pages.is_empty() {
@@ -33,14 +27,12 @@ fn step_page(delta: i32) {
         } else {
             let next = cur + step;
             store::set_manga_page_index(next);
-            preload_around(&pages, next);
         }
     } else if cur == 0 {
         store::manga_prev_chapter();
     } else {
         let prev = cur.saturating_sub(step);
         store::set_manga_page_index(prev);
-        preload_around(&pages, prev);
     }
 }
 
@@ -57,11 +49,7 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
         }),
         request_image: Rc::new(store::request_image),
         page: Rc::new(store::manga_page_index),
-        set_page: Rc::new(|idx| {
-            store::set_manga_page_index(idx);
-            let pages = store::manga_pages();
-            preload_around(&pages, idx);
-        }),
+        set_page: Rc::new(store::set_manga_page_index),
         prev_page: Rc::new(|| step_page(-1)),
         next_page: Rc::new(|| step_page(1)),
         mode: Rc::new(|| store::settings().reading_mode),

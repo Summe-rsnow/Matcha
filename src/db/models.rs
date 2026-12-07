@@ -1,12 +1,14 @@
 //! Domain models and `redb` table definitions for Matcha.
 
-pub use bento::shell::ThemeMode;
+pub use bento::shell::{CloseBehavior, ThemeMode};
 use redb::TableDefinition;
 use serde::{Deserialize, Serialize};
 
 use crate::novel::{NovelColumns, NovelPageMode, NovelThemePreset};
 
 pub const BOOKSHELF_TABLE: TableDefinition<&str, &str> = TableDefinition::new("bookshelf");
+pub const SHELF_META_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shelf_meta");
+pub const DOWNLOADS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("downloads");
 pub const HISTORY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("history");
 pub const SETTINGS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("settings");
 
@@ -179,6 +181,49 @@ pub struct BookshelfItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedWorkMeta {
+    pub detail: WorkDetail,
+    pub default_group: String,
+    pub chapters: Vec<ChapterItem>,
+    pub cached_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadStatus {
+    Queued,
+    Downloading,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadTask {
+    pub id: String,
+    pub content_type: ContentType,
+    pub path_word: String,
+    pub work_title: String,
+    pub work_cover: String,
+    pub chapter_id: String,
+    pub chapter_name: String,
+    pub status: DownloadStatus,
+    pub progress: usize,
+    pub total: usize,
+    pub local_dir: String,
+    pub local_files: Vec<String>,
+    pub novel_blocks_path: Option<String>,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl DownloadTask {
+    pub fn task_key(content_type: ContentType, path_word: &str, chapter_id: &str) -> String {
+        format!("{}:{path_word}:{chapter_id}", content_type.key_prefix())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryItem {
     pub content_type: ContentType,
     pub path_word: String,
@@ -203,7 +248,9 @@ pub struct NodeSpeedResult {
 pub struct AppSettings {
     pub language: String,
     pub theme: ThemeMode,
+    pub close_behavior: CloseBehavior,
     pub convert_t2s: bool,
+    pub download_dir: String,
     // Network toolbox
     pub api_host: String,
     pub web_host: String,
@@ -231,7 +278,9 @@ impl Default for AppSettings {
         Self {
             language: "zh-CN".to_owned(),
             theme: ThemeMode::System,
+            close_behavior: CloseBehavior::Ask,
             convert_t2s: true,
+            download_dir: String::new(),
             api_host: "api.copy202601.com".to_owned(),
             web_host: "copy4000.com".to_owned(),
             cdn_region: 1,

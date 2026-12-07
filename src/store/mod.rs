@@ -1,10 +1,11 @@
 //! Centralized reactive store for Matcha (all `Signal`s strictly private).
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use bento::shell::{NoticeCenter, ThemeMode};
+use bento::shell::{open_directory, NoticeCenter, ThemeMode};
 use bento::updater::{check_latest_release, UpdateStatus};
 use bento::{set_bento_locale, AppMeta, BentoLocale};
 use nsh_core::element::ImageSrc;
@@ -13,11 +14,12 @@ use parking_lot::Mutex;
 use redb::Database;
 
 use crate::db::models::{
-    AppSettings, AudienceType, BookshelfItem, ChapterItem, ContentType, FilterOptions, FitMode,
-    HistoryItem, HomeFeed, NodeSpeedResult, PageLayout, PagedWorks, ProxyMode, RankDateType,
-    ReadingMode, WorkDetail,
+    AppSettings, AudienceType, BookshelfItem, CachedWorkMeta, ChapterItem, ContentType,
+    DownloadStatus, DownloadTask, FilterOptions, FitMode, HistoryItem, HomeFeed, NodeSpeedResult,
+    PageLayout, PagedWorks, ProxyMode, RankDateType, ReadingMode, WorkDetail,
 };
 use crate::db::{self, operations};
+use crate::downloader;
 use crate::i18n::{self, Locale};
 use crate::image_loader;
 use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
@@ -30,6 +32,7 @@ pub enum Route {
     Category,
     Rank,
     Bookshelf,
+    Downloads,
     History,
     Search,
     Detail {
@@ -59,6 +62,23 @@ impl PartialEq for DbHandle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShelfFilter {
+    #[default]
+    All,
+    Manga,
+    Novel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadFilter {
+    #[default]
+    All,
+    Active,
+    Completed,
+    Failed,
+}
+
 #[derive(Default, Clone, PartialEq)]
 struct RootOwnerState(Option<Owner>);
 #[derive(Default, Clone, PartialEq)]
@@ -66,7 +86,17 @@ struct RouteState(Route);
 #[derive(Default, Clone, PartialEq)]
 struct PrevRouteState(Route);
 #[derive(Default, Clone, PartialEq)]
+struct PrevContentTypeState(ContentType);
+#[derive(Default, Clone, PartialEq)]
 struct ContentTypeState(ContentType);
+#[derive(Default, Clone, PartialEq)]
+struct ShelfFilterState(ShelfFilter);
+#[derive(Default, Clone, PartialEq)]
+struct DownloadFilterState(DownloadFilter);
+#[derive(Default, Clone, PartialEq)]
+struct DiscoverBannerIdxState(usize);
+#[derive(Default, Clone, PartialEq)]
+struct CatThemesExpandedState(bool);
 #[derive(Default, Clone, PartialEq)]
 struct SettingsState(AppSettings);
 #[derive(Default, Clone, PartialEq)]
@@ -121,11 +151,13 @@ struct SearchWorksState(PagedWorks);
 #[derive(Default, Clone, PartialEq)]
 struct SearchLoadingState(bool);
 
-// Bookshelf & History
+// Bookshelf, Downloads & History
 #[derive(Default, Clone, PartialEq)]
 struct BookshelfState(Vec<BookshelfItem>);
 #[derive(Default, Clone, PartialEq)]
 struct BookshelfCheckingState(bool);
+#[derive(Default, Clone, PartialEq)]
+struct DownloadsState(Vec<DownloadTask>);
 #[derive(Default, Clone, PartialEq)]
 struct HistoryState(Vec<HistoryItem>);
 
@@ -190,8 +222,83 @@ struct SpeedTestRunningState(bool);
 #[derive(Default, Clone, PartialEq)]
 struct ImageCacheState(HashMap<String, ImageSrc>);
 
+const SINGLE_PAGE_PREFETCH_AHEAD: usize = 4;
+const DOUBLE_PAGE_PREFETCH_AHEAD: usize = 8;
+
+#[derive(Default, Clone)]
+struct CategoryCacheEntry {
+    filter_options: FilterOptions,
+    theme: String,
+    region: String,
+    ordering: String,
+    works: PagedWorks,
+}
+
+#[derive(Default, Clone)]
+struct SearchCacheEntry {
+    query: String,
+    works: PagedWorks,
+}
+
+#[derive(Default)]
+struct ContentCache {
+    discover: HashMap<ContentType, HomeFeed>,
+    category: HashMap<ContentType, CategoryCacheEntry>,
+    rank: HashMap<ContentType, PagedWorks>,
+    search: HashMap<ContentType, SearchCacheEntry>,
+}
+
+static CONTENT_CACHE: LazyLock<Mutex<ContentCache>> =
+    LazyLock::new(|| Mutex::new(ContentCache::default()));
+static DISCOVER_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+static CAT_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+static RANK_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+static SEARCH_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+
 static IN_FLIGHT_IMAGES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+static CHAPTER_PAGES_CACHE: LazyLock<Mutex<HashMap<(String, String), Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static IN_FLIGHT_CHAPTER_PAGES: LazyLock<Mutex<HashSet<(String, String)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+static DOWNLOAD_WORKER_RUNNING: AtomicBool = AtomicBool::new(false);
+static DOWNLOAD_CANCEL_FLAGS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<&'static str, f32>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn scroll_offset(key: &'static str) -> f32 {
+    SCROLL_OFFSETS.lock().get(key).copied().unwrap_or(0.0)
+}
+
+pub fn set_scroll_offset(key: &'static str, y: f32) {
+    SCROLL_OFFSETS.lock().insert(key, y.max(0.0));
+}
+
+pub fn shelf_filter() -> ShelfFilter {
+    global::<ShelfFilterState>().get().0
+}
+pub fn set_shelf_filter(f: ShelfFilter) {
+    global::<ShelfFilterState>().set(ShelfFilterState(f));
+}
+pub fn download_filter() -> DownloadFilter {
+    global::<DownloadFilterState>().get().0
+}
+pub fn set_download_filter(f: DownloadFilter) {
+    global::<DownloadFilterState>().set(DownloadFilterState(f));
+}
+pub fn discover_banner_idx() -> usize {
+    global::<DiscoverBannerIdxState>().get().0
+}
+pub fn set_discover_banner_idx(idx: usize) {
+    global::<DiscoverBannerIdxState>().set(DiscoverBannerIdxState(idx));
+}
+pub fn cat_themes_expanded() -> bool {
+    global::<CatThemesExpandedState>().get().0
+}
+pub fn set_cat_themes_expanded(expanded: bool) {
+    global::<CatThemesExpandedState>().set(CatThemesExpandedState(expanded));
+}
 
 fn root_owner() -> Owner {
     global::<RootOwnerState>()
@@ -224,6 +331,14 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             let loc = Locale::from_code(&loaded_settings.language);
             let shelf = operations::get_bookshelf(&database).unwrap_or_default();
             let hist = operations::get_history(&database).unwrap_or_default();
+            let mut dls = operations::get_downloads(&database).unwrap_or_default();
+            for t in &mut dls {
+                if matches!(t.status, DownloadStatus::Downloading | DownloadStatus::Queued) {
+                    t.status = DownloadStatus::Cancelled;
+                    t.error = Some("Interrupted".to_owned());
+                    let _ = operations::upsert_download(&database, t);
+                }
+            }
             let arc = Arc::new(Mutex::new(database));
             batch(|| {
                 global::<DbHandle>().set(DbHandle(Some(arc)));
@@ -231,6 +346,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                 global::<LocaleState>().set(LocaleState(loc));
                 set_bento_locale(BentoLocale::from_code(loc.as_code()));
                 global::<BookshelfState>().set(BookshelfState(shelf));
+                global::<DownloadsState>().set(DownloadsState(dls));
                 global::<HistoryState>().set(HistoryState(hist));
                 global::<ReaderHudState>().set(ReaderHudState(true));
             });
@@ -263,6 +379,17 @@ fn update_settings(f: impl FnOnce(&mut AppSettings)) {
 
 pub fn route() -> Route {
     global::<RouteState>().get().0
+}
+
+/// Returns the underlying top-level tab route (stays on the originating tab while viewing Detail).
+pub fn active_tab_route() -> Route {
+    let cur = global::<RouteState>().get().0;
+    match cur {
+        Route::Detail { .. } | Route::MangaReader { .. } | Route::NovelReader { .. } => {
+            global::<PrevRouteState>().get().0
+        }
+        other => other,
+    }
 }
 pub fn content_type() -> ContentType {
     global::<ContentTypeState>().get().0
@@ -301,6 +428,18 @@ pub fn set_theme_mode(mode: ThemeMode) {
     mode.apply();
 }
 
+pub fn close_behavior() -> crate::db::models::CloseBehavior {
+    global::<SettingsState>().get().0.close_behavior
+}
+
+pub fn close_behavior_untracked() -> crate::db::models::CloseBehavior {
+    global::<SettingsState>().get_untracked().0.close_behavior
+}
+
+pub fn set_close_behavior(behavior: crate::db::models::CloseBehavior) {
+    update_settings(|s| s.close_behavior = behavior);
+}
+
 pub fn set_locale(loc: Locale) {
     global::<LocaleState>().set(LocaleState(loc));
     set_bento_locale(BentoLocale::from_code(loc.as_code()));
@@ -308,24 +447,120 @@ pub fn set_locale(loc: Locale) {
 }
 
 pub fn set_content_type(ct: ContentType) {
-    if global::<ContentTypeState>().get_untracked().0 == ct {
+    let prev_ct = global::<ContentTypeState>().get_untracked().0;
+    if prev_ct == ct {
         return;
     }
-    global::<ContentTypeState>().set(ContentTypeState(ct));
-    match global::<RouteState>().get_untracked().0 {
-        Route::Discover => load_discover(),
-        Route::Category => {
-            batch(|| {
-                global::<CatThemeState>().set(CatThemeState(String::new()));
-                global::<CatRegionState>().set(CatRegionState(String::new()));
-            });
-            load_category_options_and_works();
+
+    // Snapshot current content type's view state before switching
+    {
+        let mut cache = CONTENT_CACHE.lock();
+        if let Some(feed) = global::<DiscoverFeedState>().get_untracked().0 {
+            cache.discover.insert(prev_ct, feed);
         }
-        Route::Rank => load_ranks(false),
+        let prev_opts = global::<FilterOptsState>().get_untracked().0;
+        let prev_cat_works = global::<CatWorksState>().get_untracked().0;
+        if !prev_opts.themes.is_empty() || !prev_cat_works.items.is_empty() {
+            cache.category.insert(
+                prev_ct,
+                CategoryCacheEntry {
+                    filter_options: prev_opts,
+                    theme: global::<CatThemeState>().get_untracked().0,
+                    region: global::<CatRegionState>().get_untracked().0,
+                    ordering: global::<CatOrderingState>().get_untracked().0,
+                    works: prev_cat_works,
+                },
+            );
+        }
+        let prev_rank = global::<RankWorksState>().get_untracked().0;
+        if !prev_rank.items.is_empty() {
+            cache.rank.insert(prev_ct, prev_rank);
+        }
+        let prev_search_q = global::<SearchQueryState>().get_untracked().0;
+        let prev_search_works = global::<SearchWorksState>().get_untracked().0;
+        if !prev_search_works.items.is_empty() {
+            cache.search.insert(
+                prev_ct,
+                SearchCacheEntry {
+                    query: prev_search_q,
+                    works: prev_search_works,
+                },
+            );
+        }
+    }
+
+    // Invalidate any in-flight requests from the previous content type
+    DISCOVER_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+    CAT_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+    RANK_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+    SEARCH_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+
+    // Restore target content type's cached state immediately (or clear so loading shows right away)
+    let cur_query = global::<SearchQueryState>().get_untracked().0;
+    let (cached_discover, cached_cat, cached_rank, cached_search) = {
+        let cache = CONTENT_CACHE.lock();
+        let d = cache.discover.get(&ct).cloned();
+        let c = cache.category.get(&ct).cloned();
+        let r = cache.rank.get(&ct).cloned();
+        let s = cache
+            .search
+            .get(&ct)
+            .filter(|entry| entry.query == cur_query)
+            .map(|entry| entry.works.clone());
+        (d, c, r, s)
+    };
+
+    let has_discover = cached_discover.is_some();
+    let has_cat = cached_cat
+        .as_ref()
+        .is_some_and(|c| !c.filter_options.themes.is_empty());
+    let has_rank = cached_rank.as_ref().is_some_and(|r| !r.items.is_empty());
+    let has_search = cached_search.as_ref().is_some_and(|s| !s.items.is_empty());
+
+    let cat_entry = cached_cat.unwrap_or_else(|| CategoryCacheEntry {
+        ordering: "-popular".to_owned(),
+        ..Default::default()
+    });
+
+    batch(|| {
+        global::<ContentTypeState>().set(ContentTypeState(ct));
+        global::<DiscoverFeedState>().set(DiscoverFeedState(cached_discover));
+        global::<DiscoverErrorState>().set(DiscoverErrorState(None));
+        global::<DiscoverLoadingState>().set(DiscoverLoadingState(false));
+
+        global::<FilterOptsState>().set(FilterOptsState(cat_entry.filter_options));
+        global::<CatThemeState>().set(CatThemeState(cat_entry.theme));
+        global::<CatRegionState>().set(CatRegionState(cat_entry.region));
+        global::<CatOrderingState>().set(CatOrderingState(cat_entry.ordering));
+        global::<CatWorksState>().set(CatWorksState(cat_entry.works));
+        global::<CatLoadingState>().set(CatLoadingState(false));
+
+        global::<RankWorksState>().set(RankWorksState(cached_rank.unwrap_or_default()));
+        global::<RankLoadingState>().set(RankLoadingState(false));
+
+        global::<SearchWorksState>().set(SearchWorksState(cached_search.unwrap_or_default()));
+        global::<SearchLoadingState>().set(SearchLoadingState(false));
+    });
+
+    match global::<RouteState>().get_untracked().0 {
+        Route::Discover => {
+            if !has_discover {
+                load_discover();
+            }
+        }
+        Route::Category => {
+            if !has_cat {
+                load_category_options_and_works();
+            }
+        }
+        Route::Rank => {
+            if !has_rank {
+                load_ranks(false);
+            }
+        }
         Route::Search => {
-            let q = global::<SearchQueryState>().get_untracked().0;
-            if !q.trim().is_empty() {
-                run_search(q, false);
+            if !cur_query.trim().is_empty() && !has_search {
+                run_search(cur_query, false);
             }
         }
         _ => {}
@@ -336,10 +571,20 @@ pub fn navigate(next: Route) {
     let cur = global::<RouteState>().get_untracked().0;
     if matches!(
         cur,
-        Route::Discover | Route::Category | Route::Rank | Route::Bookshelf | Route::History | Route::Search
+        Route::Discover
+            | Route::Category
+            | Route::Rank
+            | Route::Bookshelf
+            | Route::Downloads
+            | Route::History
+            | Route::Search
     ) && matches!(next, Route::Detail { .. })
     {
-        global::<PrevRouteState>().set(PrevRouteState(cur));
+        let cur_ct = global::<ContentTypeState>().get_untracked().0;
+        batch(|| {
+            global::<PrevRouteState>().set(PrevRouteState(cur));
+            global::<PrevContentTypeState>().set(PrevContentTypeState(cur_ct));
+        });
     }
     global::<RouteState>().set(RouteState(next.clone()));
     match next {
@@ -364,6 +609,10 @@ pub fn navigate(next: Route) {
 
 pub fn go_back_from_detail() {
     let prev = global::<PrevRouteState>().get_untracked().0;
+    let prev_ct = global::<PrevContentTypeState>().get_untracked().0;
+    if global::<ContentTypeState>().get_untracked().0 != prev_ct {
+        set_content_type(prev_ct);
+    }
     navigate(prev);
 }
 
@@ -426,13 +675,19 @@ pub fn discover_error() -> Option<String> {
 pub fn load_discover() {
     let ct = global::<ContentTypeState>().get_untracked().0;
     let cfg = global::<SettingsState>().get_untracked().0;
+    let seq = DISCOVER_REQ_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     batch(|| {
         global::<DiscoverLoadingState>().set(DiscoverLoadingState(true));
         global::<DiscoverErrorState>().set(DiscoverErrorState(None));
     });
     spawn_root(async move {
         let res = blocking(move || source::get_home(&cfg, ct)).await;
-        if global::<ContentTypeState>().get_untracked().0 != ct {
+        if let Ok(Ok(ref feed)) = res {
+            CONTENT_CACHE.lock().discover.insert(ct, feed.clone());
+        }
+        if global::<ContentTypeState>().get_untracked().0 != ct
+            || DISCOVER_REQ_SEQ.load(Ordering::Relaxed) != seq
+        {
             return;
         }
         match res {
@@ -490,10 +745,24 @@ pub fn set_cat_ordering(ord: String) {
 pub fn load_category_options_and_works() {
     let ct = global::<ContentTypeState>().get_untracked().0;
     let cfg = global::<SettingsState>().get_untracked().0;
+    let seq = CAT_REQ_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     global::<CatLoadingState>().set(CatLoadingState(true));
     spawn_root(async move {
         let cfg2 = cfg.clone();
         let opts = blocking(move || source::get_filter_options(&cfg2, ct)).await;
+        if let Ok(Ok(ref o)) = opts {
+            let mut cache = CONTENT_CACHE.lock();
+            let entry = cache.category.entry(ct).or_insert_with(|| CategoryCacheEntry {
+                ordering: "-popular".to_owned(),
+                ..Default::default()
+            });
+            entry.filter_options = o.clone();
+        }
+        if global::<ContentTypeState>().get_untracked().0 != ct
+            || CAT_REQ_SEQ.load(Ordering::Relaxed) != seq
+        {
+            return;
+        }
         if let Ok(Ok(o)) = opts {
             global::<FilterOptsState>().set(FilterOptsState(o));
         }
@@ -507,15 +776,27 @@ pub fn load_category_works(append: bool) {
     let theme = global::<CatThemeState>().get_untracked().0;
     let region = global::<CatRegionState>().get_untracked().0;
     let ord = global::<CatOrderingState>().get_untracked().0;
+    let seq = CAT_REQ_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let offset = if append {
         global::<CatWorksState>().get_untracked().0.items.len()
     } else {
         0
     };
+    if !append {
+        global::<CatWorksState>().set(CatWorksState(PagedWorks::default()));
+    }
     global::<CatLoadingState>().set(CatLoadingState(true));
     spawn_root(async move {
-        let res = blocking(move || source::filter_works(&cfg, ct, &theme, &region, &ord, offset, 24)).await;
-        if global::<ContentTypeState>().get_untracked().0 != ct {
+        let theme_c = theme.clone();
+        let region_c = region.clone();
+        let ord_c = ord.clone();
+        let res = blocking(move || {
+            source::filter_works(&cfg, ct, &theme_c, &region_c, &ord_c, offset, 24)
+        })
+        .await;
+        if global::<ContentTypeState>().get_untracked().0 != ct
+            || CAT_REQ_SEQ.load(Ordering::Relaxed) != seq
+        {
             return;
         }
         if let Ok(Ok(mut page)) = res {
@@ -524,6 +805,17 @@ pub fn load_category_works(append: bool) {
                 cur.items.extend(page.items);
                 cur.total = page.total;
                 page = cur;
+            }
+            {
+                let mut cache = CONTENT_CACHE.lock();
+                let entry = cache.category.entry(ct).or_insert_with(|| CategoryCacheEntry {
+                    ordering: "-popular".to_owned(),
+                    ..Default::default()
+                });
+                entry.theme = theme;
+                entry.region = region;
+                entry.ordering = ord;
+                entry.works = page.clone();
             }
             global::<CatWorksState>().set(CatWorksState(page));
         }
@@ -560,15 +852,21 @@ pub fn load_ranks(append: bool) {
     let cfg = global::<SettingsState>().get_untracked().0;
     let d = global::<RankDateState>().get_untracked().0;
     let a = global::<RankAudienceState>().get_untracked().0;
+    let seq = RANK_REQ_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let offset = if append {
         global::<RankWorksState>().get_untracked().0.items.len()
     } else {
         0
     };
+    if !append {
+        global::<RankWorksState>().set(RankWorksState(PagedWorks::default()));
+    }
     global::<RankLoadingState>().set(RankLoadingState(true));
     spawn_root(async move {
         let res = blocking(move || source::get_ranks(&cfg, ct, d, a, offset, 24)).await;
-        if global::<ContentTypeState>().get_untracked().0 != ct {
+        if global::<ContentTypeState>().get_untracked().0 != ct
+            || RANK_REQ_SEQ.load(Ordering::Relaxed) != seq
+        {
             return;
         }
         if let Ok(Ok(mut page)) = res {
@@ -578,6 +876,7 @@ pub fn load_ranks(append: bool) {
                 cur.total = page.total;
                 page = cur;
             }
+            CONTENT_CACHE.lock().rank.insert(ct, page.clone());
             global::<RankWorksState>().set(RankWorksState(page));
         }
         global::<RankLoadingState>().set(RankLoadingState(false));
@@ -611,14 +910,24 @@ pub fn submit_search() {
 pub fn run_search(keyword: String, append: bool) {
     let ct = global::<ContentTypeState>().get_untracked().0;
     let cfg = global::<SettingsState>().get_untracked().0;
+    let seq = SEARCH_REQ_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let offset = if append {
         global::<SearchWorksState>().get_untracked().0.items.len()
     } else {
         0
     };
+    if !append {
+        global::<SearchWorksState>().set(SearchWorksState(PagedWorks::default()));
+    }
     global::<SearchLoadingState>().set(SearchLoadingState(true));
     spawn_root(async move {
-        let res = blocking(move || source::search_works(&cfg, ct, &keyword, offset, 24)).await;
+        let kw_bg = keyword.clone();
+        let res = blocking(move || source::search_works(&cfg, ct, &kw_bg, offset, 24)).await;
+        if global::<ContentTypeState>().get_untracked().0 != ct
+            || SEARCH_REQ_SEQ.load(Ordering::Relaxed) != seq
+        {
+            return;
+        }
         if let Ok(Ok(mut page)) = res {
             if append {
                 let mut cur = global::<SearchWorksState>().get_untracked().0;
@@ -626,6 +935,13 @@ pub fn run_search(keyword: String, append: bool) {
                 cur.total = page.total;
                 page = cur;
             }
+            CONTENT_CACHE.lock().search.insert(
+                ct,
+                SearchCacheEntry {
+                    query: keyword,
+                    works: page.clone(),
+                },
+            );
             global::<SearchWorksState>().set(SearchWorksState(page));
         }
         global::<SearchLoadingState>().set(SearchLoadingState(false));
@@ -660,6 +976,23 @@ fn reload_shelf_and_history() {
     }
 }
 
+fn pin_cover_image(url: String, force_refresh: bool) {
+    if url.trim().is_empty() {
+        return;
+    }
+    let cfg = global::<SettingsState>().get_untracked().0;
+    spawn_root(async move {
+        let u_bg = url.clone();
+        let res =
+            blocking(move || image_loader::cache_cover_to_disk(&cfg, &u_bg, force_refresh)).await;
+        if let Ok(Ok(src)) = res {
+            global::<ImageCacheState>().update(|m| {
+                m.0.insert(url, src);
+            });
+        }
+    });
+}
+
 pub fn toggle_bookshelf_for_detail() {
     let Some(detail) = global::<DetailState>().get_untracked().0 else {
         return;
@@ -669,31 +1002,132 @@ pub fn toggle_bookshelf_for_detail() {
     };
     let loc = locale();
     if is_in_bookshelf(detail.content_type, &detail.path_word) {
-        let _ = operations::remove_bookshelf(&db_arc.lock(), detail.content_type, &detail.path_word);
+        {
+            let g = db_arc.lock();
+            let _ = operations::remove_bookshelf(&g, detail.content_type, &detail.path_word);
+            let _ = operations::remove_shelf_meta(&g, detail.content_type, &detail.path_word);
+        }
+        image_loader::remove_cached_cover(&detail.cover);
         reload_shelf_and_history();
         notices().notify_info(i18n::t(loc, "NoticeRemovedShelf"));
     } else {
+        let cover_url = detail.cover.clone();
+        let default_group = {
+            let cur = global::<DetailGroupState>().get_untracked().0;
+            if cur.is_empty() {
+                detail
+                    .groups
+                    .first()
+                    .map(|g| g.path_word.clone())
+                    .unwrap_or_else(|| "default".to_owned())
+            } else {
+                cur
+            }
+        };
+        let chapters = global::<DetailChaptersState>().get_untracked().0;
+        let now = chrono::Utc::now().to_rfc3339();
         let item = BookshelfItem {
             content_type: detail.content_type,
-            path_word: detail.path_word,
-            title: detail.title,
-            cover: detail.cover,
-            authors: detail.authors.into_iter().map(|a| a.name).collect(),
-            status_display: detail.status_display,
-            last_known_chapter_id: detail.last_chapter_id,
-            last_known_chapter_name: detail.last_chapter_name,
+            path_word: detail.path_word.clone(),
+            title: detail.title.clone(),
+            cover: cover_url.clone(),
+            authors: detail.authors.iter().map(|a| a.name.clone()).collect(),
+            status_display: detail.status_display.clone(),
+            last_known_chapter_id: detail.last_chapter_id.clone(),
+            last_known_chapter_name: detail.last_chapter_name.clone(),
             has_update: false,
-            added_at: chrono::Utc::now().to_rfc3339(),
+            added_at: now.clone(),
         };
-        let _ = operations::upsert_bookshelf(&db_arc.lock(), &item);
+        let meta = CachedWorkMeta {
+            detail,
+            default_group,
+            chapters,
+            cached_at: now,
+        };
+        {
+            let g = db_arc.lock();
+            let _ = operations::upsert_bookshelf(&g, &item);
+            let _ = operations::upsert_shelf_meta(&g, &meta);
+        }
+        pin_cover_image(cover_url, false);
         reload_shelf_and_history();
         notices().notify_ok(i18n::t(loc, "NoticeAddedShelf"));
     }
 }
 
+pub fn toggle_bookshelf_for_summary(work: crate::db::models::WorkSummary) {
+    let Some(db_arc) = current_db() else {
+        return;
+    };
+    let loc = locale();
+    let ct = work.content_type;
+    let pw = work.path_word.clone();
+    if is_in_bookshelf(ct, &pw) {
+        remove_from_bookshelf(ct, pw);
+        notices().notify_info(i18n::t(loc, "NoticeRemovedShelf"));
+        return;
+    }
+    let cover_url = work.cover.clone();
+    let item = BookshelfItem {
+        content_type: ct,
+        path_word: pw.clone(),
+        title: work.title,
+        cover: cover_url.clone(),
+        authors: work.authors,
+        status_display: work.status_display,
+        last_known_chapter_id: work.last_chapter_id,
+        last_known_chapter_name: work.last_chapter_name,
+        has_update: false,
+        added_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let _ = operations::upsert_bookshelf(&db_arc.lock(), &item);
+    pin_cover_image(cover_url, false);
+    reload_shelf_and_history();
+    notices().notify_ok(i18n::t(loc, "NoticeAddedShelf"));
+
+    // Background-cache full detail + chapter list so opening from bookshelf is instant
+    let cfg = global::<SettingsState>().get_untracked().0;
+    spawn_root(async move {
+        let pw_bg = pw.clone();
+        let res = blocking(move || {
+            let detail = source::get_work_detail(&cfg, ct, &pw_bg)?;
+            let default_group = detail
+                .groups
+                .first()
+                .map(|g| g.path_word.clone())
+                .unwrap_or_else(|| "default".to_owned());
+            let chapters =
+                source::get_chapters(&cfg, ct, &pw_bg, &default_group).unwrap_or_default();
+            Ok::<_, String>((detail, default_group, chapters))
+        })
+        .await;
+        if let Ok(Ok((detail, default_group, chapters))) = res {
+            let meta = CachedWorkMeta {
+                detail,
+                default_group,
+                chapters,
+                cached_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let _ = operations::upsert_shelf_meta(&db_arc.lock(), &meta);
+        }
+    });
+}
+
 pub fn remove_from_bookshelf(ct: ContentType, path_word: String) {
+    let old_cover = global::<BookshelfState>().with_untracked(|b| {
+        b.0.iter()
+            .find(|x| x.content_type == ct && x.path_word == path_word)
+            .map(|x| x.cover.clone())
+    });
     if let Some(db_arc) = current_db() {
-        let _ = operations::remove_bookshelf(&db_arc.lock(), ct, &path_word);
+        {
+            let g = db_arc.lock();
+            let _ = operations::remove_bookshelf(&g, ct, &path_word);
+            let _ = operations::remove_shelf_meta(&g, ct, &path_word);
+        }
+        if let Some(cover) = old_cover {
+            image_loader::remove_cached_cover(&cover);
+        }
         reload_shelf_and_history();
     }
 }
@@ -712,25 +1146,75 @@ pub fn check_bookshelf_updates() {
     };
     global::<BookshelfCheckingState>().set(BookshelfCheckingState(true));
     spawn_root(async move {
-        let updated_count = blocking(move || {
+        let (updated_count, refreshed_covers) = blocking(move || {
             let mut found = 0usize;
+            let mut covers: Vec<(String, ImageSrc)> = Vec::new();
             for mut item in items {
-                if let Ok(detail) = source::get_work_detail(&cfg, item.content_type, &item.path_word) {
+                if let Ok(detail) =
+                    source::get_work_detail(&cfg, item.content_type, &item.path_word)
+                {
                     let latest_id = detail.last_chapter_id.clone();
                     if latest_id.is_some() && latest_id != item.last_known_chapter_id {
                         item.has_update = true;
-                        item.last_known_chapter_id = latest_id;
-                        item.last_known_chapter_name = detail.last_chapter_name;
-                        let _ = operations::upsert_bookshelf(&db_arc.lock(), &item);
                         found += 1;
                     }
+                    let old_cover = item.cover.clone();
+                    let cover_changed = !detail.cover.is_empty() && detail.cover != old_cover;
+
+                    item.title = detail.title.clone();
+                    item.cover = detail.cover.clone();
+                    item.authors = detail.authors.iter().map(|a| a.name.clone()).collect();
+                    item.status_display = detail.status_display.clone();
+                    if latest_id.is_some() {
+                        item.last_known_chapter_id = latest_id;
+                        item.last_known_chapter_name = detail.last_chapter_name.clone();
+                    }
+
+                    let default_group = detail
+                        .groups
+                        .first()
+                        .map(|g| g.path_word.clone())
+                        .unwrap_or_else(|| "default".to_owned());
+                    let chapters = source::get_chapters(
+                        &cfg,
+                        item.content_type,
+                        &item.path_word,
+                        &default_group,
+                    )
+                    .unwrap_or_default();
+
+                    if cover_changed && !old_cover.is_empty() {
+                        image_loader::remove_cached_cover(&old_cover);
+                    }
+                    if let Ok(src) =
+                        image_loader::cache_cover_to_disk(&cfg, &item.cover, cover_changed)
+                    {
+                        covers.push((item.cover.clone(), src));
+                    }
+
+                    let meta = CachedWorkMeta {
+                        detail,
+                        default_group,
+                        chapters,
+                        cached_at: chrono::Utc::now().to_rfc3339(),
+                    };
+                    let g = db_arc.lock();
+                    let _ = operations::upsert_bookshelf(&g, &item);
+                    let _ = operations::upsert_shelf_meta(&g, &meta);
                 }
             }
-            found
+            (found, covers)
         })
         .await
-        .unwrap_or(0);
+        .unwrap_or((0, Vec::new()));
 
+        if !refreshed_covers.is_empty() {
+            global::<ImageCacheState>().update(|m| {
+                for (url, src) in refreshed_covers {
+                    m.0.insert(url, src);
+                }
+            });
+        }
         reload_shelf_and_history();
         global::<BookshelfCheckingState>().set(BookshelfCheckingState(false));
         let msg = if locale() == Locale::ZhCn {
@@ -746,6 +1230,436 @@ pub fn check_bookshelf_updates() {
         };
         notices().notify_ok(msg);
     });
+}
+
+// ── Downloads & Offline Reader Support ───────────────────────────────────────
+
+pub fn downloads() -> Vec<DownloadTask> {
+    global::<DownloadsState>().get().0
+}
+
+pub fn active_download_count() -> usize {
+    global::<DownloadsState>().with(|d| {
+        d.0.iter()
+            .filter(|t| matches!(t.status, DownloadStatus::Queued | DownloadStatus::Downloading))
+            .count()
+    })
+}
+
+pub fn is_chapter_downloaded(ct: ContentType, path_word: &str, chapter_id: &str) -> bool {
+    let key = DownloadTask::task_key(ct, path_word, chapter_id);
+    global::<DownloadsState>().with(|d| {
+        d.0.iter()
+            .any(|t| t.id == key && t.status == DownloadStatus::Completed)
+    })
+}
+
+pub fn download_dir_display() -> String {
+    let cfg = global::<SettingsState>().get().0;
+    downloader::resolve_download_dir(&cfg)
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn set_download_dir(dir: String) {
+    let trimmed = dir.trim().to_owned();
+    update_settings(|s| s.download_dir = trimmed);
+    notices().notify_ok(i18n::t(locale(), "NoticeDownloadDirSaved"));
+}
+
+pub fn open_download_root() {
+    let cfg = global::<SettingsState>().get_untracked().0;
+    let dir = downloader::resolve_download_dir(&cfg);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = open_directory(&dir);
+}
+
+pub fn open_download_task_dir(task_id: String) {
+    let dir_opt = global::<DownloadsState>().with_untracked(|d| {
+        d.0.iter()
+            .find(|t| t.id == task_id)
+            .map(|t| t.local_dir.clone())
+    });
+    if let Some(dir) = dir_opt {
+        let p = Path::new(&dir);
+        if p.exists() {
+            let _ = open_directory(p);
+            return;
+        }
+    }
+    open_download_root();
+}
+
+fn reload_downloads() {
+    if let Some(db_arc) = current_db() {
+        let list = operations::get_downloads(&db_arc.lock()).unwrap_or_default();
+        global::<DownloadsState>().set(DownloadsState(list));
+    }
+}
+
+fn save_download_task(task: &DownloadTask) {
+    if let Some(db_arc) = current_db() {
+        let _ = operations::upsert_download(&db_arc.lock(), task);
+    }
+    reload_downloads();
+}
+
+pub fn enqueue_download_chapters(
+    ct: ContentType,
+    path_word: String,
+    work_title: String,
+    work_cover: String,
+    chapters: Vec<ChapterItem>,
+) {
+    if chapters.is_empty() {
+        return;
+    }
+    let Some(db_arc) = current_db() else {
+        return;
+    };
+    let mut added = 0usize;
+    let now = chrono::Utc::now().to_rfc3339();
+    {
+        let g = db_arc.lock();
+        for ch in chapters {
+            let key = DownloadTask::task_key(ct, &path_word, &ch.id);
+            if let Ok(Some(existing)) = operations::get_download(&g, ct, &path_word, &ch.id) {
+                if matches!(
+                    existing.status,
+                    DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Completed
+                ) {
+                    continue;
+                }
+            }
+            let task = DownloadTask {
+                id: key,
+                content_type: ct,
+                path_word: path_word.clone(),
+                work_title: work_title.clone(),
+                work_cover: work_cover.clone(),
+                chapter_id: ch.id,
+                chapter_name: ch.name,
+                status: DownloadStatus::Queued,
+                progress: 0,
+                total: 0,
+                local_dir: String::new(),
+                local_files: Vec::new(),
+                novel_blocks_path: None,
+                error: None,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            };
+            if operations::upsert_download(&g, &task).is_ok() {
+                added += 1;
+            }
+        }
+    }
+    reload_downloads();
+    if added > 0 {
+        let msg = if locale() == Locale::ZhCn {
+            format!("已添加 {added} 个章节到下载队列")
+        } else {
+            format!("Queued {added} chapter(s) for download")
+        };
+        notices().notify_ok(msg);
+        kick_download_worker();
+    } else {
+        notices().notify_info(i18n::t(locale(), "NoticeAlreadyDownloaded"));
+    }
+}
+
+pub fn cancel_download(task_id: String) {
+    if let Some(flag) = DOWNLOAD_CANCEL_FLAGS.lock().get(&task_id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+    if let Some(mut task) = global::<DownloadsState>()
+        .with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
+    {
+        if matches!(task.status, DownloadStatus::Queued | DownloadStatus::Downloading) {
+            task.status = DownloadStatus::Cancelled;
+            task.updated_at = chrono::Utc::now().to_rfc3339();
+            save_download_task(&task);
+        }
+    }
+}
+
+pub fn retry_download(task_id: String) {
+    if let Some(mut task) = global::<DownloadsState>()
+        .with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
+    {
+        task.status = DownloadStatus::Queued;
+        task.progress = 0;
+        task.total = 0;
+        task.error = None;
+        task.updated_at = chrono::Utc::now().to_rfc3339();
+        save_download_task(&task);
+        kick_download_worker();
+    }
+}
+
+pub fn delete_download(task_id: String, delete_files: bool) {
+    cancel_download(task_id.clone());
+    let task_opt = global::<DownloadsState>()
+        .with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned());
+    if delete_files {
+        if let Some(ref task) = task_opt {
+            downloader::delete_task_files(task);
+        }
+    }
+    if let Some(db_arc) = current_db() {
+        let _ = operations::remove_download(&db_arc.lock(), &task_id);
+    }
+    reload_downloads();
+}
+
+pub fn clear_finished_downloads() {
+    let Some(db_arc) = current_db() else {
+        return;
+    };
+    let tasks = global::<DownloadsState>().get_untracked().0;
+    {
+        let g = db_arc.lock();
+        for t in tasks {
+            if matches!(
+                t.status,
+                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
+            ) {
+                let _ = operations::remove_download(&g, &t.id);
+            }
+        }
+    }
+    reload_downloads();
+}
+
+pub fn open_downloaded_task(task: DownloadTask) {
+    let mut chapters: Vec<ChapterItem> = global::<DownloadsState>().with_untracked(|d| {
+        d.0.iter()
+            .filter(|t| {
+                t.content_type == task.content_type
+                    && t.path_word == task.path_word
+                    && t.status == DownloadStatus::Completed
+            })
+            .enumerate()
+            .map(|(idx, t)| ChapterItem {
+                id: t.chapter_id.clone(),
+                name: t.chapter_name.clone(),
+                index: idx as i64,
+                size: t.total as i64,
+                group_path_word: "local".to_owned(),
+                prev_id: None,
+                next_id: None,
+                updated_at: t.updated_at.clone(),
+            })
+            .collect()
+    });
+    if chapters.is_empty() {
+        chapters.push(ChapterItem {
+            id: task.chapter_id.clone(),
+            name: task.chapter_name.clone(),
+            ..Default::default()
+        });
+    }
+    match task.content_type {
+        ContentType::Manga => open_manga_reader(
+            task.path_word,
+            task.work_title,
+            task.work_cover,
+            chapters,
+            task.chapter_id,
+            0,
+        ),
+        ContentType::Novel => open_novel_reader(
+            task.path_word,
+            task.work_title,
+            task.work_cover,
+            chapters,
+            task.chapter_id,
+            0,
+        ),
+    }
+}
+
+fn kick_download_worker() {
+    if DOWNLOAD_WORKER_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    spawn_root(async move {
+        loop {
+            let next_task = global::<DownloadsState>().with_untracked(|d| {
+                d.0.iter()
+                    .find(|t| t.status == DownloadStatus::Queued)
+                    .cloned()
+            });
+            let Some(mut task) = next_task else {
+                DOWNLOAD_WORKER_RUNNING.store(false, Ordering::SeqCst);
+                break;
+            };
+
+            let cancel = Arc::new(AtomicBool::new(false));
+            DOWNLOAD_CANCEL_FLAGS
+                .lock()
+                .insert(task.id.clone(), Arc::clone(&cancel));
+
+            task.status = DownloadStatus::Downloading;
+            task.error = None;
+            task.updated_at = chrono::Utc::now().to_rfc3339();
+            save_download_task(&task);
+
+            let cfg = global::<SettingsState>().get_untracked().0;
+            let result = match task.content_type {
+                ContentType::Manga => run_manga_download_task(&cfg, &mut task, &cancel).await,
+                ContentType::Novel => run_novel_download_task(&cfg, &mut task, &cancel).await,
+            };
+
+            DOWNLOAD_CANCEL_FLAGS.lock().remove(&task.id);
+
+            match result {
+                Ok(()) => {
+                    task.status = DownloadStatus::Completed;
+                    task.error = None;
+                }
+                Err(e) if cancel.load(Ordering::Relaxed) || e == "Cancelled" => {
+                    task.status = DownloadStatus::Cancelled;
+                    task.error = None;
+                }
+                Err(e) => {
+                    task.status = DownloadStatus::Failed;
+                    task.error = Some(e);
+                }
+            }
+            task.updated_at = chrono::Utc::now().to_rfc3339();
+            save_download_task(&task);
+        }
+    });
+}
+
+async fn run_manga_download_task(
+    cfg: &AppSettings,
+    task: &mut DownloadTask,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let cfg_dir = cfg.clone();
+    let title = task.work_title.clone();
+    let cover = task.work_cover.clone();
+    let ch_name = task.chapter_name.clone();
+    let chapter_dir = blocking(move || {
+        downloader::prepare_manga_chapter_dir(&cfg_dir, &title, &cover, &ch_name)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let cfg_pages = cfg.clone();
+    let pw = task.path_word.clone();
+    let cid = task.chapter_id.clone();
+    let page_urls = blocking(move || source::get_manga_chapter_pages(&cfg_pages, &pw, &cid))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    if page_urls.is_empty() {
+        return Err("Chapter contains no images".to_owned());
+    }
+
+    task.local_dir = chapter_dir.to_string_lossy().into_owned();
+    task.total = page_urls.len();
+    task.progress = 0;
+    save_download_task(task);
+
+    let mut local_files = Vec::with_capacity(page_urls.len());
+    for (idx, url) in page_urls.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".to_owned());
+        }
+        let cfg_p = cfg.clone();
+        let dir_p = chapter_dir.clone();
+        let file_path = blocking(move || {
+            downloader::download_single_manga_page(&cfg_p, &dir_p, idx + 1, &url)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        local_files.push(file_path);
+        task.progress = idx + 1;
+        task.updated_at = chrono::Utc::now().to_rfc3339();
+        save_download_task(task);
+    }
+
+    task.local_files = local_files;
+    Ok(())
+}
+
+async fn run_novel_download_task(
+    cfg: &AppSettings,
+    task: &mut DownloadTask,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let cfg_dir = cfg.clone();
+    let title = task.work_title.clone();
+    let cover = task.work_cover.clone();
+    let work_dir = blocking(move || downloader::prepare_novel_work_dir(&cfg_dir, &title, &cover))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let cfg_content = cfg.clone();
+    let pw = task.path_word.clone();
+    let vid = task.chapter_id.clone();
+    let blocks = blocking(move || source::get_novel_volume_content(&cfg_content, &pw, &vid))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let illus_total = blocks
+        .iter()
+        .filter(|b| matches!(b, NovelBlock::Illustration { .. }))
+        .count();
+    task.local_dir = work_dir.to_string_lossy().into_owned();
+    task.total = illus_total + 1;
+    task.progress = 0;
+    save_download_task(task);
+
+    let mut local_blocks = Vec::with_capacity(blocks.len());
+    let mut illus_idx = 0usize;
+    for block in blocks {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".to_owned());
+        }
+        match block {
+            NovelBlock::Illustration { src, char_offset } => {
+                illus_idx += 1;
+                let cfg_i = cfg.clone();
+                let dir_i = work_dir.clone();
+                let vname = task.chapter_name.clone();
+                let url_i = src.clone();
+                let saved = blocking(move || {
+                    downloader::download_novel_illustration(&cfg_i, &dir_i, &vname, illus_idx, &url_i)
+                })
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or(src);
+                local_blocks.push(NovelBlock::Illustration {
+                    src: saved,
+                    char_offset,
+                });
+                task.progress = illus_idx;
+                task.updated_at = chrono::Utc::now().to_rfc3339();
+                save_download_task(task);
+            }
+            other => local_blocks.push(other),
+        }
+    }
+
+    let dir_s = work_dir.clone();
+    let vname_s = task.chapter_name.clone();
+    let (txt_path, blocks_path) =
+        blocking(move || downloader::save_novel_volume_files(&dir_s, &vname_s, &local_blocks))
+            .await
+            .map_err(|e| e.to_string())??;
+
+    task.local_files = vec![txt_path];
+    task.novel_blocks_path = Some(blocks_path);
+    task.progress = task.total;
+    Ok(())
 }
 
 // ── History ──────────────────────────────────────────────────────────────────
@@ -821,17 +1735,37 @@ pub fn detail_error() -> Option<String> {
 }
 
 pub fn open_detail(ct: ContentType, path_word: String) {
-    batch(|| {
-        global::<DetailState>().set(DetailState(None));
-        global::<DetailChaptersState>().set(DetailChaptersState(Vec::new()));
-        global::<DetailErrorState>().set(DetailErrorState(None));
-        global::<DetailLoadingState>().set(DetailLoadingState(true));
-    });
+    let cached_meta = current_db()
+        .and_then(|db_arc| operations::get_shelf_meta(&db_arc.lock(), ct, &path_word).ok())
+        .flatten();
+    let has_cached = cached_meta.is_some();
+
+    if let Some(meta) = cached_meta {
+        let cover = meta.detail.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(meta.detail)));
+            global::<DetailGroupState>().set(DetailGroupState(meta.default_group));
+            global::<DetailChaptersState>().set(DetailChaptersState(meta.chapters));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(false));
+        });
+        request_image(&cover);
+    } else {
+        batch(|| {
+            global::<DetailState>().set(DetailState(None));
+            global::<DetailChaptersState>().set(DetailChaptersState(Vec::new()));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(true));
+        });
+    }
+
     navigate(Route::Detail {
         content_type: ct,
         path_word: path_word.clone(),
     });
+
     let cfg = global::<SettingsState>().get_untracked().0;
+    let db_opt = current_db();
     spawn_root(async move {
         let pw = path_word.clone();
         let cfg2 = cfg.clone();
@@ -842,25 +1776,85 @@ pub fn open_detail(ct: ContentType, path_word: String) {
                 .first()
                 .map(|g| g.path_word.clone())
                 .unwrap_or_else(|| "default".to_owned());
-            let chapters = source::get_chapters(&cfg2, ct, &pw, &default_group).unwrap_or_default();
+            let chapters =
+                source::get_chapters(&cfg2, ct, &pw, &default_group).unwrap_or_default();
             Ok::<_, String>((detail, default_group, chapters))
         })
         .await;
+
+        let still_viewing = matches!(
+            global::<RouteState>().get_untracked().0,
+            Route::Detail {
+                content_type: rct,
+                path_word: ref rpw,
+            } if rct == ct && rpw == &path_word
+        );
+
         match res {
-            Ok(Ok((detail, grp, chs))) => batch(|| {
-                global::<DetailState>().set(DetailState(Some(detail)));
-                global::<DetailGroupState>().set(DetailGroupState(grp));
-                global::<DetailChaptersState>().set(DetailChaptersState(chs));
-                global::<DetailLoadingState>().set(DetailLoadingState(false));
-            }),
-            Ok(Err(e)) => batch(|| {
-                global::<DetailErrorState>().set(DetailErrorState(Some(e)));
-                global::<DetailLoadingState>().set(DetailLoadingState(false));
-            }),
-            Err(e) => batch(|| {
-                global::<DetailErrorState>().set(DetailErrorState(Some(e.to_string())));
-                global::<DetailLoadingState>().set(DetailLoadingState(false));
-            }),
+            Ok(Ok((detail, grp, chs))) => {
+                // Keep bookshelf metadata & cover cache fresh if this work is shelved
+                if is_in_bookshelf(ct, &path_word) {
+                    if let Some(db_arc) = db_opt {
+                        let meta = CachedWorkMeta {
+                            detail: detail.clone(),
+                            default_group: grp.clone(),
+                            chapters: chs.clone(),
+                            cached_at: chrono::Utc::now().to_rfc3339(),
+                        };
+                        let g = db_arc.lock();
+                        let _ = operations::upsert_shelf_meta(&g, &meta);
+                        if let Ok(mut shelf) = operations::get_bookshelf(&g) {
+                            if let Some(s) = shelf
+                                .iter_mut()
+                                .find(|x| x.content_type == ct && x.path_word == path_word)
+                            {
+                                let cover_changed = !detail.cover.is_empty() && detail.cover != s.cover;
+                                if cover_changed && !s.cover.is_empty() {
+                                    image_loader::remove_cached_cover(&s.cover);
+                                }
+                                s.title = detail.title.clone();
+                                s.cover = detail.cover.clone();
+                                s.authors =
+                                    detail.authors.iter().map(|a| a.name.clone()).collect();
+                                s.status_display = detail.status_display.clone();
+                                if detail.last_chapter_id.is_some() {
+                                    s.last_known_chapter_id = detail.last_chapter_id.clone();
+                                    s.last_known_chapter_name = detail.last_chapter_name.clone();
+                                }
+                                let _ = operations::upsert_bookshelf(&g, s);
+                                pin_cover_image(detail.cover.clone(), cover_changed);
+                            }
+                        }
+                        drop(g);
+                        reload_shelf_and_history();
+                    }
+                }
+                if still_viewing {
+                    batch(|| {
+                        global::<DetailState>().set(DetailState(Some(detail)));
+                        global::<DetailGroupState>().set(DetailGroupState(grp));
+                        global::<DetailChaptersState>().set(DetailChaptersState(chs));
+                        global::<DetailErrorState>().set(DetailErrorState(None));
+                        global::<DetailLoadingState>().set(DetailLoadingState(false));
+                    });
+                }
+            }
+            Ok(Err(e)) => {
+                if still_viewing && !has_cached {
+                    batch(|| {
+                        global::<DetailErrorState>().set(DetailErrorState(Some(e)));
+                        global::<DetailLoadingState>().set(DetailLoadingState(false));
+                    });
+                }
+            }
+            Err(e) => {
+                if still_viewing && !has_cached {
+                    batch(|| {
+                        global::<DetailErrorState>().set(DetailErrorState(Some(e.to_string())));
+                        global::<DetailLoadingState>().set(DetailLoadingState(false));
+                    });
+                }
+            }
         }
     });
 }
@@ -937,6 +1931,7 @@ pub fn manga_page_index() -> usize {
 }
 pub fn set_manga_page_index(idx: usize) {
     global::<MangaPageIdxState>().set(MangaPageIdxState(idx));
+    prefetch_manga_around(idx);
     let pw = global::<ReaderPathWordState>().get_untracked().0;
     let cid = global::<ReaderChapterIdState>().get_untracked().0;
     let title = global::<ReaderWorkTitleState>().get_untracked().0;
@@ -944,6 +1939,69 @@ pub fn set_manga_page_index(idx: usize) {
     let ch_name = global::<ReaderChaptersState>()
         .with_untracked(|c| c.0.iter().find(|x| x.id == cid).map(|x| x.name.clone()).unwrap_or_default());
     record_history(ContentType::Manga, &pw, &title, &cover, &cid, &ch_name, idx);
+}
+
+/// Prefetches upcoming manga pages from the current chapter (4 ahead in single-page mode,
+/// 8 ahead in double-page mode) and automatically prefetches the next chapter's page list
+/// and opening pages when approaching the end of the current chapter.
+pub fn prefetch_manga_around(page_idx: usize) {
+    let pages = global::<MangaPagesState>().get_untracked().0;
+    if pages.is_empty() {
+        return;
+    }
+    let is_double = global::<SettingsState>().get_untracked().0.layout == PageLayout::Double;
+    let current_span = if is_double { 2 } else { 1 };
+    let lookahead = if is_double {
+        DOUBLE_PAGE_PREFETCH_AHEAD
+    } else {
+        SINGLE_PAGE_PREFETCH_AHEAD
+    };
+    let target_end = page_idx.saturating_add(current_span + lookahead);
+
+    for url in pages.iter().skip(page_idx).take(target_end.saturating_sub(page_idx)) {
+        request_image(url);
+    }
+
+    if target_end > pages.len() {
+        let overflow = target_end - pages.len();
+        let next_prefetch_count = overflow.max(if is_double { 4 } else { 2 });
+        let ch_idx = global::<ReaderChapterIdxState>().get_untracked().0;
+        let next_ch_id = global::<ReaderChaptersState>()
+            .with_untracked(|c| c.0.get(ch_idx + 1).map(|ch| ch.id.clone()));
+        if let Some(next_id) = next_ch_id {
+            let pw = global::<ReaderPathWordState>().get_untracked().0;
+            prefetch_next_chapter_pages(pw, next_id, next_prefetch_count);
+        }
+    }
+}
+
+fn prefetch_next_chapter_pages(path_word: String, chapter_id: String, count: usize) {
+    let key = (path_word.clone(), chapter_id.clone());
+    if let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned() {
+        for url in cached_pages.iter().take(count) {
+            request_image(url);
+        }
+        return;
+    }
+    {
+        let mut inflight = IN_FLIGHT_CHAPTER_PAGES.lock();
+        if !inflight.insert(key.clone()) {
+            return;
+        }
+    }
+    let cfg = global::<SettingsState>().get_untracked().0;
+    spawn_root(async move {
+        let pw_bg = path_word.clone();
+        let cid_bg = chapter_id.clone();
+        let res = blocking(move || source::get_manga_chapter_pages(&cfg, &pw_bg, &cid_bg)).await;
+        IN_FLIGHT_CHAPTER_PAGES.lock().remove(&key);
+        if let Ok(Ok(pages)) = res {
+            for url in pages.iter().take(count) {
+                request_image(url);
+            }
+            CHAPTER_PAGES_CACHE.lock().insert(key, pages);
+        }
+    });
 }
 pub fn manga_zoom() -> f32 {
     global::<MangaZoomState>().get().0
@@ -1029,23 +2087,59 @@ pub fn manga_next_chapter() {
 }
 
 fn load_manga_pages_async(path_word: String, chapter_id: String) {
+    // 1. Offline-first: use locally downloaded chapter files if present on disk
+    if let Some(db_arc) = current_db() {
+        if let Ok(Some(dl)) =
+            operations::get_download(&db_arc.lock(), ContentType::Manga, &path_word, &chapter_id)
+        {
+            if dl.status == DownloadStatus::Completed
+                && !dl.local_files.is_empty()
+                && Path::new(&dl.local_files[0]).exists()
+            {
+                let cur_page = global::<MangaPageIdxState>().get_untracked().0;
+                batch(|| {
+                    global::<MangaPagesState>().set(MangaPagesState(dl.local_files));
+                    global::<ReaderErrorState>().set(ReaderErrorState(None));
+                    global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+                });
+                prefetch_manga_around(cur_page);
+                return;
+            }
+        }
+    }
+
+    // 2. Memory chapter pages cache (e.g. from cross-chapter prefetch)
+    let key = (path_word.clone(), chapter_id.clone());
+    if let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned() {
+        let cur_page = global::<MangaPageIdxState>().get_untracked().0;
+        batch(|| {
+            global::<MangaPagesState>().set(MangaPagesState(cached_pages));
+            global::<ReaderErrorState>().set(ReaderErrorState(None));
+            global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+        });
+        prefetch_manga_around(cur_page);
+        return;
+    }
+
     let cfg = global::<SettingsState>().get_untracked().0;
     let cid_check = chapter_id.clone();
     spawn_root(async move {
         let res = blocking(move || source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id)).await;
+        if let Ok(Ok(ref pages)) = res {
+            CHAPTER_PAGES_CACHE.lock().insert(key, pages.clone());
+        }
         if global::<ReaderChapterIdState>().get_untracked().0 != cid_check {
             return;
         }
         match res {
             Ok(Ok(pages)) => {
-                for url in pages.iter().take(4) {
-                    request_image(url);
-                }
+                let cur_page = global::<MangaPageIdxState>().get_untracked().0;
                 batch(|| {
                     global::<MangaPagesState>().set(MangaPagesState(pages));
                     global::<ReaderErrorState>().set(ReaderErrorState(None));
                     global::<ReaderLoadingState>().set(ReaderLoadingState(false));
                 });
+                prefetch_manga_around(cur_page);
             }
             Ok(Err(e)) => batch(|| {
                 global::<ReaderErrorState>().set(ReaderErrorState(Some(e)));
@@ -1118,6 +2212,33 @@ pub fn novel_next_volume() {
 }
 
 fn load_novel_volume_async(path_word: String, volume_id: String) {
+    // Offline-first: load locally downloaded novel blocks if present on disk
+    if let Some(db_arc) = current_db() {
+        if let Ok(Some(dl)) =
+            operations::get_download(&db_arc.lock(), ContentType::Novel, &path_word, &volume_id)
+        {
+            if dl.status == DownloadStatus::Completed {
+                if let Some(ref blocks_path) = dl.novel_blocks_path {
+                    if let Ok(raw) = std::fs::read_to_string(blocks_path) {
+                        if let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw) {
+                            for b in &blocks {
+                                if let NovelBlock::Illustration { src, .. } = b {
+                                    request_image(src);
+                                }
+                            }
+                            batch(|| {
+                                global::<NovelBlocksState>().set(NovelBlocksState(blocks));
+                                global::<ReaderErrorState>().set(ReaderErrorState(None));
+                                global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+                            });
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let cfg = global::<SettingsState>().get_untracked().0;
     let vid_check = volume_id.clone();
     spawn_root(async move {
@@ -1157,6 +2278,12 @@ pub fn set_reading_mode(m: ReadingMode) {
 }
 pub fn set_page_layout(l: PageLayout) {
     update_settings(|s| s.layout = l);
+    if matches!(
+        global::<RouteState>().get_untracked().0,
+        Route::MangaReader { .. }
+    ) {
+        prefetch_manga_around(global::<MangaPageIdxState>().get_untracked().0);
+    }
 }
 pub fn set_fit_mode(f: FitMode) {
     update_settings(|s| s.fit_mode = f);

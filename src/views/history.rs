@@ -9,6 +9,9 @@ use crate::ui::{
 };
 
 pub fn history_screen() -> impl IntoElement {
+    let scroll_ref = element_ref();
+    let restored = stored(false);
+
     view()
         .flex_1()
         .h_full()
@@ -32,7 +35,21 @@ pub fn history_screen() -> impl IntoElement {
                     store::clear_all_history,
                 )),
         )
-        .child(scroll().flex_1().child(dynamic(|| {
+        .child(
+            scroll()
+                .element_ref(&scroll_ref)
+                .flex_1()
+                .on_scroll(|e: &ScrollEvent| store::set_scroll_offset("history", e.offset.y.0))
+                .on_layout(move |_: &Bounds<Points>| {
+                    if !restored.get() {
+                        restored.replace(true);
+                        let y = store::scroll_offset("history");
+                        if y > 0.5 {
+                            scroll_ref.scroll_to(point(px(0.0), px(y)), false);
+                        }
+                    }
+                })
+                .child(dynamic(|| {
             let list = store::history();
             if list.is_empty() {
                 return view()

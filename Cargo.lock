@@ -157,8 +157,8 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bento"
-version = "1.6.0"
-source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v1.6.0#a116dd081aaa45c328633276ed4f7788834b5317"
+version = "1.7.1"
+source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v1.7.1#02ee8dda82d13363d24bc391820bd928f459ce78"
 dependencies = [
  "base64",
  "log",
@@ -1838,6 +1838,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mochi"
+version = "1.0.1"
+source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v1.0.1#6448600d49491e98bba2c6b69160baa3a819e299"
+dependencies = [
+ "base64",
+ "bento",
+ "imagesize",
+ "nsh-base",
+ "nsh-core",
+ "serde",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1901,18 +1914,17 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-matcha"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "aes",
- "base64",
  "bento",
  "cbc",
  "chrono",
  "dirs",
  "encoding_rs",
  "env_logger",
- "imagesize",
  "log",
+ "mochi",
  "nsh-base",
  "nsh-core",
  "nsh-engine",

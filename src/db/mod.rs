@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use redb::Database;
 
-use crate::db::models::{BOOKSHELF_TABLE, HISTORY_TABLE, SETTINGS_TABLE};
+use crate::db::models::{
+    BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE, SETTINGS_TABLE, SHELF_META_TABLE,
+};
 
 pub fn default_db_path() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -29,6 +31,8 @@ pub fn open_at(path: &Path) -> Result<Database, String> {
         .map_err(|e| format!("Failed to begin init tx: {e}"))?;
     {
         let _ = tx.open_table(BOOKSHELF_TABLE);
+        let _ = tx.open_table(SHELF_META_TABLE);
+        let _ = tx.open_table(DOWNLOADS_TABLE);
         let _ = tx.open_table(HISTORY_TABLE);
         let _ = tx.open_table(SETTINGS_TABLE);
     }

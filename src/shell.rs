@@ -4,31 +4,114 @@
 //! - Full-bleed frameless immersive Manga & Novel readers
 
 use bento::shell::{
-    about_icon_button, bind_close_handler, remember_window_placement, title_bar_brand_clickable,
-    title_bar_right_with_theme, title_bar_shell, CloseBehavior,
+    about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
+    confirm_close_dialog, remember_window_placement, restore_and_focus_window,
+    title_bar_brand_clickable, title_bar_right_with_theme, title_bar_shell,
 };
 use bento::updater::{about_dialog, UpdateStatus};
-use nsh_base::{input, theme};
+use nsh_base::{button as base_button, theme};
 use nsh_core::desktop::{
     TitleBarOptions, TitleBarStyle, WindowAttributes, WindowFrame, WindowFrameStyle, WindowMode,
 };
-use nsh_core::element::desktop::current_window;
+use nsh_core::element::desktop::{current_window, quit, set_tray, tray, MenuItem, WindowRef};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::db::models::ContentType;
 use crate::store::{self, Route};
 use crate::ui::{
-    color, focus_ring, icons, radius, segmented_text_group, segmented_text_item,
-    sidebar_nav_item_reactive, t,
+    color, content_type_icon, focus_ring, icons, search_input_with_submit, segmented_text_group,
+    sidebar_nav_item_reactive, t, MOTION_FAST_MS,
 };
 use crate::views;
+
+fn toggle_window_visibility(win: &WindowRef) {
+    let visible_unminimized =
+        untracked(|| win.state()).is_some_and(|st| st.visible && !st.minimized);
+    if visible_unminimized {
+        win.hide();
+    } else {
+        restore_and_focus_window(win);
+    }
+}
 
 pub fn screen() -> impl IntoElement {
     let win = current_window();
     remember_window_placement(win.clone(), 960.0, 640.0);
     store::notices().install_auto_dismiss();
-    bind_close_handler(win.clone(), || CloseBehavior::Exit, || {});
+    let close_confirm_open = signal(false);
+
+    bind_close_handler(win.clone(), store::close_behavior_untracked, move || {
+        close_confirm_open.set(true);
+    });
+
+    // System tray reflecting live downloads, CloseBehavior, and AutoStart
+    {
+        let win_tray = win.clone();
+        let active_dls = computed(store::active_download_count);
+        effect(move || {
+            let behavior = store::close_behavior();
+            let loc = store::locale();
+            let is_zh = loc == crate::i18n::Locale::ZhCn;
+            let dl_count = active_dls.get();
+
+            let win_click = win_tray.clone();
+            let win_toggle = win_tray.clone();
+            let win_shelf = win_tray.clone();
+            let win_dls = win_tray.clone();
+            let win_about = win_tray.clone();
+
+            let tooltip = if is_zh {
+                if dl_count > 0 {
+                    format!("Matcha v{} — 正在下载 {dl_count} 个任务", crate::APP_VERSION)
+                } else {
+                    format!("Matcha v{} — 在线漫画与轻小说阅读器", crate::APP_VERSION)
+                }
+            } else if dl_count > 0 {
+                format!("Matcha v{} — Downloading {dl_count} item(s)", crate::APP_VERSION)
+            } else {
+                format!("Matcha v{} — Online Manga & Light Novel Reader", crate::APP_VERSION)
+            };
+
+            set_tray(
+                tray()
+                    .icon(icons::tray_icon_src())
+                    .tooltip(tooltip)
+                    .on_click(move |_| toggle_window_visibility(&win_click))
+                    .menu([
+                        MenuItem::new(if is_zh { "显示/隐藏窗口" } else { "Show / Hide Window" })
+                            .on_select(move || toggle_window_visibility(&win_toggle)),
+                        MenuItem::new(if is_zh { "本地书架" } else { "Bookshelf" }).on_select(
+                            move || {
+                                restore_and_focus_window(&win_shelf);
+                                store::navigate(Route::Bookshelf);
+                            },
+                        ),
+                        MenuItem::new(if is_zh { "本地下载" } else { "Downloads" }).on_select(
+                            move || {
+                                restore_and_focus_window(&win_dls);
+                                store::navigate(Route::Downloads);
+                            },
+                        ),
+                        MenuItem::new(if is_zh { "检查书架追更" } else { "Check Updates" })
+                            .on_select(store::check_bookshelf_updates),
+                        MenuItem::separator(),
+                        autostart_tray_item(),
+                        close_behavior_submenu(behavior, store::set_close_behavior),
+                        MenuItem::separator(),
+                        MenuItem::new(if is_zh { "关于 Matcha" } else { "About Matcha" }).on_select(
+                            move || {
+                                restore_and_focus_window(&win_about);
+                                store::set_about_open(true);
+                            },
+                        ),
+                        MenuItem::new(if is_zh { "退出 Matcha" } else { "Quit Matcha" })
+                            .on_select(quit),
+                    ]),
+            );
+        });
+        cleanup(|| set_tray(None));
+    }
 
     // Frameless chrome while in Manga/Novel reader
     {
@@ -83,8 +166,10 @@ pub fn screen() -> impl IntoElement {
         on_key_with(
             "escape",
             KeyOptions { when: When::Always, ..Default::default() },
-            |_| {
-                if store::about_open() {
+            move |_| {
+                if close_confirm_open.get_untracked() {
+                    close_confirm_open.set(false);
+                } else if store::about_open() {
                     store::set_about_open(false);
                 } else if matches!(store::route(), Route::Detail { .. }) {
                     store::go_back_from_detail();
@@ -101,6 +186,7 @@ pub fn screen() -> impl IntoElement {
     };
     let is_novel = move || matches!(store::route(), Route::NovelReader { .. });
     let win_r = win.clone();
+    let win_close_dlg = win;
 
     view()
         .flex_1()
@@ -109,7 +195,7 @@ pub fn screen() -> impl IntoElement {
             if is_novel() {
                 color(store::settings().novel_theme.bg_token())
             } else if is_reader() {
-                AdaptiveColor::from(color("reader-canvas").dark)
+                color("reader-canvas")
             } else {
                 theme().background
             }
@@ -136,7 +222,9 @@ pub fn screen() -> impl IntoElement {
                     )
             }),
         )
-        .child(store::notices().overlay(move || !store::about_open() && !is_reader()))
+        .child(store::notices().overlay(move || {
+            !close_confirm_open.get() && !store::about_open() && !is_reader()
+        }))
         .child(when(store::about_open, || {
             about_dialog(
                 crate::APP_META,
@@ -145,6 +233,62 @@ pub fn screen() -> impl IntoElement {
                 || store::set_about_open(false),
             )
         }))
+        .child(when(
+            move || close_confirm_open.get(),
+            move || {
+                confirm_close_dialog(
+                    close_confirm_open,
+                    win_close_dlg.clone(),
+                    crate::APP_META.name,
+                    store::set_close_behavior,
+                )
+            },
+        ))
+}
+
+fn content_type_tab(ct: ContentType, label_key: &'static str) -> impl IntoElement {
+    let active = move || store::content_type() == ct;
+    base_button()
+        .on_press(move || store::set_content_type(ct))
+        .selected(active)
+        .h(px(26.0))
+        .px_2p5()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .rounded(px(6.0))
+        .style_when(active, |s| s.bg(move || theme().card))
+        .hover(move |s| {
+            s.bg(move || {
+                if active() {
+                    theme().card
+                } else {
+                    theme().accent
+                }
+            })
+        })
+        .transition_colors()
+        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+        .focus_visible(focus_ring)
+        .child(icons::svg_icon(content_type_icon(ct), 13.0, move || {
+            if active() {
+                theme().primary
+            } else {
+                theme().muted_foreground
+            }
+        }))
+        .child(
+            text(move || t(label_key))
+                .text_xs()
+                .style_with(move |s| {
+                    if active() {
+                        s.font_weight(FontWeight::MEDIUM)
+                            .text_color(move || theme().foreground)
+                    } else {
+                        s.text_color(move || theme().muted_foreground)
+                    }
+                }),
+        )
 }
 
 fn title_bar() -> impl IntoElement {
@@ -157,43 +301,18 @@ fn title_bar() -> impl IntoElement {
         .gap_3()
         .child(
             segmented_text_group()
-                .child(segmented_text_item(
-                    || store::content_type() == ContentType::Manga,
-                    move || SharedString::from(t("TypeManga")),
-                    || store::set_content_type(ContentType::Manga),
-                ))
-                .child(segmented_text_item(
-                    || store::content_type() == ContentType::Novel,
-                    move || SharedString::from(t("TypeNovel")),
-                    || store::set_content_type(ContentType::Novel),
-                )),
+                .child(content_type_tab(ContentType::Manga, "TypeManga"))
+                .child(content_type_tab(ContentType::Novel, "TypeNovel")),
         )
         .child(
-            view()
-                .w(px(260.0))
-                .h(px(30.0))
-                .px_2p5()
-                .flex_row()
-                .items_center()
-                .gap_1p5()
-                .rounded(radius)
-                .border_1()
-                .border_color(move || theme().input)
-                .bg(move || theme().card)
-                .child(icons::svg_icon(icons::SEARCH, 14.0, move || {
-                    theme().muted_foreground
-                }))
-                .child(
-                    input()
-                        .flex_1()
-                        .value(store::search_query)
-                        .placeholder(move || t("SearchPlaceholder").to_owned())
-                        .on_change(|v: &str| store::set_search_query(v))
-                        .on_submit(|_: &str| store::submit_search())
-                        .text_xs()
-                        .text_color(move || theme().foreground)
-                        .focus_visible(focus_ring),
-                ),
+            view().w(px(260.0)).child(search_input_with_submit(
+                store::search_query,
+                move || t("SearchPlaceholder").to_owned(),
+                move || SharedString::from(t("SearchPlaceholder")),
+                |v: &str| store::set_search_query(v),
+                |_: &str| store::submit_search(),
+                || store::set_search_query(""),
+            )),
         );
 
     let right_actions = view()
@@ -260,6 +379,21 @@ fn sidebar() -> impl IntoElement {
             || store::navigate(Route::Bookshelf),
         ))
         .child(sidebar_nav_item_reactive(
+            || matches!(store::route(), Route::Downloads),
+            icons::DOWNLOAD,
+            move || SharedString::from(t("NavDownloads")),
+            || {
+                let active = store::active_download_count();
+                if active > 0 {
+                    Some(active)
+                } else {
+                    let total = store::downloads().len();
+                    if total > 0 { Some(total) } else { None }
+                }
+            },
+            || store::navigate(Route::Downloads),
+        ))
+        .child(sidebar_nav_item_reactive(
             || matches!(store::route(), Route::History),
             icons::CLOCK,
             move || SharedString::from(t("NavHistory")),
@@ -277,15 +411,38 @@ fn sidebar() -> impl IntoElement {
 }
 
 fn workspace() -> impl IntoElement {
-    view().flex_1().min_w(px(0.0)).h_full().child(dynamic(|| match store::route() {
-        Route::Discover => views::discover_screen().into_element(),
-        Route::Category => views::category_screen().into_element(),
-        Route::Rank => views::rank_screen().into_element(),
-        Route::Bookshelf => views::bookshelf_screen().into_element(),
-        Route::History => views::history_screen().into_element(),
-        Route::Search => views::search_screen().into_element(),
-        Route::Detail { .. } => views::detail_screen().into_element(),
-        Route::Settings => views::settings_screen().into_element(),
-        Route::MangaReader { .. } | Route::NovelReader { .. } => view().into_element(),
-    }))
+    let active_tab = computed(store::active_tab_route);
+    let is_detail = move || matches!(store::route(), Route::Detail { .. });
+
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .relative()
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .child(dynamic(move || match active_tab.get() {
+                    Route::Discover => views::discover_screen().into_element(),
+                    Route::Category => views::category_screen().into_element(),
+                    Route::Rank => views::rank_screen().into_element(),
+                    Route::Bookshelf => views::bookshelf_screen().into_element(),
+                    Route::Downloads => views::downloads_screen().into_element(),
+                    Route::History => views::history_screen().into_element(),
+                    Route::Search => views::search_screen().into_element(),
+                    Route::Settings => views::settings_screen().into_element(),
+                    Route::Detail { .. }
+                    | Route::MangaReader { .. }
+                    | Route::NovelReader { .. } => view().into_element(),
+                })),
+        )
+        .child(when(is_detail, || {
+            view()
+                .absolute()
+                .inset_0()
+                .z_index(10)
+                .bg(move || theme().background)
+                .child(views::detail_screen())
+        }))
 }

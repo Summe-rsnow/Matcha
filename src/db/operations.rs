@@ -3,8 +3,9 @@
 use redb::{Database, ReadableDatabase, ReadableTable};
 
 use crate::db::models::{
-    AppSettings, BookshelfItem, ContentType, HistoryItem, BOOKSHELF_TABLE, HISTORY_TABLE,
-    SETTINGS_TABLE,
+    AppSettings, BookshelfItem, CachedWorkMeta, ContentType, DownloadStatus, DownloadTask,
+    HistoryItem, BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE, SETTINGS_TABLE,
+    SHELF_META_TABLE,
 };
 
 fn map_err(e: impl std::fmt::Display) -> String {
@@ -72,6 +73,48 @@ pub fn remove_bookshelf(db: &Database, content_type: ContentType, path_word: &st
     Ok(())
 }
 
+pub fn get_shelf_meta(
+    db: &Database,
+    content_type: ContentType,
+    path_word: &str,
+) -> Result<Option<CachedWorkMeta>, String> {
+    let key = content_type.work_key(path_word);
+    let tx = db.begin_read().map_err(map_err)?;
+    let table = tx.open_table(SHELF_META_TABLE).map_err(map_err)?;
+    let res = table
+        .get(key.as_str())
+        .map_err(map_err)?
+        .and_then(|v| serde_json::from_str::<CachedWorkMeta>(v.value()).ok());
+    Ok(res)
+}
+
+pub fn upsert_shelf_meta(db: &Database, meta: &CachedWorkMeta) -> Result<(), String> {
+    let key = meta.detail.content_type.work_key(&meta.detail.path_word);
+    let json = serde_json::to_string(meta).map_err(map_err)?;
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(SHELF_META_TABLE).map_err(map_err)?;
+        table.insert(key.as_str(), json.as_str()).map_err(map_err)?;
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
+pub fn remove_shelf_meta(
+    db: &Database,
+    content_type: ContentType,
+    path_word: &str,
+) -> Result<(), String> {
+    let key = content_type.work_key(path_word);
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(SHELF_META_TABLE).map_err(map_err)?;
+        table.remove(key.as_str()).map_err(map_err)?;
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
 pub fn get_history(db: &Database) -> Result<Vec<HistoryItem>, String> {
     let tx = db.begin_read().map_err(map_err)?;
     let table = tx.open_table(HISTORY_TABLE).map_err(map_err)?;
@@ -115,6 +158,70 @@ pub fn clear_history(db: &Database) -> Result<(), String> {
     Ok(())
 }
 
+pub fn get_downloads(db: &Database) -> Result<Vec<DownloadTask>, String> {
+    let tx = db.begin_read().map_err(map_err)?;
+    let table = tx.open_table(DOWNLOADS_TABLE).map_err(map_err)?;
+    let mut items = Vec::new();
+    for entry in table.iter().map_err(map_err)? {
+        let (_, val) = entry.map_err(map_err)?;
+        if let Ok(item) = serde_json::from_str::<DownloadTask>(val.value()) {
+            items.push(item);
+        }
+    }
+    items.sort_by(|a, b| {
+        let rank = |s: DownloadStatus| match s {
+            DownloadStatus::Downloading => 0,
+            DownloadStatus::Queued => 1,
+            DownloadStatus::Failed => 2,
+            DownloadStatus::Cancelled => 3,
+            DownloadStatus::Completed => 4,
+        };
+        rank(a.status)
+            .cmp(&rank(b.status))
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    Ok(items)
+}
+
+pub fn get_download(
+    db: &Database,
+    content_type: ContentType,
+    path_word: &str,
+    chapter_id: &str,
+) -> Result<Option<DownloadTask>, String> {
+    let key = DownloadTask::task_key(content_type, path_word, chapter_id);
+    let tx = db.begin_read().map_err(map_err)?;
+    let table = tx.open_table(DOWNLOADS_TABLE).map_err(map_err)?;
+    let res = table
+        .get(key.as_str())
+        .map_err(map_err)?
+        .and_then(|v| serde_json::from_str::<DownloadTask>(v.value()).ok());
+    Ok(res)
+}
+
+pub fn upsert_download(db: &Database, task: &DownloadTask) -> Result<(), String> {
+    let json = serde_json::to_string(task).map_err(map_err)?;
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(DOWNLOADS_TABLE).map_err(map_err)?;
+        table
+            .insert(task.id.as_str(), json.as_str())
+            .map_err(map_err)?;
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
+pub fn remove_download(db: &Database, task_id: &str) -> Result<(), String> {
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(DOWNLOADS_TABLE).map_err(map_err)?;
+        table.remove(task_id).map_err(map_err)?;
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,7 +254,54 @@ mod tests {
         };
         upsert_bookshelf(&db, &shelf).unwrap();
         assert_eq!(get_bookshelf(&db).unwrap().len(), 1);
+
+        let meta = CachedWorkMeta {
+            detail: crate::db::models::WorkDetail {
+                content_type: ContentType::Manga,
+                path_word: "demo".into(),
+                title: "Demo Manga".into(),
+                ..Default::default()
+            },
+            default_group: "default".into(),
+            chapters: vec![crate::db::models::ChapterItem {
+                id: "ch1".into(),
+                name: "第1话".into(),
+                ..Default::default()
+            }],
+            cached_at: "2026-01-01T00:00:00Z".into(),
+        };
+        upsert_shelf_meta(&db, &meta).unwrap();
+        let loaded_meta = get_shelf_meta(&db, ContentType::Manga, "demo").unwrap().unwrap();
+        assert_eq!(loaded_meta.detail.title, "Demo Manga");
+        assert_eq!(loaded_meta.chapters.len(), 1);
+        remove_shelf_meta(&db, ContentType::Manga, "demo").unwrap();
+        assert!(get_shelf_meta(&db, ContentType::Manga, "demo").unwrap().is_none());
+
         remove_bookshelf(&db, ContentType::Manga, "demo").unwrap();
         assert!(get_bookshelf(&db).unwrap().is_empty());
+
+        let dl = DownloadTask {
+            id: DownloadTask::task_key(ContentType::Manga, "demo", "ch1"),
+            content_type: ContentType::Manga,
+            path_word: "demo".into(),
+            work_title: "Demo Manga".into(),
+            work_cover: String::new(),
+            chapter_id: "ch1".into(),
+            chapter_name: "第1话".into(),
+            status: DownloadStatus::Completed,
+            progress: 12,
+            total: 12,
+            local_dir: "C:/tmp/demo/ch1".into(),
+            local_files: vec!["C:/tmp/demo/ch1/001.jpg".into()],
+            novel_blocks_path: None,
+            error: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        };
+        upsert_download(&db, &dl).unwrap();
+        assert_eq!(get_downloads(&db).unwrap().len(), 1);
+        assert!(get_download(&db, ContentType::Manga, "demo", "ch1").unwrap().is_some());
+        remove_download(&db, &dl.id).unwrap();
+        assert!(get_downloads(&db).unwrap().is_empty());
     }
 }

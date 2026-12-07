@@ -5,9 +5,16 @@ use nsh_core::prelude::*;
 
 use crate::db::models::{AudienceType, ContentType, RankDateType};
 use crate::store;
-use crate::ui::{action, segmented_text_group, segmented_text_item, t, work_card, ButtonKind};
+use crate::ui::{
+    action, compute_card_width, segmented_text_group, segmented_text_item, t, work_card_sized,
+    ButtonKind,
+};
 
 pub fn rank_screen() -> impl IntoElement {
+    let card_w = signal(168.0_f32);
+    let scroll_ref = element_ref();
+    let restored = stored(false);
+
     view()
         .flex_1()
         .h_full()
@@ -72,40 +79,71 @@ pub fn rank_screen() -> impl IntoElement {
                         )),
                 ),
         )
-        .child(scroll().flex_1().child(dynamic(|| {
-            let paged = store::rank_works();
-            let loading = store::rank_loading();
-            if loading && paged.items.is_empty() {
-                return view()
-                    .py_12()
-                    .items_center()
-                    .child(text(move || t("Loading")).text_sm().text_color(move || theme().muted_foreground))
-                    .into_element();
-            }
-            if paged.items.is_empty() {
-                return view()
-                    .py_12()
-                    .items_center()
-                    .child(text(move || t("NoResults")).text_sm().text_color(move || theme().muted_foreground))
-                    .into_element();
-            }
-            let has_more = paged.items.len() < paged.total;
-            let mut grid = view().w_full().flex_row().flex_wrap().gap_3();
-            for (idx, item) in paged.items.into_iter().enumerate() {
-                grid = grid.child(work_card(item, Some(idx + 1)));
-            }
-            view()
-                .w_full()
-                .gap_4()
-                .pb_6()
-                .child(grid)
-                .child(when(move || has_more, || {
-                    view().w_full().items_center().child(action(
-                        ButtonKind::Secondary,
-                        move || SharedString::from(t("LoadMore")),
-                        || store::load_ranks(true),
-                    ))
-                }))
-                .into_element()
-        })))
+        .child(
+            scroll()
+                .element_ref(&scroll_ref)
+                .flex_1()
+                .on_scroll(|e: &ScrollEvent| store::set_scroll_offset("rank", e.offset.y.0))
+                .on_layout(move |b: &Bounds<Points>| {
+                    let next = compute_card_width(b.size.width.0);
+                    if (card_w.get_untracked() - next).abs() > 1.5 {
+                        card_w.set(next);
+                    }
+                    if !restored.get() {
+                        restored.replace(true);
+                        let y = store::scroll_offset("rank");
+                        if y > 0.5 {
+                            scroll_ref.scroll_to(point(px(0.0), px(y)), false);
+                        }
+                    }
+                })
+                .child(dynamic(move || {
+                    let paged = store::rank_works();
+                    let loading = store::rank_loading();
+                    if loading && paged.items.is_empty() {
+                        return view()
+                            .py_12()
+                            .items_center()
+                            .child(
+                                text(move || t("Loading"))
+                                    .text_sm()
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .into_element();
+                    }
+                    if paged.items.is_empty() {
+                        return view()
+                            .py_12()
+                            .items_center()
+                            .child(
+                                text(move || t("NoResults"))
+                                    .text_sm()
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .into_element();
+                    }
+                    let has_more = paged.items.len() < paged.total;
+                    let mut grid = view().w_full().flex_row().flex_wrap().gap_3();
+                    for (idx, item) in paged.items.into_iter().enumerate() {
+                        grid = grid.child(work_card_sized(
+                            item,
+                            Some(idx + 1),
+                            move || card_w.get(),
+                        ));
+                    }
+                    view()
+                        .w_full()
+                        .gap_4()
+                        .pb_6()
+                        .child(grid)
+                        .child(when(move || has_more, || {
+                            view().w_full().items_center().child(action(
+                                ButtonKind::Secondary,
+                                move || SharedString::from(t("LoadMore")),
+                                || store::load_ranks(true),
+                            ))
+                        }))
+                        .into_element()
+                })),
+        )
 }

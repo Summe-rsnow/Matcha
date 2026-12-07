@@ -1,16 +1,21 @@
 //! Work Detail screen (Manga & Light Novel metadata, bookshelf toggle, chapter/volume grid).
 
+use std::collections::HashSet;
+
 use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::db::models::ContentType;
 use crate::store;
 use crate::ui::{
-    action, action_sm, card, filter_chip, focus_ring, icons, radius, remote_cover_image,
-    status_badge, t, ButtonKind, ValueTone,
+    action, action_sm, card, content_type_badge_with_text, filter_chip, focus_ring, icons, radius,
+    remote_cover_image, status_badge, t, ButtonKind, ValueTone,
 };
 
 pub fn detail_screen() -> impl IntoElement {
+    let select_mode = signal(false);
+    let selected_ids: Signal<HashSet<String>> = signal(HashSet::new());
+
     view()
         .flex_1()
         .h_full()
@@ -38,7 +43,7 @@ pub fn detail_screen() -> impl IntoElement {
                         .child(text(move || t("Loading")).text_sm().text_color(move || theme().muted_foreground))
                 },
             )
-            .otherwise(|| {
+            .otherwise(move || {
                 when(
                     move || store::detail_error().is_some() && store::detail().is_none(),
                     || {
@@ -53,8 +58,8 @@ pub fn detail_screen() -> impl IntoElement {
                             )
                     },
                 )
-                .otherwise(|| {
-                    scroll().flex_1().child(dynamic(|| {
+                .otherwise(move || {
+                    scroll().flex_1().child(dynamic(move || {
                         let Some(d) = store::detail() else {
                             return view().into_element();
                         };
@@ -65,6 +70,8 @@ pub fn detail_screen() -> impl IntoElement {
                         let chapters = store::detail_chapters();
                         let hist = store::history_for(ct, &pw);
                         let in_shelf = store::is_in_bookshelf(ct, &pw);
+                        let is_selecting = select_mode.get();
+                        let cur_selected = selected_ids.get();
                         let authors_str = d
                             .authors
                             .iter()
@@ -78,6 +85,11 @@ pub fn detail_screen() -> impl IntoElement {
                         let start_chs = chapters.clone();
                         let has_hist = hist.is_some();
                         let start_hist = hist.clone();
+
+                        let dl_all_pw = pw.clone();
+                        let dl_all_title = title.clone();
+                        let dl_all_cover = cover.clone();
+                        let dl_all_chs = chapters.clone();
 
                         let mut root = view().w_full().gap_5().pb_6();
 
@@ -123,16 +135,7 @@ pub fn detail_screen() -> impl IntoElement {
                                                 .items_center()
                                                 .flex_wrap()
                                                 .gap_2()
-                                                .child(status_badge(
-                                                    move || {
-                                                        SharedString::from(if ct == ContentType::Novel {
-                                                            t("TypeNovel")
-                                                        } else {
-                                                            t("TypeManga")
-                                                        })
-                                                    },
-                                                    ValueTone::Info,
-                                                ))
+                                                .child(content_type_badge_with_text(ct))
                                                 .child(when(
                                                     {
                                                         let st = d.status_display.clone();
@@ -221,6 +224,40 @@ pub fn detail_screen() -> impl IntoElement {
                                                         })
                                                     },
                                                     store::toggle_bookshelf_for_detail,
+                                                ))
+                                                .child(action(
+                                                    ButtonKind::Secondary,
+                                                    move || SharedString::from(t("DownloadAll")),
+                                                    move || {
+                                                        store::enqueue_download_chapters(
+                                                            ct,
+                                                            dl_all_pw.clone(),
+                                                            dl_all_title.clone(),
+                                                            dl_all_cover.clone(),
+                                                            dl_all_chs.clone(),
+                                                        );
+                                                    },
+                                                ))
+                                                .child(action(
+                                                    if is_selecting {
+                                                        ButtonKind::Primary
+                                                    } else {
+                                                        ButtonKind::Ghost
+                                                    },
+                                                    move || {
+                                                        SharedString::from(if is_selecting {
+                                                            t("DownloadExitSelect")
+                                                        } else {
+                                                            t("DownloadSelectChapters")
+                                                        })
+                                                    },
+                                                    move || {
+                                                        let next = !select_mode.get_untracked();
+                                                        select_mode.set(next);
+                                                        if !next {
+                                                            selected_ids.set(HashSet::new());
+                                                        }
+                                                    },
                                                 )),
                                         ),
                                 ),
@@ -242,6 +279,67 @@ pub fn detail_screen() -> impl IntoElement {
                             root = root.child(grp_row);
                         }
 
+                        // Batch download selection toolbar
+                        if is_selecting {
+                            let all_ids: HashSet<String> =
+                                chapters.iter().map(|c| c.id.clone()).collect();
+                            let chosen_chs: Vec<_> = chapters
+                                .iter()
+                                .filter(|c| cur_selected.contains(&c.id))
+                                .cloned()
+                                .collect();
+                            let chosen_count = chosen_chs.len();
+                            let dl_sel_pw = pw.clone();
+                            let dl_sel_title = title.clone();
+                            let dl_sel_cover = cover.clone();
+                            root = root.child(
+                                card()
+                                    .p_3()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(action_sm(
+                                                ButtonKind::Secondary,
+                                                move || SharedString::from(t("DownloadSelectAll")),
+                                                move || selected_ids.set(all_ids.clone()),
+                                            ))
+                                            .child(action_sm(
+                                                ButtonKind::Ghost,
+                                                move || SharedString::from(t("DownloadClearSelect")),
+                                                move || selected_ids.set(HashSet::new()),
+                                            )),
+                                    )
+                                    .child(action_sm(
+                                        ButtonKind::Primary,
+                                        move || {
+                                            SharedString::from(format!(
+                                                "{} ({chosen_count})",
+                                                t("DownloadSelected")
+                                            ))
+                                        },
+                                        move || {
+                                            if !chosen_chs.is_empty() {
+                                                store::enqueue_download_chapters(
+                                                    ct,
+                                                    dl_sel_pw.clone(),
+                                                    dl_sel_title.clone(),
+                                                    dl_sel_cover.clone(),
+                                                    chosen_chs.clone(),
+                                                );
+                                                select_mode.set(false);
+                                                selected_ids.set(HashSet::new());
+                                            }
+                                        },
+                                    )),
+                            );
+                        }
+
                         // Chapters / Volumes grid
                         let mut ch_grid = view().w_full().flex_row().flex_wrap().gap_2();
                         for ch in &chapters {
@@ -252,40 +350,57 @@ pub fn detail_screen() -> impl IntoElement {
                             let cover2 = cover.clone();
                             let chs2 = chapters.clone();
                             let is_last = hist.as_ref().is_some_and(|h| h.chapter_id == cid);
+                            let is_dl = store::is_chapter_downloaded(ct, &pw, &cid);
+                            let is_checked = cur_selected.contains(&cid);
+                            let cid_press = cid.clone();
                             ch_grid = ch_grid.child(
                                 base_button()
-                                    .on_press(move || match ct {
-                                        ContentType::Manga => store::open_manga_reader(
-                                            pw2.clone(),
-                                            title2.clone(),
-                                            cover2.clone(),
-                                            chs2.clone(),
-                                            cid.clone(),
-                                            0,
-                                        ),
-                                        ContentType::Novel => store::open_novel_reader(
-                                            pw2.clone(),
-                                            title2.clone(),
-                                            cover2.clone(),
-                                            chs2.clone(),
-                                            cid.clone(),
-                                            0,
-                                        ),
+                                    .on_press(move || {
+                                        if select_mode.get_untracked() {
+                                            selected_ids.update(|set| {
+                                                if !set.remove(&cid_press) {
+                                                    set.insert(cid_press.clone());
+                                                }
+                                            });
+                                            return;
+                                        }
+                                        match ct {
+                                            ContentType::Manga => store::open_manga_reader(
+                                                pw2.clone(),
+                                                title2.clone(),
+                                                cover2.clone(),
+                                                chs2.clone(),
+                                                cid_press.clone(),
+                                                0,
+                                            ),
+                                            ContentType::Novel => store::open_novel_reader(
+                                                pw2.clone(),
+                                                title2.clone(),
+                                                cover2.clone(),
+                                                chs2.clone(),
+                                                cid_press.clone(),
+                                                0,
+                                            ),
+                                        }
                                     })
                                     .w(px(180.0))
                                     .px_3()
                                     .py_2()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_1p5()
                                     .rounded(radius)
                                     .border_1()
                                     .border_color(move || {
-                                        if is_last {
+                                        if (is_selecting && is_checked) || (!is_selecting && is_last) {
                                             theme().primary
                                         } else {
                                             theme().border
                                         }
                                     })
                                     .bg(move || {
-                                        if is_last {
+                                        if (is_selecting && is_checked) || (!is_selecting && is_last) {
                                             theme().accent
                                         } else {
                                             theme().card
@@ -295,10 +410,26 @@ pub fn detail_screen() -> impl IntoElement {
                                     .focus_visible(focus_ring)
                                     .child(
                                         text(ch_name)
+                                            .flex_1()
+                                            .min_w(px(0.0))
                                             .number_of_lines(1)
                                             .text_xs()
                                             .text_color(move || theme().foreground),
-                                    ),
+                                    )
+                                    .child(when(
+                                        move || (is_selecting && is_checked) || (!is_selecting && is_dl),
+                                        move || {
+                                            icons::svg_icon(
+                                                if is_selecting {
+                                                    icons::CHECK_SQUARE
+                                                } else {
+                                                    icons::CHECK
+                                                },
+                                                12.0,
+                                                move || theme().primary,
+                                            )
+                                        },
+                                    )),
                             );
                         }
 

@@ -1,6 +1,7 @@
 //! Matcha: 轻量纯净原生在线漫画与轻小说阅读器
 
 pub mod db;
+pub mod downloader;
 pub mod i18n;
 pub mod image_loader;
 pub mod novel;
@@ -38,9 +39,7 @@ pub fn App() -> impl IntoElement {
         view()
             .flex_1()
             .bg(move || match store::route() {
-                store::Route::MangaReader { .. } => {
-                    AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
-                }
+                store::Route::MangaReader { .. } => bento::ui::color("reader-canvas"),
                 store::Route::NovelReader { .. } => {
                     bento::ui::color(store::settings().novel_theme.bg_token())
                 }

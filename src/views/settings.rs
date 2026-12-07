@@ -22,6 +22,7 @@ pub fn settings_screen() -> impl IntoElement {
     let proxy_mode = signal(init.proxy_mode);
     let proxy_host = signal(init.proxy_host);
     let proxy_port = signal(init.proxy_port.to_string());
+    let download_dir = signal(init.download_dir);
 
     scroll().flex_1().h_full().child(
         view()
@@ -255,6 +256,49 @@ pub fn settings_screen() -> impl IntoElement {
                         }
                         col.into_element()
                     })),
+            )
+            // Download Storage card
+            .child(
+                card()
+                    .p_4()
+                    .gap_3()
+                    .child(section_header(move || SharedString::from(t("SettingsDownload"))))
+                    .child(
+                        text(move || {
+                            format!("{}: {}", t("SettingsDownloadEffective"), store::download_dir_display())
+                        })
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                    )
+                    .child(text_field(
+                        move || download_dir.get(),
+                        move || store::download_dir_display(),
+                        move |v: &str| download_dir.set(v.to_owned()),
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(action(
+                                ButtonKind::Primary,
+                                move || SharedString::from(t("SettingsDownloadSave")),
+                                move || store::set_download_dir(download_dir.get_untracked()),
+                            ))
+                            .child(action(
+                                ButtonKind::Secondary,
+                                move || SharedString::from(t("DownloadOpenFolder")),
+                                store::open_download_root,
+                            ))
+                            .child(action(
+                                ButtonKind::Ghost,
+                                move || SharedString::from(t("SettingsDownloadReset")),
+                                move || {
+                                    download_dir.set(String::new());
+                                    store::set_download_dir(String::new());
+                                },
+                            )),
+                    ),
             )
             // Global T2S + Appearance
             .child(
