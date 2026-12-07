@@ -74,28 +74,7 @@ impl AudienceType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum ReadingMode {
-    #[default]
-    Scroll,
-    PageFlip,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum PageLayout {
-    #[default]
-    Single,
-    Double,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum FitMode {
-    #[default]
-    Width,
-    Height,
-    Best,
-    Actual,
-}
+pub use mochi::models::{FitMode, PageLayout, ReadingMode};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct TagItem {
