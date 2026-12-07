@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="190 190 644 644" width="24" height="24">
+  <defs>
+    <clipPath id="bowlClip">
+      <path d="M 224 468 C 224 648, 330 756, 512 756 C 694 756, 800 648, 800 468 Z"/>
+    </clipPath>
+    <clipPath id="matchaClip">
+      <ellipse cx="512" cy="468" rx="258" ry="72"/>
+    </clipPath>
+    <clipPath id="leafClip">
+      <path d="M 604 388 C 636 276, 738 220, 812 248 C 786 336, 706 394, 604 388 Z"/>
+    </clipPath>
+    <linearGradient id="bowlBodyGrad" x1="230" y1="468" x2="790" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#57534e"/>
+      <stop offset="28%" stop-color="#3c3732"/>
+      <stop offset="68%" stop-color="#25211d"/>
+      <stop offset="100%" stop-color="#171411"/>
+    </linearGradient>
+    <radialGradient id="bowlAO" cx="432" cy="520" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="56%" stop-color="#0c0a09" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0c0a09" stop-opacity="0.52"/>
+    </radialGradient>
+    <linearGradient id="bowlSpecular" x1="242" y1="478" x2="430" y2="718" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fafaf9" stop-opacity="0.52"/>
+      <stop offset="55%" stop-color="#d6d3d1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#a8a29e" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bowlRimGrad" x1="232" y1="414" x2="792" y2="510" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a8a29e"/>
+      <stop offset="35%" stop-color="#6b5f54"/>
+      <stop offset="72%" stop-color="#443c35"/>
+      <stop offset="100%" stop-color="#292420"/>
+    </linearGradient>
+    <radialGradient id="matchaLiquidGrad" cx="470" cy="444" r="268" fx="450" fy="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#bef264"/>
+      <stop offset="32%" stop-color="#84cc16"/>
+      <stop offset="68%" stop-color="#4d7c0f"/>
+      <stop offset="100%" stop-color="#2a440d"/>
+    </radialGradient>
+    <radialGradient id="foamCrestGrad" cx="476" cy="456" r="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7fee7" stop-opacity="0.88"/>
+      <stop offset="48%" stop-color="#d9f99d" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#84cc16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leafGrad" x1="604" y1="382" x2="808" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#15803d"/>
+      <stop offset="46%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#86efac"/>
+    </linearGradient>
+  </defs>
+  <path d="M 386 736 L 638 736 L 618 782 C 580 798, 444 798, 406 782 Z" fill="#1c1917"/>
+  <g clip-path="url(#bowlClip)">
+    <path d="M 224 468 C 224 648, 330 756, 512 756 C 694 756, 800 648, 800 468 Z" fill="url(#bowlBodyGrad)"/>
+    <rect x="200" y="450" width="624" height="330" fill="url(#bowlAO)"/>
+    <path d="M 248 492 C 266 618, 334 700, 448 734" fill="none" stroke="url(#bowlSpecular)" stroke-width="18" stroke-linecap="round"/>
+  </g>
+  <ellipse cx="512" cy="468" rx="288" ry="88" fill="url(#bowlRimGrad)"/>
+  <g clip-path="url(#matchaClip)">
+    <ellipse cx="512" cy="468" rx="258" ry="72" fill="url(#matchaLiquidGrad)"/>
+    <ellipse cx="482" cy="462" rx="180" ry="46" fill="url(#foamCrestGrad)"/>
+    <path d="M 374 472 C 414 436, 524 428, 594 454 C 632 468, 600 498, 514 500 C 452 502, 414 486, 448 468 C 476 452, 536 456, 546 472" fill="none" stroke="#f7fee7" stroke-opacity="0.78" stroke-width="13" stroke-linecap="round"/>
+  </g>
+  <g clip-path="url(#leafClip)">
+    <path d="M 604 388 C 636 276, 738 220, 812 248 C 786 336, 706 394, 604 388 Z" fill="url(#leafGrad)"/>
+    <path d="M 622 374 C 682 328, 738 288, 790 262" fill="none" stroke="#ecfdf5" stroke-opacity="0.72" stroke-width="6" stroke-linecap="round"/>
+  </g>
+</svg>

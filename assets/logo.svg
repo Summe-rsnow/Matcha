@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Squircle app container clip matching Bento/Mango/Ramen/Sundae family -->
+    <clipPath id="tileClip">
+      <rect x="64" y="64" width="896" height="896" rx="212"/>
+    </clipPath>
+
+    <!-- Bowl & leaf clips for crisp AO & inner specular rim -->
+    <clipPath id="bowlClip">
+      <path d="M 224 468 C 224 648, 330 756, 512 756 C 694 756, 800 648, 800 468 Z"/>
+    </clipPath>
+    <clipPath id="matchaClip">
+      <ellipse cx="512" cy="468" rx="258" ry="72"/>
+    </clipPath>
+    <clipPath id="leafClip">
+      <path d="M 604 388 C 636 276, 738 220, 812 248 C 786 336, 706 394, 604 388 Z"/>
+    </clipPath>
+
+    <!-- Deep obsidian tile canvas matching Bento/Mango/Ramen/Sundae family -->
+    <linearGradient id="tileBg" x1="128" y1="72" x2="896" y2="952" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#161f33"/>
+      <stop offset="52%" stop-color="#0e1320"/>
+      <stop offset="100%" stop-color="#090c14"/>
+    </linearGradient>
+
+    <radialGradient id="topAura" cx="512" cy="368" r="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4ade80" stop-opacity="0.28"/>
+      <stop offset="48%" stop-color="#16a34a" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#0e1320" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="tileRim" x1="180" y1="64" x2="844" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#bbf7d0" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#22c55e" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- Soft emerald floor levitation glow -->
+    <radialGradient id="levitateGlow" cx="512" cy="816" r="228" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 734) scale(1 0.1)">
+      <stop offset="0%" stop-color="#4ade80" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#15803d" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#15803d" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Sculpted Japanese ceramic chawan glaze -->
+    <linearGradient id="bowlBodyGrad" x1="230" y1="468" x2="790" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#57534e"/>
+      <stop offset="28%" stop-color="#3c3732"/>
+      <stop offset="68%" stop-color="#25211d"/>
+      <stop offset="100%" stop-color="#171411"/>
+    </linearGradient>
+
+    <!-- Bowl interior ambient occlusion -->
+    <radialGradient id="bowlAO" cx="432" cy="520" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="56%" stop-color="#0c0a09" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0c0a09" stop-opacity="0.52"/>
+    </radialGradient>
+
+    <!-- Crisp left-side ceramic specular rim -->
+    <linearGradient id="bowlSpecular" x1="242" y1="478" x2="430" y2="718" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fafaf9" stop-opacity="0.52"/>
+      <stop offset="55%" stop-color="#d6d3d1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#a8a29e" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Glazed stoneware rim -->
+    <linearGradient id="bowlRimGrad" x1="232" y1="414" x2="792" y2="510" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a8a29e"/>
+      <stop offset="35%" stop-color="#6b5f54"/>
+      <stop offset="72%" stop-color="#443c35"/>
+      <stop offset="100%" stop-color="#292420"/>
+    </linearGradient>
+
+    <!-- Ceremonial emerald-jade whisked matcha -->
+    <radialGradient id="matchaLiquidGrad" cx="470" cy="444" r="268" fx="450" fy="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#bef264"/>
+      <stop offset="32%" stop-color="#84cc16"/>
+      <stop offset="68%" stop-color="#4d7c0f"/>
+      <stop offset="100%" stop-color="#2a440d"/>
+    </radialGradient>
+
+    <!-- Velvety matcha micro-foam highlight -->
+    <radialGradient id="foamCrestGrad" cx="476" cy="456" r="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7fee7" stop-opacity="0.88"/>
+      <stop offset="48%" stop-color="#d9f99d" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#84cc16" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Inner bowl wall shadow on matcha edge -->
+    <radialGradient id="matchaEdgeAO" cx="512" cy="476" r="258" gradientUnits="userSpaceOnUse">
+      <stop offset="74%" stop-color="#1a2e05" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#1a2e05" stop-opacity="0.48"/>
+    </radialGradient>
+
+    <!-- Vibrant emerald tea leaf -->
+    <linearGradient id="leafGrad" x1="604" y1="382" x2="808" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#15803d"/>
+      <stop offset="46%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#86efac"/>
+    </linearGradient>
+    <linearGradient id="leafRimGrad" x1="628" y1="336" x2="796" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#dcfce7" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#bbf7d0" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Unified Family Obsidian Squircle Base -->
+  <g clip-path="url(#tileClip)">
+    <rect x="64" y="64" width="896" height="896" fill="url(#tileBg)"/>
+    <rect x="64" y="64" width="896" height="896" fill="url(#topAura)"/>
+  </g>
+  <rect x="65.25" y="65.25" width="893.5" height="893.5" rx="210.75" fill="none" stroke="url(#tileRim)" stroke-width="2.5"/>
+
+  <!-- Soft levitation floor glow -->
+  <ellipse cx="512" cy="816" rx="228" ry="24" fill="url(#levitateGlow)"/>
+
+  <!-- Ceramic chawan foot ring -->
+  <path d="M 386 736 L 638 736 L 618 782 C 580 798, 444 798, 406 782 Z" fill="#1c1917"/>
+  <path d="M 406 782 C 444 794, 580 794, 618 782" fill="none" stroke="#57534e" stroke-opacity="0.35" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Sculpted ceramic matcha chawan body + clipped AO & specular rim -->
+  <g clip-path="url(#bowlClip)">
+    <path d="M 224 468 C 224 648, 330 756, 512 756 C 694 756, 800 648, 800 468 Z" fill="url(#bowlBodyGrad)"/>
+    <rect x="200" y="450" width="624" height="330" fill="url(#bowlAO)"/>
+    <path d="M 248 492 C 266 618, 334 700, 448 734" fill="none" stroke="url(#bowlSpecular)" stroke-width="18" stroke-linecap="round"/>
+    <!-- Subtle stoneware ribbed lathe band -->
+    <path d="M 254 576 C 344 614, 680 614, 770 576" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="6"/>
+  </g>
+
+  <!-- Outer ceramic lip -->
+  <ellipse cx="512" cy="468" rx="288" ry="88" fill="url(#bowlRimGrad)"/>
+  <ellipse cx="512" cy="466" rx="282" ry="83" fill="none" stroke="#f5f5f4" stroke-opacity="0.24" stroke-width="4"/>
+
+  <!-- Inner ceremonial matcha surface + clipped foam & edge AO -->
+  <g clip-path="url(#matchaClip)">
+    <ellipse cx="512" cy="468" rx="258" ry="72" fill="url(#matchaLiquidGrad)"/>
+    <ellipse cx="482" cy="462" rx="180" ry="46" fill="url(#foamCrestGrad)"/>
+    <path d="M 374 472 C 414 436, 524 428, 594 454 C 632 468, 600 498, 514 500 C 452 502, 414 486, 448 468 C 476 452, 536 456, 546 472" fill="none" stroke="#f7fee7" stroke-opacity="0.78" stroke-width="13" stroke-linecap="round"/>
+    <ellipse cx="512" cy="468" rx="258" ry="72" fill="url(#matchaEdgeAO)"/>
+  </g>
+
+  <!-- Fresh sculpted green tea leaf resting on the rim -->
+  <g clip-path="url(#leafClip)">
+    <path d="M 604 388 C 636 276, 738 220, 812 248 C 786 336, 706 394, 604 388 Z" fill="url(#leafGrad)"/>
+    <path d="M 612 372 C 646 286, 732 238, 800 254" fill="none" stroke="url(#leafRimGrad)" stroke-width="8" stroke-linecap="round"/>
+    <path d="M 622 374 C 682 328, 738 288, 790 262" fill="none" stroke="#ecfdf5" stroke-opacity="0.72" stroke-width="6" stroke-linecap="round"/>
+  </g>
+</svg>
