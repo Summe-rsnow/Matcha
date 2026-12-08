@@ -3,46 +3,42 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::WorkViewMode;
 use crate::store;
 use crate::ui::{
-    action, compute_card_width, filter_chip, t, view_mode_toggle_button, work_item_view,
-    ButtonKind,
+    filter_chip, metrics, page_horizontal_padding, paged_work_scroll_container, screen_toolbar, t,
 };
 
 const DEFAULT_VISIBLE_THEMES: usize = 16;
 
 pub fn category_screen() -> impl IntoElement {
-    let card_w = signal(168.0_f32);
-    let scroll_ref = element_ref();
-    let is_mobile = bento::shell::is_mobile_platform();
-    let pad = if is_mobile { 12.0_f32 } else { 20.0_f32 };
-    let restored = stored(false);
+    let m = metrics();
+    let card_w = signal(if m.is_mobile { 112.0_f32 } else { 168.0_f32 });
+    let (pad_l, pad_r) = page_horizontal_padding();
 
-    view()
+    let mut page = view()
         .flex_1()
         .h_full()
-        .pt(px(pad))
-        .gap_3()
-        .child(
-            view()
-                .px(px(pad))
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    text(move || t("NavCategory"))
-                        .role(AccessibilityRole::Header)
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
-                )
-                .child(view_mode_toggle_button()),
-        )
+        .pt(px(if m.is_mobile { 10.0 } else { m.page_padding }))
+        .gap_3();
+
+    if !m.is_mobile {
+        page = page.child(screen_toolbar(
+            text(move || t("NavCategory"))
+                .role(AccessibilityRole::Header)
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+            view(),
+            true,
+        ));
+    }
+
+    page
         // Multi-row filter bars (no horizontal scrollbar)
         .child(
             view()
-                .px(px(pad))
+                .pl(px(pad_l))
+                .pr(px(pad_r))
                 .gap_2()
                 .child(dynamic(move || {
                     let opts = store::filter_options();
@@ -118,73 +114,13 @@ pub fn category_screen() -> impl IntoElement {
                         })),
                 ),
         )
-        .child(
-            scroll()
-                .element_ref(&scroll_ref)
-                .flex_1()
-                .on_scroll(|e: &ScrollEvent| store::set_scroll_offset("category", e.offset.y.0))
-                .on_layout(move |b: &Bounds<Points>| {
-                    let inner_w = (b.size.width.0 - pad * 2.0).max(0.0);
-                    let next = compute_card_width(inner_w);
-                    if (card_w.get_untracked() - next).abs() > 1.5 {
-                        card_w.set(next);
-                    }
-                    if !restored.get() {
-                        restored.replace(true);
-                        let y = store::scroll_offset("category");
-                        if y > 0.5 {
-                            scroll_ref.scroll_to(point(px(0.0), px(y)), false);
-                        }
-                    }
-                })
-                .child(dynamic(move || {
-                    let paged = store::cat_works();
-                    let loading = store::cat_loading();
-                    if loading && paged.items.is_empty() {
-                        return view()
-                            .py_12()
-                            .items_center()
-                            .child(
-                                text(move || t("Loading"))
-                                    .text_sm()
-                                    .text_color(move || theme().muted_foreground),
-                            )
-                            .into_element();
-                    }
-                    if paged.items.is_empty() {
-                        return view()
-                            .py_12()
-                            .items_center()
-                            .child(
-                                text(move || t("NoResults"))
-                                    .text_sm()
-                                    .text_color(move || theme().muted_foreground),
-                            )
-                            .into_element();
-                    }
-                    let has_more = paged.items.len() < paged.total;
-                    let is_list = store::work_view_mode() == WorkViewMode::List;
-                    let mut grid = if is_list {
-                        view().w_full().px(px(pad)).gap_2p5()
-                    } else {
-                        view().w_full().px(px(pad)).flex_row().flex_wrap().gap(px(crate::ui::grid_gap()))
-                    };
-                    for item in paged.items {
-                        grid = grid.child(work_item_view(item, None, move || card_w.get()));
-                    }
-                    view()
-                        .w_full()
-                        .gap_4()
-                        .pb_6()
-                        .child(grid)
-                        .child(when(move || has_more, || {
-                            view().w_full().items_center().child(action(
-                                ButtonKind::Secondary,
-                                move || SharedString::from(t("LoadMore")),
-                                || store::load_category_works(true),
-                            ))
-                        }))
-                        .into_element()
-                })),
-        )
+        .child(paged_work_scroll_container(
+            "category",
+            store::cat_works,
+            store::cat_loading,
+            None,
+            false,
+            card_w,
+            || store::load_category_works(true),
+        ))
 }

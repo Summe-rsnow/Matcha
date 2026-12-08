@@ -1,0 +1,311 @@
+//! Navigation state, real mobile back-stack, scroll memory, floating dock visibility,
+//! and global mobile action-sheet controller.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::LazyLock;
+
+use bento::ui::ActionSheetItem;
+use nsh_core::prelude::*;
+use parking_lot::Mutex;
+
+use crate::db::models::ContentType;
+
+use super::state::{
+    CatThemesExpandedState, ContentTypeState, DetailState, DiscoverBannerIdxState,
+    DiscoverFeedState, DownloadFilter, DownloadFilterState, FilterOptsState,
+    MobileActionSheetPayload, MobileActionSheetState, MobileBottomBarVisibleState,
+    PrevContentTypeState, PrevRouteState, RankWorksState, ReaderChapterIdState, ReaderCpOpenState,
+    ReaderErrorState, ReaderHudState, ReaderLoadingState, ReaderQsOpenState,
+    ReaderReturnRouteState, Route, RouteStackState, RouteState, SettingsSection,
+    SettingsSectionState, ShelfFilter, ShelfFilterState,
+};
+
+static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ACTION_SHEET_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn mobile_bottom_bar_visible() -> bool {
+    global::<MobileBottomBarVisibleState>().get().0
+}
+
+pub fn set_mobile_bottom_bar_visible(visible: bool) {
+    let sig = global::<MobileBottomBarVisibleState>();
+    if sig.get_untracked().0 != visible {
+        sig.set(MobileBottomBarVisibleState(visible));
+    }
+}
+
+pub fn scroll_offset(key: &str) -> f32 {
+    SCROLL_OFFSETS.lock().get(key).copied().unwrap_or(0.0)
+}
+
+pub fn set_scroll_offset(key: &str, y: f32) {
+    let clamped = y.max(0.0);
+    let prev = {
+        let mut map = SCROLL_OFFSETS.lock();
+        map.insert(key.to_owned(), clamped)
+    };
+    if !key.starts_with("detail:") {
+        if clamped <= 16.0 {
+            set_mobile_bottom_bar_visible(true);
+        } else if let Some(prev_y) = prev {
+            if clamped > prev_y + 12.0 {
+                set_mobile_bottom_bar_visible(false);
+            } else if clamped + 10.0 < prev_y {
+                set_mobile_bottom_bar_visible(true);
+            }
+        }
+    }
+}
+
+pub fn shelf_filter() -> ShelfFilter {
+    global::<ShelfFilterState>().get().0
+}
+pub fn set_shelf_filter(f: ShelfFilter) {
+    global::<ShelfFilterState>().set(ShelfFilterState(f));
+}
+pub fn download_filter() -> DownloadFilter {
+    global::<DownloadFilterState>().get().0
+}
+pub fn set_download_filter(f: DownloadFilter) {
+    global::<DownloadFilterState>().set(DownloadFilterState(f));
+}
+pub fn settings_section() -> SettingsSection {
+    global::<SettingsSectionState>().get().0
+}
+pub fn set_settings_section(sec: SettingsSection) {
+    global::<SettingsSectionState>().set(SettingsSectionState(sec));
+}
+pub fn discover_banner_idx() -> usize {
+    global::<DiscoverBannerIdxState>().get().0
+}
+pub fn set_discover_banner_idx(idx: usize) {
+    global::<DiscoverBannerIdxState>().set(DiscoverBannerIdxState(idx));
+}
+pub fn cat_themes_expanded() -> bool {
+    global::<CatThemesExpandedState>().get().0
+}
+pub fn set_cat_themes_expanded(expanded: bool) {
+    global::<CatThemesExpandedState>().set(CatThemesExpandedState(expanded));
+}
+
+// ── Global Mobile Action Sheet ───────────────────────────────────────────────
+
+pub fn active_action_sheet() -> Option<MobileActionSheetPayload> {
+    global::<MobileActionSheetState>().get().0
+}
+
+pub fn open_action_sheet(
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    items: impl Fn() -> Vec<ActionSheetItem> + 'static,
+) {
+    let id = ACTION_SHEET_SEQ.fetch_add(1, Ordering::Relaxed);
+    global::<MobileActionSheetState>().set(MobileActionSheetState(Some(
+        MobileActionSheetPayload {
+            id,
+            title: title.into(),
+            subtitle,
+            items: Rc::new(items),
+        },
+    )));
+}
+
+pub fn close_action_sheet() -> bool {
+    let sig = global::<MobileActionSheetState>();
+    if sig.get_untracked().0.is_some() {
+        sig.set(MobileActionSheetState(None));
+        true
+    } else {
+        false
+    }
+}
+
+// ── Routes & Navigation Stack ────────────────────────────────────────────────
+
+pub fn route() -> Route {
+    global::<RouteState>().get().0
+}
+
+pub fn active_tab_route() -> Route {
+    match route() {
+        Route::Detail { .. } | Route::MangaReader { .. } | Route::NovelReader { .. } => {
+            global::<PrevRouteState>().get().0
+        }
+        other => other,
+    }
+}
+
+fn trigger_lazy_load_for_route(next: &Route) {
+    match next {
+        Route::Discover => {
+            if global::<DiscoverFeedState>().get_untracked().0.is_none() {
+                super::explore::load_discover();
+            }
+        }
+        Route::Category => {
+            if global::<FilterOptsState>().get_untracked().0.themes.is_empty() {
+                super::explore::load_category_options_and_works();
+            }
+        }
+        Route::Rank => {
+            if global::<RankWorksState>().get_untracked().0.items.is_empty() {
+                super::explore::load_ranks(false);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_primary_tab(r: &Route) -> bool {
+    matches!(
+        r,
+        Route::Bookshelf | Route::Discover | Route::Downloads | Route::Settings
+    )
+}
+
+fn record_history_transition(cur: &Route, cur_ct: ContentType, next: &Route) {
+    if cur == next || next.is_reader() {
+        return;
+    }
+    let stack_sig = global::<RouteStackState>();
+    if matches!(next, Route::Bookshelf) {
+        stack_sig.set(RouteStackState(Vec::new()));
+        return;
+    }
+    // Switching laterally within Explore subtabs does not stack redundant entries.
+    if cur.is_explore() && next.is_explore() {
+        return;
+    }
+    stack_sig.update(|s| {
+        if is_primary_tab(next) {
+            // Keep Bookshelf as root when hopping between primary tabs.
+            s.0.clear();
+            s.0.push((Route::Bookshelf, cur_ct));
+        } else {
+            if s.0.last().map(|(r, _)| r) != Some(cur) {
+                s.0.push((cur.clone(), cur_ct));
+            }
+            if s.0.len() > 24 {
+                s.0.remove(0);
+            }
+        }
+    });
+}
+
+pub fn navigate(next: Route) {
+    set_mobile_bottom_bar_visible(true);
+    close_action_sheet();
+    let cur = global::<RouteState>().get_untracked().0;
+    let cur_ct = global::<ContentTypeState>().get_untracked().0;
+
+    if !cur.is_reader() && !matches!(cur, Route::Detail { .. }) && matches!(next, Route::Detail { .. })
+    {
+        batch(|| {
+            global::<PrevRouteState>().set(PrevRouteState(cur.clone()));
+            global::<PrevContentTypeState>().set(PrevContentTypeState(cur_ct));
+        });
+    }
+
+    record_history_transition(&cur, cur_ct, &next);
+    global::<RouteState>().set(RouteState(next.clone()));
+    trigger_lazy_load_for_route(&next);
+}
+
+fn navigate_without_push(target: Route, target_ct: Option<ContentType>) {
+    set_mobile_bottom_bar_visible(true);
+    close_action_sheet();
+    if let Some(ct) = target_ct
+        && global::<ContentTypeState>().get_untracked().0 != ct
+    {
+        super::settings::set_content_type(ct);
+    }
+    global::<RouteState>().set(RouteState(target.clone()));
+    trigger_lazy_load_for_route(&target);
+}
+
+pub fn go_back_from_detail() {
+    let popped = {
+        let mut popped_val = None;
+        global::<RouteStackState>().update(|s| {
+            popped_val = s.0.pop();
+        });
+        popped_val
+    };
+    if let Some((prev, prev_ct)) = popped {
+        navigate_without_push(prev, Some(prev_ct));
+    } else {
+        let prev = global::<PrevRouteState>().get_untracked().0;
+        let prev_ct = global::<PrevContentTypeState>().get_untracked().0;
+        navigate_without_push(prev, Some(prev_ct));
+    }
+}
+
+pub fn go_back_from_reader() {
+    let return_route = global::<ReaderReturnRouteState>().get_untracked().0;
+    let target = if let Some(prev) = return_route {
+        prev
+    } else if let Some(d) = global::<DetailState>().get_untracked().0 {
+        Route::Detail {
+            content_type: d.content_type,
+            path_word: d.path_word,
+        }
+    } else {
+        Route::Bookshelf
+    };
+    batch(|| {
+        global::<ReaderReturnRouteState>().set(ReaderReturnRouteState(None));
+        global::<ReaderChapterIdState>().set(ReaderChapterIdState(String::new()));
+        global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+        global::<ReaderErrorState>().set(ReaderErrorState(None));
+        global::<ReaderCpOpenState>().set(ReaderCpOpenState(false));
+        global::<ReaderQsOpenState>().set(ReaderQsOpenState(false));
+        global::<ReaderHudState>().set(ReaderHudState(true));
+        global::<RouteState>().set(RouteState(target));
+    });
+    set_mobile_bottom_bar_visible(true);
+}
+
+/// Handles Android hardware/gesture back press following a real navigation stack.
+///
+/// Returns `true` if handled inside Matcha, or `false` when already on the root
+/// [`Route::Bookshelf`] screen so the OS can exit/minimize the app.
+pub fn handle_mobile_back() -> bool {
+    if close_action_sheet() {
+        return true;
+    }
+    if super::settings::about_open() {
+        super::settings::set_about_open(false);
+        return true;
+    }
+    match global::<RouteState>().get_untracked().0 {
+        Route::MangaReader { .. } | Route::NovelReader { .. } => {
+            if !super::reader::close_reader_popovers() {
+                go_back_from_reader();
+            }
+            true
+        }
+        Route::Detail { .. } => {
+            go_back_from_detail();
+            true
+        }
+        Route::Bookshelf => false,
+        _ => {
+            let popped = {
+                let mut val = None;
+                global::<RouteStackState>().update(|s| {
+                    val = s.0.pop();
+                });
+                val
+            };
+            if let Some((prev, prev_ct)) = popped {
+                navigate_without_push(prev, Some(prev_ct));
+            } else {
+                navigate_without_push(Route::Bookshelf, None);
+            }
+            true
+        }
+    }
+}

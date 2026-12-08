@@ -15,8 +15,9 @@ use crate::db::models::{ContentType, DownloadStatus, DownloadTask};
 use crate::i18n::Locale;
 use crate::store::{self, DownloadFilter};
 use crate::ui::{
-    action_sm, card, content_type_badge_with_text, empty_state, filter_chip, focus_ring, icons,
-    progress_bar, remote_cover_image, status_badge, t, ButtonKind, ValueTone, MOTION_INSTANT_MS,
+    action_sm, bottom_scroll_clearance, card, content_type_badge_with_text, empty_state,
+    filter_chip, focus_ring, icons, metrics, page_horizontal_padding, progress_bar,
+    remote_cover_image, status_badge, t, ButtonKind, ValueTone, MOTION_INSTANT_MS,
 };
 
 struct WorkDownloadGroup {
@@ -168,8 +169,9 @@ fn select_check_badge(checked: bool) -> impl IntoElement {
 }
 
 pub fn downloads_screen() -> impl IntoElement {
-    let is_mobile = bento::shell::is_mobile_platform();
-    let pad = if is_mobile { 12.0_f32 } else { 20.0_f32 };
+    let m = metrics();
+    let is_mobile = m.is_mobile;
+    let pad = m.page_padding;
     let scroll_ref = element_ref();
     let restored = stored(false);
     let selected_work: Signal<Option<(ContentType, String)>> = signal(None);
@@ -179,7 +181,7 @@ pub fn downloads_screen() -> impl IntoElement {
     view()
         .flex_1()
         .h_full()
-        .pt(px(pad))
+        .pt(px(if is_mobile { 8.0 } else { pad }))
         .gap_3()
         .child(dynamic(move || {
             let paused = store::downloads_paused();
@@ -307,27 +309,42 @@ pub fn downloads_screen() -> impl IntoElement {
                     .filter(|t| matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled))
                     .count();
                 let has_any = !all_dls.is_empty();
+                let (pad_l, pad_r) = page_horizontal_padding();
 
-                view()
-                    .px(px(pad))
+                // On mobile when there are no download tasks at all, collapse the top
+                // action row completely so filter chips start immediately with zero wasted space.
+                if is_mobile && !has_any {
+                    return view().into_element();
+                }
+
+                let mut top_row = view()
+                    .pl(px(pad_l))
+                    .pr(px(pad_r))
                     .flex_row()
                     .flex_wrap()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_2();
+                if !is_mobile {
+                    top_row = top_row.justify_between();
+                }
+
+                top_row
                     .child(
                         view()
                             .flex_row()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(
-                                text(move || t("DownloadsTitle"))
-                                    .role(AccessibilityRole::Header)
-                                    .text_lg()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
-                            )
+                            .child(when(
+                                move || !is_mobile,
+                                || {
+                                    text(move || t("DownloadsTitle"))
+                                        .role(AccessibilityRole::Header)
+                                        .text_lg()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || theme().foreground)
+                                },
+                            ))
                             .child(when(
                                 move || active_total > 0,
                                 move || {
@@ -440,10 +457,15 @@ pub fn downloads_screen() -> impl IntoElement {
                                     )
                                 },
                             ))
-                            .child(action_sm(
-                                ButtonKind::Ghost,
-                                move || SharedString::from(t("DownloadClearRecords")),
-                                store::clear_finished_downloads,
+                            .child(when(
+                                move || has_any,
+                                || {
+                                    action_sm(
+                                        ButtonKind::Ghost,
+                                        move || SharedString::from(t("DownloadClearRecords")),
+                                        store::clear_finished_downloads,
+                                    )
+                                },
                             )),
                     )
                     .into_element()
@@ -693,7 +715,13 @@ fn render_grouped_work_list(
 
     let is_zh = store::locale() == Locale::ZhCn;
     let paused = store::downloads_paused();
-    let mut col = view().w_full().px(px(pad)).gap_2p5().pb_6();
+    let (pad_l, pad_r) = page_horizontal_padding();
+    let mut col = view()
+        .w_full()
+        .pl(px(pad_l))
+        .pr(px(pad_r))
+        .gap_2p5()
+        .pb(move || px(bottom_scroll_clearance()));
 
     for g in groups {
         let ct = g.content_type;
@@ -920,7 +948,13 @@ fn render_work_download_detail(
             .into_element();
     }
 
-    let mut col = view().w_full().px(px(pad)).gap_2().pb_6();
+    let (pad_l, pad_r) = page_horizontal_padding();
+    let mut col = view()
+        .w_full()
+        .pl(px(pad_l))
+        .pr(px(pad_r))
+        .gap_2()
+        .pb(move || px(bottom_scroll_clearance()));
     for task in list {
         let tid = task.id.clone();
         let is_checked = cur_sel.contains(&tid);

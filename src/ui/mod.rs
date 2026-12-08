@@ -1,22 +1,27 @@
 //! Matcha's styled UI layer re-exporting Bento controls plus online cover card helpers.
 
 pub mod icons;
+pub mod page;
 
 pub use bento::ui::{
-    action, action_busy, action_disabled, action_sm, action_sm_disabled, action_with_icon,
-    bottom_nav_item, button,
-    card, checkbox, checkbox_labeled, color, confirm_dialog, divider, empty_state, external_link,
-    external_link_button, filter_chip, focus_ring, hint_tooltip, icon_action, icon_action_disabled,
-    icon_action_spinning_with_tip, icon_action_with_tip, meta_row, modal_dialog, mono_font,
-    notice_toast, progress_bar, progress_modal_dialog, radio_option, radio_option_labeled, radius,
-    search_input, search_input_reactive, search_input_with_submit, section_header, segmented_icon,
-    segmented_icon_reactive,
-    segmented_text_group, segmented_text_item, sidebar_nav_item, sidebar_nav_item_reactive,
-    slider, status_badge, styled_context_menu, styled_menu, styled_menu_item,
-    styled_menu_item_checked,
-    styled_menu_separator, styled_popover, tag_input, text_field, textarea, toggle_switch,
-    toggle_switch_labeled, toolbar_separator, ButtonKind, IconKind, ValueTone, MOTION_BASE_MS,
+    action, action_busy, action_disabled, action_sheet, action_sm, action_sm_disabled,
+    action_with_icon, bottom_nav_item, button, card, checkbox, checkbox_labeled, color,
+    confirm_dialog, divider, empty_state, external_link, external_link_button, filter_chip,
+    focus_ring, hint_tooltip, icon_action, icon_action_disabled, icon_action_spinning_with_tip,
+    icon_action_with_tip, meta_row, modal_dialog, mono_font, notice_toast, progress_bar,
+    progress_modal_dialog, radio_option, radio_option_labeled, radius, search_input,
+    search_input_reactive, search_input_with_submit, section_header, segmented_icon,
+    segmented_icon_reactive, segmented_text_group, segmented_text_item, sidebar_nav_item,
+    sidebar_nav_item_reactive, slider, status_badge, styled_context_menu, styled_menu,
+    styled_menu_item, styled_menu_item_checked, styled_menu_separator, styled_popover, tag_input,
+    text_field, textarea, toggle_switch, toggle_switch_labeled, toolbar_separator,
+    ActionSheetItem, ActionSheetTone, ButtonKind, IconKind, ValueTone, MOTION_BASE_MS,
     MOTION_FAST_MS, MOTION_INSTANT_MS, MOTION_SLOW_MS,
+};
+pub use page::{
+    async_state_shell, bottom_scroll_clearance, metrics, open_work_summary_sheet,
+    page_horizontal_padding, paged_work_scroll_container, safe_insets, screen_toolbar,
+    work_scroll_container,
 };
 
 use nsh_base::{button as base_button, theme};
@@ -111,35 +116,14 @@ pub fn format_short_datetime(raw: &str) -> String {
     trimmed.to_owned()
 }
 
-/// Shared horizontal & vertical gap for work grids (`8px` on mobile, `12px` on desktop).
+/// Shared horizontal & vertical gap for work grids (delegated to `bento::shell::LayoutMetrics`).
 pub fn grid_gap() -> f32 {
-    if bento::shell::is_mobile_platform() {
-        8.0
-    } else {
-        12.0
-    }
+    metrics().grid_gap
 }
 
-/// Computes a responsive card width that evenly fills `container_w` without
-/// leaving large empty gaps on the right edge (3 compact columns on phones,
-/// responsive multi-column grid on tablets and desktops).
+/// Computes a responsive card width via `bento::shell::LayoutMetrics`.
 pub fn compute_card_width(container_w: f32) -> f32 {
-    let gap = grid_gap();
-    if container_w <= 100.0 {
-        return if bento::shell::is_mobile_platform() {
-            104.0
-        } else {
-            152.0
-        };
-    }
-    let compact = bento::shell::is_mobile_platform() || container_w < 540.0;
-    if compact {
-        let cols = ((container_w + gap) / (112.0 + gap)).floor().max(3.0);
-        (((container_w - gap * (cols - 1.0) - 4.0) / cols).floor()).clamp(80.0, 152.0)
-    } else {
-        let cols = ((container_w + gap) / (168.0 + gap)).floor().max(2.0);
-        (((container_w - gap * (cols - 1.0) - 4.0) / cols).floor()).clamp(110.0, 224.0)
-    }
+    metrics().compute_card_width(container_w)
 }
 
 /// Renders an asynchronously fetched remote cover image with a clean semantic placeholder.
@@ -196,6 +180,9 @@ pub fn work_card_sized(
     } else {
         work.last_chapter_name.clone().unwrap_or_default()
     };
+
+    let is_mobile = bento::shell::is_mobile_platform();
+    let work_for_sheet = work.clone();
 
     let card_body = base_button()
         .on_press(move || store::open_detail(ct, pw.clone()))
@@ -294,45 +281,73 @@ pub fn work_card_sized(
                 )
                 .child(
                     view()
-                        .p(if bento::shell::is_mobile_platform() {
-                            px(6.0)
-                        } else {
-                            px(10.0)
-                        })
-                        .gap_0p5()
+                        .p(if is_mobile { px(6.0) } else { px(10.0) })
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
                         .child(
-                            text(title)
-                                .number_of_lines(1)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().foreground),
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .gap_0p5()
+                                .child(
+                                    text(title)
+                                        .number_of_lines(1)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    text(subtitle)
+                                        .number_of_lines(1)
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                ),
                         )
-                        .child(
-                            text(subtitle)
-                                .number_of_lines(1)
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground),
-                        ),
+                        .child(when(
+                            move || is_mobile,
+                            move || {
+                                let w_sheet = work_for_sheet.clone();
+                                base_button()
+                                    .on_press(move || open_work_summary_sheet(w_sheet.clone()))
+                                    .accessibility_label(t("MoreActions"))
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .active(|s| s.bg(move || theme().accent))
+                                    .child(icons::svg_icon(icons::MORE_HORIZONTAL, 15.0, move || {
+                                        theme().muted_foreground
+                                    }))
+                            },
+                        )),
                 ),
         );
 
-    styled_context_menu()
-        .trigger(card_body)
-        .child(styled_menu_item(
-            move || SharedString::from(t("ContextOpenDetail")),
-            move || store::open_detail(ct, pw_menu_open.clone()),
-        ))
-        .child(styled_menu_separator())
-        .child(styled_menu_item(
-            move || {
-                SharedString::from(if store::is_in_bookshelf(ct, &pw_menu_check) {
-                    t("BookshelfRemove")
-                } else {
-                    t("BookshelfAdd")
-                })
-            },
-            move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
-        ))
+    if is_mobile {
+        card_body.into_element()
+    } else {
+        styled_context_menu()
+            .trigger(card_body)
+            .child(styled_menu_item(
+                move || SharedString::from(t("ContextOpenDetail")),
+                move || store::open_detail(ct, pw_menu_open.clone()),
+            ))
+            .child(styled_menu_separator())
+            .child(styled_menu_item(
+                move || {
+                    SharedString::from(if store::is_in_bookshelf(ct, &pw_menu_check) {
+                        t("BookshelfRemove")
+                    } else {
+                        t("BookshelfAdd")
+                    })
+                },
+                move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
+            ))
+            .into_element()
+    }
 }
 
 /// Horizontal full-width list card for works (cover on left, title/authors/badges/brief/meta on right).
@@ -348,6 +363,8 @@ pub fn work_list_card(work: WorkSummary, rank_badge: Option<usize>) -> impl Into
     let authors = work.authors.join(" / ");
     let status = work.status_display.clone();
     let brief = work.brief.clone();
+    let is_mobile = bento::shell::is_mobile_platform();
+    let work_for_sheet = work.clone();
     let last_ch = work.last_chapter_name.clone().unwrap_or_default();
     let updated_at = format_short_datetime(&work.updated_at);
 
@@ -520,27 +537,51 @@ pub fn work_list_card(work: WorkSummary, rank_badge: Option<usize>) -> impl Into
                                 .text_xs()
                                 .tabular_nums()
                                 .text_color(move || theme().muted_foreground),
-                        ),
+                        )
+                        .child(when(
+                            move || is_mobile,
+                            move || {
+                                let w_sheet = work_for_sheet.clone();
+                                base_button()
+                                    .on_press(move || open_work_summary_sheet(w_sheet.clone()))
+                                    .accessibility_label(t("MoreActions"))
+                                    .w(px(34.0))
+                                    .h(px(34.0))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .active(|s| s.bg(move || theme().accent))
+                                    .child(icons::svg_icon(icons::MORE_HORIZONTAL, 16.0, move || {
+                                        theme().muted_foreground
+                                    }))
+                            },
+                        )),
                 ),
         );
 
-    styled_context_menu()
-        .trigger(row_body)
-        .child(styled_menu_item(
-            move || SharedString::from(t("ContextOpenDetail")),
-            move || store::open_detail(ct, pw_menu_open.clone()),
-        ))
-        .child(styled_menu_separator())
-        .child(styled_menu_item(
-            move || {
-                SharedString::from(if store::is_in_bookshelf(ct, &pw_menu_check) {
-                    t("BookshelfRemove")
-                } else {
-                    t("BookshelfAdd")
-                })
-            },
-            move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
-        ))
+    if is_mobile {
+        row_body.into_element()
+    } else {
+        styled_context_menu()
+            .trigger(row_body)
+            .child(styled_menu_item(
+                move || SharedString::from(t("ContextOpenDetail")),
+                move || store::open_detail(ct, pw_menu_open.clone()),
+            ))
+            .child(styled_menu_separator())
+            .child(styled_menu_item(
+                move || {
+                    SharedString::from(if store::is_in_bookshelf(ct, &pw_menu_check) {
+                        t("BookshelfRemove")
+                    } else {
+                        t("BookshelfAdd")
+                    })
+                },
+                move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
+            ))
+            .into_element()
+    }
 }
 
 /// Renders a work as either a grid card or a full-width list card based on [`store::work_view_mode`].
@@ -555,29 +596,30 @@ pub fn work_item_view(
     }
 }
 
-/// Compact icon button that toggles between Grid view and List view across work screens.
+/// Shared top-bar icon button that toggles globally between Grid view and List view.
 pub fn view_mode_toggle_button() -> impl IntoElement {
+    let is_mobile = bento::shell::is_mobile_platform();
+    let sz = if is_mobile { 40.0 } else { 28.0 };
+    let icon_sz = if is_mobile { 19.0 } else { 15.0 };
     base_button()
+        .test_id("global-view-mode-toggle")
         .on_press(store::toggle_work_view_mode)
         .accessibility_label("Toggle Grid / List View")
-        .w(px(30.0))
-        .h(px(30.0))
+        .w(px(sz))
+        .h(px(sz))
         .items_center()
         .justify_center()
-        .rounded(radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .rounded_full()
         .hover(|s| s.bg(move || theme().accent))
-        .active(|s| s.scale(0.95))
-        .transition_transform()
+        .active(|s| s.bg(move || theme().muted).scale(0.95))
+        .transition_colors()
         .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
         .focus_visible(focus_ring)
-        .child(dynamic(|| {
+        .child(dynamic(move || {
             let icon = match store::work_view_mode() {
                 WorkViewMode::Grid => icons::LIST,
                 WorkViewMode::List => icons::LAYOUT_GRID,
             };
-            icons::svg_icon(icon, 15.0, move || theme().foreground).into_element()
+            icons::svg_icon(icon, icon_sz, move || theme().foreground).into_element()
         }))
 }

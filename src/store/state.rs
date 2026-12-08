@@ -1,0 +1,483 @@
+//! Private reactive state containers, enums, atomics, and database initialization for Matcha.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
+
+use bento::shell::NoticeCenter;
+use bento::ui::ActionSheetItem;
+use bento::updater::UpdateStatus;
+use bento::{set_bento_locale, BentoLocale};
+use nsh_core::prelude::*;
+use parking_lot::Mutex;
+use redb::Database;
+
+use crate::db::models::{
+    AppSettings, AudienceType, BookshelfItem, ChapterItem, ContentType, DownloadStatus,
+    DownloadTask, FilterOptions, HistoryItem, HomeFeed, NodeSpeedResult, PagedWorks, RankDateType,
+    WorkDetail,
+};
+use crate::db::{self, operations};
+use crate::i18n::Locale;
+use crate::novel::NovelBlock;
+
+/// Top-level application routes. Both Desktop and Android open directly on [`Route::Bookshelf`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Route {
+    Discover,
+    Category,
+    Rank,
+    #[default]
+    Bookshelf,
+    Downloads,
+    History,
+    Search,
+    Detail {
+        content_type: ContentType,
+        path_word: String,
+    },
+    MangaReader {
+        path_word: String,
+        chapter_id: String,
+    },
+    NovelReader {
+        path_word: String,
+        volume_id: String,
+    },
+    Settings,
+}
+
+impl Route {
+    /// Whether this route belongs to the Explore tab family (`Discover` / `Category` / `Rank`).
+    pub fn is_explore(&self) -> bool {
+        matches!(self, Self::Discover | Self::Category | Self::Rank)
+    }
+
+    /// Whether this route is a fullscreen immersive reader.
+    pub fn is_reader(&self) -> bool {
+        matches!(self, Self::MangaReader { .. } | Self::NovelReader { .. })
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct DbHandle(pub(super) Option<Arc<Mutex<Database>>>);
+impl PartialEq for DbHandle {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShelfFilter {
+    #[default]
+    All,
+    Manga,
+    Novel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadFilter {
+    #[default]
+    All,
+    Active,
+    Completed,
+    Failed,
+}
+
+/// Logical subsections of the Settings screen (segmented tabs on both Desktop and Mobile).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsSection {
+    #[default]
+    Network,
+    Storage,
+    Appearance,
+}
+
+/// Payload rendered by the global mobile bottom action sheet (`bento::ui::action_sheet`).
+#[derive(Clone)]
+pub struct MobileActionSheetPayload {
+    pub id: u64,
+    pub title: SharedString,
+    pub subtitle: Option<SharedString>,
+    pub items: std::rc::Rc<dyn Fn() -> Vec<ActionSheetItem>>,
+}
+
+impl PartialEq for MobileActionSheetPayload {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RootOwnerState(pub(super) Option<Owner>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RouteState(pub(super) Route);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct PrevRouteState(pub(super) Route);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct PrevContentTypeState(pub(super) ContentType);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RouteStackState(pub(super) Vec<(Route, ContentType)>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ContentTypeState(pub(super) ContentType);
+#[derive(Clone, PartialEq)]
+pub(super) struct MobileBottomBarVisibleState(pub(super) bool);
+impl Default for MobileBottomBarVisibleState {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct MobileActionSheetState(pub(super) Option<MobileActionSheetPayload>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ShelfFilterState(pub(super) ShelfFilter);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DownloadFilterState(pub(super) DownloadFilter);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SettingsSectionState(pub(super) SettingsSection);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DiscoverBannerIdxState(pub(super) usize);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CatThemesExpandedState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SettingsState(pub(super) AppSettings);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct LocaleState(pub(super) Locale);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct AboutOpenState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct UpdateState(pub(super) UpdateStatus);
+
+// Discover
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DiscoverFeedState(pub(super) Option<HomeFeed>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DiscoverLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DiscoverErrorState(pub(super) Option<String>);
+
+// Category
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FilterOptsState(pub(super) FilterOptions);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CatThemeState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CatRegionState(pub(super) String);
+#[derive(Clone, PartialEq)]
+pub(super) struct CatOrderingState(pub(super) String);
+impl Default for CatOrderingState {
+    fn default() -> Self {
+        Self("-popular".to_owned())
+    }
+}
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CatWorksState(pub(super) PagedWorks);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CatLoadingState(pub(super) bool);
+
+// Rank
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RankDateState(pub(super) RankDateType);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RankAudienceState(pub(super) AudienceType);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RankWorksState(pub(super) PagedWorks);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RankLoadingState(pub(super) bool);
+
+// Search
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchQueryState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchWorksState(pub(super) PagedWorks);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchLoadingState(pub(super) bool);
+
+// Bookshelf, Downloads & History
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct BookshelfState(pub(super) Vec<BookshelfItem>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct BookshelfCheckingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DownloadsState(pub(super) Vec<DownloadTask>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct HistoryState(pub(super) Vec<HistoryItem>);
+
+// Detail
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailState(pub(super) Option<WorkDetail>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailGroupState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailChaptersState(pub(super) Vec<ChapterItem>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailErrorState(pub(super) Option<String>);
+
+// Readers
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderWorkTitleState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderWorkCoverState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderPathWordState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderReturnRouteState(pub(super) Option<Route>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderChapterIdState(pub(super) String);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderChaptersState(pub(super) Vec<ChapterItem>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderChapterIdxState(pub(super) usize);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderErrorState(pub(super) Option<String>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderHudState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderCpOpenState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderQsOpenState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct MangaPagesState(pub(super) Vec<String>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct MangaPageIdxState(pub(super) usize);
+#[derive(Clone, PartialEq)]
+pub(super) struct MangaZoomState(pub(super) f32);
+impl Default for MangaZoomState {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct NovelBlocksState(pub(super) Vec<NovelBlock>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct NovelOffsetState(pub(super) usize);
+
+// Network speed test
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SpeedTestResultsState(pub(super) Vec<NodeSpeedResult>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SpeedTestRunningState(pub(super) bool);
+
+// Cache management stats
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CacheStatsState(pub(super) crate::cache::CacheStats);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CacheRebuildBusyState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DownloadPausedState(pub(super) bool);
+
+pub(super) const SINGLE_PAGE_PREFETCH_AHEAD: usize = 4;
+pub(super) const DOUBLE_PAGE_PREFETCH_AHEAD: usize = 8;
+
+#[derive(Default, Clone)]
+pub(super) struct CategoryCacheEntry {
+    pub(super) filter_options: FilterOptions,
+    pub(super) theme: String,
+    pub(super) region: String,
+    pub(super) ordering: String,
+    pub(super) works: PagedWorks,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct SearchCacheEntry {
+    pub(super) query: String,
+    pub(super) works: PagedWorks,
+}
+
+#[derive(Default)]
+pub(super) struct ContentCache {
+    pub(super) discover: HashMap<ContentType, HomeFeed>,
+    pub(super) category: HashMap<ContentType, CategoryCacheEntry>,
+    pub(super) rank: HashMap<ContentType, PagedWorks>,
+    pub(super) search: HashMap<ContentType, SearchCacheEntry>,
+}
+
+pub(super) static CONTENT_CACHE: LazyLock<Mutex<ContentCache>> =
+    LazyLock::new(|| Mutex::new(ContentCache::default()));
+pub(super) static DISCOVER_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static CAT_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static RANK_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static SEARCH_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static DETAIL_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static DETAIL_GROUP_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static READER_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(super) static CHAPTER_PAGES_CACHE: LazyLock<Mutex<HashMap<(String, String), Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub(super) static IN_FLIGHT_CHAPTER_PAGES: LazyLock<Mutex<HashSet<(String, String)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static ACTIVE_DOWNLOAD_WORKERS: AtomicUsize = AtomicUsize::new(0);
+pub(super) static DOWNLOAD_SESSION_COMPLETED: AtomicUsize = AtomicUsize::new(0);
+pub(super) static DOWNLOAD_SESSION_FAILED: AtomicUsize = AtomicUsize::new(0);
+pub(super) const STOP_NONE: u8 = 0;
+pub(super) const STOP_PAUSE: u8 = 1;
+pub(super) const STOP_CANCEL: u8 = 2;
+pub(super) const STOP_DELETE: u8 = 3;
+
+#[derive(Clone)]
+pub(super) struct DownloadTaskControl {
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) reason: Arc<AtomicU8>,
+}
+
+impl DownloadTaskControl {
+    pub(super) fn new() -> Self {
+        Self {
+            cancel: Arc::new(AtomicBool::new(false)),
+            reason: Arc::new(AtomicU8::new(STOP_NONE)),
+        }
+    }
+
+    pub(super) fn signal_stop(&self, stop_reason: u8) {
+        let _ = self.reason.fetch_max(stop_reason, Ordering::AcqRel);
+        self.cancel.store(true, Ordering::Release);
+    }
+
+    pub(super) fn stop_reason(&self) -> u8 {
+        self.reason.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_deleted(&self) -> bool {
+        self.stop_reason() == STOP_DELETE
+    }
+}
+
+pub(super) static DOWNLOAD_PAUSED: AtomicBool = AtomicBool::new(false);
+pub(super) static DOWNLOAD_CANCEL_FLAGS: LazyLock<Mutex<HashMap<String, DownloadTaskControl>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(super) fn root_owner() -> Owner {
+    global::<RootOwnerState>()
+        .get_untracked()
+        .0
+        .expect("Matcha store not initialized")
+}
+
+pub(super) fn spawn_root<T: 'static>(fut: impl std::future::Future<Output = T> + 'static) {
+    let _ = root_owner().run(|| spawn(fut));
+}
+
+static PROCESS_DEFAULT_DB: LazyLock<Mutex<Option<Arc<Mutex<Database>>>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+pub(super) fn current_db() -> Option<Arc<Mutex<Database>>> {
+    global::<DbHandle>().get_untracked().0
+}
+
+pub fn notices() -> NoticeCenter {
+    NoticeCenter::global()
+}
+
+pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
+    global::<RootOwnerState>().set(RootOwnerState(Some(Owner::current())));
+    super::images::reset_image_signals_for_new_owner();
+    // Guard against Android Activity recreate / hot-restart re-opening an already locked redb file.
+    if db_path.is_none() && current_db().is_some() {
+        return;
+    }
+    let cache_root = crate::paths::cache_root_for_db(db_path.as_deref());
+    let opened: Result<Arc<Mutex<Database>>, String> = match db_path {
+        Some(p) => db::open_at(&p).map(|d| Arc::new(Mutex::new(d))),
+        None => {
+            let mut slot = PROCESS_DEFAULT_DB.lock();
+            if let Some(existing) = slot.as_ref() {
+                Ok(Arc::clone(existing))
+            } else {
+                db::open_default().map(|d| {
+                    let arc = Arc::new(Mutex::new(d));
+                    *slot = Some(Arc::clone(&arc));
+                    arc
+                })
+            }
+        }
+    };
+    match opened {
+        Ok(arc) => {
+            let (loaded_settings, loc, shelf, shelf_covers, hist, dls) = {
+                let database = arc.lock();
+                let loaded_settings = operations::get_settings(&database).unwrap_or_default();
+                let loc = Locale::from_code(&loaded_settings.language);
+                let shelf = operations::get_bookshelf(&database).unwrap_or_default();
+                let shelf_covers: Vec<String> = shelf.iter().map(|s| s.cover.clone()).collect();
+                let hist = operations::get_history(&database).unwrap_or_default();
+                let mut dls = operations::get_downloads(&database).unwrap_or_default();
+                for t in &mut dls {
+                    if matches!(t.status, DownloadStatus::Downloading | DownloadStatus::Queued) {
+                        t.status = DownloadStatus::Cancelled;
+                        t.error = Some("Interrupted".to_owned());
+                        let _ = operations::upsert_download(&database, t);
+                    }
+                }
+                (loaded_settings, loc, shelf, shelf_covers, hist, dls)
+            };
+            let init_cache = crate::cache::init_global(cache_root).ok();
+            let init_stats = init_cache.as_ref().map(|c| c.stats()).unwrap_or_default();
+            batch(|| {
+                global::<DbHandle>().set(DbHandle(Some(arc)));
+                global::<RouteState>().set(RouteState(Route::Bookshelf));
+                global::<RouteStackState>().set(RouteStackState(Vec::new()));
+                global::<SettingsState>().set(SettingsState(loaded_settings.clone()));
+                global::<LocaleState>().set(LocaleState(loc));
+                set_bento_locale(BentoLocale::from_code(loc.as_code()));
+                global::<BookshelfState>().set(BookshelfState(shelf));
+                global::<DownloadsState>().set(DownloadsState(dls));
+                global::<HistoryState>().set(HistoryState(hist));
+                global::<ReaderHudState>().set(ReaderHudState(true));
+                global::<CacheStatsState>().set(CacheStatsState(init_stats));
+            });
+            loaded_settings.theme.apply();
+            let _ = bento::theme_accent::apply_accent_theme(
+                crate::MATCHA_THEME_JSON,
+                &loaded_settings.accent_color,
+            );
+            if let Some(cache_arc) = init_cache {
+                spawn_root(async move {
+                    let res = blocking(move || {
+                        let report = cache_arc.run_startup_maintenance(&shelf_covers);
+                        log::info!(
+                            "Cache startup maintenance: migrated_pinned={}, expired_api={}, orphans={}, dead_links={}",
+                            report.migrated_pinned,
+                            report.purged_expired_api,
+                            report.removed_orphan_files,
+                            report.removed_dead_entries
+                        );
+                        cache_arc.stats()
+                    })
+                    .await;
+                    if let Ok(stats) = res {
+                        global::<CacheStatsState>().set(CacheStatsState(stats));
+                    }
+                });
+            }
+            if auto_fetch {
+                super::explore::load_discover();
+            }
+        }
+        Err(err) => {
+            log::error!("Matcha db init failed: {err}");
+            notices().notify_bad(err);
+        }
+    }
+}
+
+pub fn load() {
+    init_with_db_path(None, true);
+}
+
+pub(super) fn update_settings(f: impl FnOnce(&mut AppSettings)) {
+    let mut next = global::<SettingsState>().get_untracked().0;
+    f(&mut next);
+    global::<SettingsState>().set(SettingsState(next.clone()));
+    if let Some(db_arc) = current_db() {
+        let _ = operations::save_settings(&db_arc.lock(), &next);
+    }
+}

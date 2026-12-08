@@ -6,125 +6,61 @@ use nsh_core::prelude::*;
 use crate::db::models::WorkViewMode;
 use crate::store;
 use crate::ui::{
-    action, action_sm, compute_card_width, content_type_badge_with_text, focus_ring, hint_tooltip,
-    icons, remote_cover_image, status_badge, styled_context_menu, styled_menu_item,
-    styled_menu_separator, t, view_mode_toggle_button, work_item_view, ButtonKind, ValueTone,
-    MOTION_FAST_MS,
+    action_sm, async_state_shell, content_type_badge_with_text, focus_ring, grid_gap, hint_tooltip,
+    icons, metrics, open_work_summary_sheet, page_horizontal_padding, remote_cover_image,
+    screen_toolbar, status_badge, styled_context_menu, styled_menu_item, styled_menu_separator, t,
+    work_item_view, work_scroll_container, ButtonKind, ValueTone, MOTION_FAST_MS,
 };
 
 pub fn discover_screen() -> impl IntoElement {
-    let is_mobile = bento::shell::is_mobile_platform();
-    let pad = if is_mobile { 12.0_f32 } else { 20.0_f32 };
+    let m = metrics();
+    let is_mobile = m.is_mobile;
     let container_w = signal(if is_mobile { 336.0_f32 } else { 820.0_f32 });
-    let card_w = signal(if is_mobile { 160.0_f32 } else { 168.0_f32 });
-    let scroll_ref = element_ref();
-    let restored = stored(false);
+    let card_w = signal(if is_mobile { 112.0_f32 } else { 168.0_f32 });
 
-    view()
+    let mut page = view()
         .flex_1()
         .h_full()
-        .pt(px(pad))
-        .gap_4()
-        .child(
-            view()
-                .px(px(pad))
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            text(move || t("NavDiscover"))
-                                .role(AccessibilityRole::Header)
-                                .text_lg()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(view_mode_toggle_button())
-                        .child(action_sm(
-                            ButtonKind::Secondary,
-                            move || SharedString::from(t("Refresh")),
-                            store::refresh_discover,
-                        )),
-                ),
-        )
-        .child(
-            when(
-                move || store::discover_loading() && store::discover_feed().is_none(),
-                || {
-                    view()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            text(move || t("Loading"))
-                                .text_sm()
-                                .text_color(move || theme().muted_foreground),
-                        )
-                },
-            )
-            .otherwise(move || {
-                when(
-                    move || store::discover_error().is_some() && store::discover_feed().is_none(),
-                    || {
-                        view()
-                            .flex_1()
-                            .items_center()
-                            .justify_center()
-                            .gap_3()
-                            .child(
-                                text(move || store::discover_error().unwrap_or_default())
-                                    .text_sm()
-                                    .text_color(move || theme().destructive),
-                            )
-                            .child(action(
-                                ButtonKind::Primary,
-                                move || SharedString::from(t("Retry")),
-                                store::refresh_discover,
-                            ))
-                    },
-                )
-                .otherwise(move || {
-                    scroll()
-                        .element_ref(&scroll_ref)
-                        .flex_1()
-                        .w_full()
-                        .on_scroll(|e: &ScrollEvent| {
-                            store::set_scroll_offset("discover", e.offset.y.0)
-                        })
-                        .on_layout(move |b: &Bounds<Points>| {
-                            let w = (b.size.width.0 - pad * 2.0).max(0.0);
-                            if w > 100.0 {
-                                if (container_w.get_untracked() - w).abs() > 4.0 {
-                                    container_w.set(w);
-                                }
-                                let next_cw = compute_card_width(w);
-                                if (card_w.get_untracked() - next_cw).abs() > 1.5 {
-                                    card_w.set(next_cw);
-                                }
-                            }
-                            if !restored.get() {
-                                restored.replace(true);
-                                let y = store::scroll_offset("discover");
-                                if y > 0.5 {
-                                    scroll_ref.scroll_to(point(px(0.0), px(y)), false);
-                                }
-                            }
-                        })
-                        .child(dynamic(move || {
-                            let Some(feed) = store::discover_feed() else {
-                                return view().into_element();
-                            };
-                            let mut root = view().w_full().px(px(pad)).gap_5().pb_6();
+        .pt(px(if is_mobile { 10.0 } else { m.page_padding }))
+        .gap_3();
+
+    if !is_mobile {
+        page = page.child(screen_toolbar(
+            text(move || t("NavDiscover"))
+                .role(AccessibilityRole::Header)
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+            action_sm(
+                ButtonKind::Secondary,
+                move || SharedString::from(t("Refresh")),
+                store::refresh_discover,
+            ),
+            true,
+        ));
+    }
+
+    page.child(async_state_shell(
+            || store::discover_loading() && store::discover_feed().is_none(),
+            || {
+                if store::discover_feed().is_none() {
+                    store::discover_error()
+                } else {
+                    None
+                }
+            },
+            store::refresh_discover,
+            move || {
+                work_scroll_container(
+                    "discover",
+                    card_w,
+                    Some(container_w),
+                    dynamic(move || {
+                        let Some(feed) = store::discover_feed() else {
+                            return view().into_element();
+                        };
+                        let (pad_l, pad_r) = page_horizontal_padding();
+                        let mut root = view().w_full().pl(px(pad_l)).pr(px(pad_r)).gap_5();
 
                             // Editorial spotlight carousel (portrait 3:4 cover on left + metadata on right)
                             if !feed.banners.is_empty() {
@@ -313,7 +249,34 @@ pub fn discover_screen() -> impl IntoElement {
                                                     )),
                                             );
 
-                                        slides_row = slides_row.child(
+                                        slides_row = slides_row.child(if is_mobile {
+                                            let b_sheet = b_menu.clone();
+                                            view()
+                                                .relative()
+                                                .child(banner_card)
+                                                .child(
+                                                    base_button()
+                                                        .on_press(move || {
+                                                            open_work_summary_sheet(b_sheet.clone())
+                                                        })
+                                                        .accessibility_label(t("MoreActions"))
+                                                        .absolute()
+                                                        .top(px(6.0))
+                                                        .right(px(6.0))
+                                                        .w(px(30.0))
+                                                        .h(px(30.0))
+                                                        .rounded_full()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .bg(move || theme().card.opacity(0.85))
+                                                        .child(icons::svg_icon(
+                                                            icons::MORE_HORIZONTAL,
+                                                            15.0,
+                                                            move || theme().foreground,
+                                                        )),
+                                                )
+                                                .into_element()
+                                        } else {
                                             styled_context_menu()
                                                 .trigger(banner_card)
                                                 .child(styled_menu_item(
@@ -339,8 +302,9 @@ pub fn discover_screen() -> impl IntoElement {
                                                             b_menu.clone(),
                                                         )
                                                     },
-                                                )),
-                                        );
+                                                ))
+                                                .into_element()
+                                        });
                                     }
 
                                     let mut dots_row = view()
@@ -459,7 +423,7 @@ pub fn discover_screen() -> impl IntoElement {
                                 let mut grid = if is_list {
                                     view().w_full().gap_2p5()
                                 } else {
-                                    view().w_full().flex_row().flex_wrap().gap(px(crate::ui::grid_gap()))
+                                    view().w_full().flex_row().flex_wrap().gap(px(grid_gap()))
                                 };
                                 for item in sec.items {
                                     grid = grid.child(work_item_view(
@@ -494,8 +458,8 @@ pub fn discover_screen() -> impl IntoElement {
                             }
 
                             root.into_element()
-                        }))
-                })
-            }),
-        )
+                    }),
+                )
+            },
+        ))
 }
