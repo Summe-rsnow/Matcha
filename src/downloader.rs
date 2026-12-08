@@ -7,19 +7,81 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::time::Duration;
+
+const MAX_GLOBAL_IMAGE_SLOTS: usize = 10;
+const PAGE_RETRY_DELAYS_MS: [u64; 4] = [600, 1500, 3000, 5000];
+
+static IMAGE_SLOT_GATE: LazyLock<(Mutex<usize>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+struct ImageSlotGuard;
+
+impl ImageSlotGuard {
+    fn acquire() -> Self {
+        let (lock, cvar) = &*IMAGE_SLOT_GATE;
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while *active >= MAX_GLOBAL_IMAGE_SLOTS {
+            active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active += 1;
+        Self
+    }
+}
+
+impl Drop for ImageSlotGuard {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*IMAGE_SLOT_GATE;
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        cvar.notify_one();
+    }
+}
+
+fn find_existing_page_file(dir: &Path, page_num: usize) -> Option<String> {
+    for ext in ["jpg", "png", "webp", "gif"] {
+        let candidate = dir.join(format!("{page_num:03}.{ext}"));
+        if let Ok(meta) = std::fs::metadata(&candidate) {
+            if meta.is_file() && meta.len() > 128 {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+fn sleep_with_cancel(cancel: &Arc<AtomicBool>, total_ms: u64) -> bool {
+    let mut remaining = total_ms;
+    while remaining > 0 {
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        let step = remaining.min(100);
+        std::thread::sleep(Duration::from_millis(step));
+        remaining -= step;
+    }
+    cancel.load(Ordering::Relaxed)
+}
+
+fn write_file_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = dest.with_extension("part");
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dest).or_else(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(dest, bytes).map_err(|e| e.to_string())
+    })
+}
 
 use mochi::image_cache::mime_from_bytes;
 
 use crate::db::models::{AppSettings, ContentType, DownloadTask};
+use crate::image_loader::{self, CacheImageKind};
 use crate::novel::NovelBlock;
 use crate::source;
 
 pub fn default_download_dir() -> PathBuf {
-    dirs::download_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Matcha")
+    crate::paths::default_download_dir()
 }
 
 pub fn resolve_download_dir(settings: &AppSettings) -> PathBuf {
@@ -48,7 +110,7 @@ pub fn sanitize_name(raw: &str) -> String {
     }
 }
 
-fn ext_from_bytes(bytes: &[u8]) -> &'static str {
+pub fn ext_from_bytes(bytes: &[u8]) -> &'static str {
     match mime_from_bytes(bytes) {
         "image/png" => "png",
         "image/webp" => "webp",
@@ -67,7 +129,7 @@ pub fn ensure_work_cover(settings: &AppSettings, work_dir: &Path, cover_url: &st
     if has_cover {
         return;
     }
-    if let Ok(bytes) = source::fetch_bytes(settings, cover_url) {
+    if let Ok(bytes) = image_loader::fetch_cached_bytes(settings, cover_url, CacheImageKind::Cover) {
         let ext = ext_from_bytes(&bytes);
         let _ = std::fs::write(work_dir.join(format!("cover.{ext}")), &bytes);
     }
@@ -94,12 +156,106 @@ pub fn download_single_manga_page(
     page_num: usize,
     url: &str,
 ) -> Result<String, String> {
-    let bytes = source::fetch_bytes(settings, url)?;
-    let ext = ext_from_bytes(&bytes);
-    let file_path = chapter_dir.join(format!("{page_num:03}.{ext}"));
-    std::fs::write(&file_path, &bytes)
-        .map_err(|e| format!("Failed to write page {page_num}: {e}"))?;
-    Ok(file_path.to_string_lossy().into_owned())
+    let cancel = Arc::new(AtomicBool::new(false));
+    download_single_manga_page_resilient(settings, chapter_dir, page_num, url, &cancel)
+}
+
+/// Downloads a single manga page with checkpoint resume (skips already-saved valid files),
+/// global CDN slot throttling, exponential backoff retries, and atomic writes.
+pub fn download_single_manga_page_resilient(
+    settings: &AppSettings,
+    chapter_dir: &Path,
+    page_num: usize,
+    url: &str,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".to_owned());
+    }
+    if let Some(existing) = find_existing_page_file(chapter_dir, page_num) {
+        return Ok(existing);
+    }
+
+    let mut last_err = String::new();
+    for attempt in 0..=PAGE_RETRY_DELAYS_MS.len() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".to_owned());
+        }
+        let _slot = ImageSlotGuard::acquire();
+        match image_loader::fetch_cached_bytes(settings, url, CacheImageKind::Content) {
+            Ok(bytes) if bytes.len() > 64 => {
+                let ext = ext_from_bytes(&bytes);
+                let file_path = chapter_dir.join(format!("{page_num:03}.{ext}"));
+                write_file_atomic(&file_path, &bytes)
+                    .map_err(|e| format!("Failed to write page {page_num}: {e}"))?;
+                return Ok(file_path.to_string_lossy().into_owned());
+            }
+            Ok(_) => {
+                last_err = format!("Empty image payload on page {page_num}");
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+        drop(_slot);
+        if let Some(&delay_ms) = PAGE_RETRY_DELAYS_MS.get(attempt) {
+            if sleep_with_cancel(cancel, delay_ms) {
+                return Err("Cancelled".to_owned());
+            }
+        }
+    }
+    Err(last_err)
+}
+
+/// Downloads a batch of `(page_num, url)` pairs concurrently using `std::thread::scope`.
+pub fn download_manga_page_batch(
+    settings: &AppSettings,
+    chapter_dir: &Path,
+    batch: &[(usize, String)],
+    cancel: &Arc<AtomicBool>,
+) -> Result<Vec<String>, String> {
+    if batch.len() <= 1 {
+        let mut out = Vec::with_capacity(batch.len());
+        for (page_num, url) in batch {
+            out.push(download_single_manga_page_resilient(
+                settings,
+                chapter_dir,
+                *page_num,
+                url,
+                cancel,
+            )?);
+        }
+        return Ok(out);
+    }
+
+    let results: Vec<Result<String, String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = batch
+            .iter()
+            .map(|(page_num, url)| {
+                let page_num = *page_num;
+                let url = url.as_str();
+                s.spawn(move || {
+                    download_single_manga_page_resilient(
+                        settings,
+                        chapter_dir,
+                        page_num,
+                        url,
+                        cancel,
+                    )
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err("Worker thread panicked".to_owned())))
+            .collect()
+    });
+
+    let mut out = Vec::with_capacity(results.len());
+    for r in results {
+        out.push(r?);
+    }
+    Ok(out)
 }
 
 pub fn prepare_novel_work_dir(
@@ -125,7 +281,7 @@ pub fn download_novel_illustration(
     let assets_dir = work_dir.join(format!("{vol_safe}_assets"));
     std::fs::create_dir_all(&assets_dir)
         .map_err(|e| format!("Failed to create assets dir: {e}"))?;
-    let bytes = source::fetch_bytes(settings, url)?;
+    let bytes = image_loader::fetch_cached_bytes(settings, url, CacheImageKind::Content)?;
     let ext = ext_from_bytes(&bytes);
     let img_path = assets_dir.join(format!("{illus_num:03}.{ext}"));
     std::fs::write(&img_path, &bytes)
@@ -198,7 +354,7 @@ pub fn download_manga_chapter(
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".to_owned());
         }
-        let bytes = source::fetch_bytes(settings, url)?;
+        let bytes = image_loader::fetch_cached_bytes(settings, url, CacheImageKind::Content)?;
         let ext = ext_from_bytes(&bytes);
         let file_path = chapter_dir.join(format!("{:03}.{ext}", idx + 1));
         std::fs::write(&file_path, &bytes)
@@ -267,7 +423,9 @@ pub fn download_novel_volume(
             NovelBlock::Illustration { src, char_offset } => {
                 illus_idx += 1;
                 let mut saved_src = src.clone();
-                if let Ok(bytes) = source::fetch_bytes(settings, &src) {
+                if let Ok(bytes) =
+                    image_loader::fetch_cached_bytes(settings, &src, CacheImageKind::Content)
+                {
                     if std::fs::create_dir_all(&assets_dir).is_ok() {
                         let ext = ext_from_bytes(&bytes);
                         let img_path = assets_dir.join(format!("{illus_idx:03}.{ext}"));

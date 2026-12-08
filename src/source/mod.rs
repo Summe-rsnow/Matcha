@@ -13,8 +13,12 @@ use std::time::{Duration, Instant};
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use parking_lot::Mutex;
 use regex_lite::Regex;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::Value;
 
+use crate::cache::{self, ApiCacheLookup};
+use crate::cache::policy::{api_cache_key, novel_volume_cache_key};
 use crate::db::models::{
     AppSettings, AudienceType, ChapterGroupMeta, ChapterItem, ContentType, FilterOptions, HomeFeed,
     HomeSection, NodeSpeedResult, PagedWorks, ProxyMode, RankDateType, TagItem, WorkDetail,
@@ -113,8 +117,13 @@ fn ordered_candidates(primary: &str, presets: &[&str]) -> Vec<String> {
 }
 
 fn build_agent(settings: &AppSettings, timeout_secs: u64) -> ureq::Agent {
+    let connect_secs = timeout_secs.clamp(5, 15);
+    let recv_resp_secs = timeout_secs.max(20);
+    let recv_body_secs = timeout_secs.max(45);
     let mut cfg = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .timeout_connect(Some(Duration::from_secs(connect_secs)))
+        .timeout_recv_response(Some(Duration::from_secs(recv_resp_secs)))
+        .timeout_recv_body(Some(Duration::from_secs(recv_body_secs)))
         .http_status_as_error(false);
     if settings.proxy_mode != ProxyMode::None && !settings.proxy_host.trim().is_empty() {
         let scheme = match settings.proxy_mode {
@@ -169,7 +178,7 @@ pub fn decrypt_copy_web_aes(raw: &str, key: &str) -> Result<String, String> {
     if key_bytes.len() != 16 {
         return Err("Invalid AES key length".to_owned());
     }
-    if raw.len() <= 16 {
+    if !raw.is_ascii() || raw.len() <= 16 {
         return Err("Invalid AES payload".to_owned());
     }
     let iv_bytes = &raw.as_bytes()[..16];
@@ -501,7 +510,92 @@ fn parse_tags(results: &Value, t2s: bool) -> Vec<TagItem> {
 
 // ── Public High-Level Source API ──────────────────────────────────────────────
 
+/// Outcome of a cache-aware source fetch, indicating whether stale cached data
+/// was returned as a fallback during a network error.
+#[derive(Debug, Clone)]
+pub struct FetchOutcome<T> {
+    pub data: T,
+    pub from_stale_cache: bool,
+}
+
+fn cached_api_fetch<T, F>(
+    method: &str,
+    params: &[(&str, &str)],
+    force_refresh: bool,
+    fetcher: F,
+) -> Result<FetchOutcome<T>, String>
+where
+    T: Serialize + DeserializeOwned,
+    F: FnOnce() -> Result<T, String>,
+{
+    let key = api_cache_key(method, params);
+    let mut stale_fallback: Option<Vec<u8>> = None;
+
+    if let Some(c) = cache::global() {
+        match c.get_api(&key) {
+            ApiCacheLookup::Fresh(bytes) if !force_refresh => {
+                if let Ok(data) = serde_json::from_slice::<T>(&bytes) {
+                    return Ok(FetchOutcome {
+                        data,
+                        from_stale_cache: false,
+                    });
+                }
+            }
+            ApiCacheLookup::Fresh(bytes) | ApiCacheLookup::Stale(bytes) => {
+                stale_fallback = Some(bytes);
+            }
+            ApiCacheLookup::Miss => {}
+        }
+    }
+
+    match fetcher() {
+        Ok(data) => {
+            if let Some(c) = cache::global() {
+                if let Ok(bytes) = serde_json::to_vec(&data) {
+                    c.put_api(method, &key, &bytes);
+                }
+            }
+            Ok(FetchOutcome {
+                data,
+                from_stale_cache: false,
+            })
+        }
+        Err(err) => {
+            if let Some(bytes) = stale_fallback {
+                if let Ok(data) = serde_json::from_slice::<T>(&bytes) {
+                    return Ok(FetchOutcome {
+                        data,
+                        from_stale_cache: true,
+                    });
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+fn bool_flag(v: bool) -> &'static str {
+    if v { "1" } else { "0" }
+}
+
+pub fn get_home_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    force_refresh: bool,
+) -> Result<FetchOutcome<HomeFeed>, String> {
+    cached_api_fetch(
+        "home",
+        &[("ct", ct.key_prefix()), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_home_network(settings, ct),
+    )
+}
+
 pub fn get_home(settings: &AppSettings, ct: ContentType) -> Result<HomeFeed, String> {
+    get_home_cached(settings, ct, false).map(|o| o.data)
+}
+
+fn fetch_home_network(settings: &AppSettings, ct: ContentType) -> Result<HomeFeed, String> {
     let t2s = settings.convert_t2s;
     match ct {
         ContentType::Manga => {
@@ -647,7 +741,27 @@ pub fn get_home(settings: &AppSettings, ct: ContentType) -> Result<HomeFeed, Str
     }
 }
 
+pub fn get_filter_options_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    force_refresh: bool,
+) -> Result<FetchOutcome<FilterOptions>, String> {
+    cached_api_fetch(
+        "filter_options",
+        &[("ct", ct.key_prefix()), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_filter_options_network(settings, ct),
+    )
+}
+
 pub fn get_filter_options(settings: &AppSettings, ct: ContentType) -> Result<FilterOptions, String> {
+    get_filter_options_cached(settings, ct, false).map(|o| o.data)
+}
+
+fn fetch_filter_options_network(
+    settings: &AppSettings,
+    ct: ContentType,
+) -> Result<FilterOptions, String> {
     let t2s = settings.convert_t2s;
     let all_tag = TagItem {
         name: "全部".into(),
@@ -699,7 +813,47 @@ pub fn get_filter_options(settings: &AppSettings, ct: ContentType) -> Result<Fil
     }
 }
 
+pub fn filter_works_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    theme: &str,
+    top: &str,
+    ordering: &str,
+    offset: usize,
+    limit: usize,
+    force_refresh: bool,
+) -> Result<FetchOutcome<PagedWorks>, String> {
+    let off_s = offset.to_string();
+    let lim_s = limit.to_string();
+    cached_api_fetch(
+        "filter_works",
+        &[
+            ("ct", ct.key_prefix()),
+            ("theme", theme),
+            ("top", top),
+            ("ordering", ordering),
+            ("offset", &off_s),
+            ("limit", &lim_s),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+        force_refresh,
+        || fetch_filter_works_network(settings, ct, theme, top, ordering, offset, limit),
+    )
+}
+
 pub fn filter_works(
+    settings: &AppSettings,
+    ct: ContentType,
+    theme: &str,
+    top: &str,
+    ordering: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<PagedWorks, String> {
+    filter_works_cached(settings, ct, theme, top, ordering, offset, limit, false).map(|o| o.data)
+}
+
+fn fetch_filter_works_network(
     settings: &AppSettings,
     ct: ContentType,
     theme: &str,
@@ -738,7 +892,44 @@ pub fn filter_works(
     }
 }
 
+pub fn get_ranks_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    date_type: RankDateType,
+    audience: AudienceType,
+    offset: usize,
+    limit: usize,
+    force_refresh: bool,
+) -> Result<FetchOutcome<PagedWorks>, String> {
+    let off_s = offset.to_string();
+    let lim_s = limit.to_string();
+    cached_api_fetch(
+        "ranks",
+        &[
+            ("ct", ct.key_prefix()),
+            ("date", date_type.api_value()),
+            ("aud", audience.api_value()),
+            ("offset", &off_s),
+            ("limit", &lim_s),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+        force_refresh,
+        || fetch_ranks_network(settings, ct, date_type, audience, offset, limit),
+    )
+}
+
 pub fn get_ranks(
+    settings: &AppSettings,
+    ct: ContentType,
+    date_type: RankDateType,
+    audience: AudienceType,
+    offset: usize,
+    limit: usize,
+) -> Result<PagedWorks, String> {
+    get_ranks_cached(settings, ct, date_type, audience, offset, limit, false).map(|o| o.data)
+}
+
+fn fetch_ranks_network(
     settings: &AppSettings,
     ct: ContentType,
     date_type: RankDateType,
@@ -780,7 +971,48 @@ pub fn get_ranks(
     }
 }
 
+pub fn search_works_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    keyword: &str,
+    offset: usize,
+    limit: usize,
+    force_refresh: bool,
+) -> Result<FetchOutcome<PagedWorks>, String> {
+    let q = keyword.trim();
+    if q.is_empty() {
+        return Ok(FetchOutcome {
+            data: PagedWorks::default(),
+            from_stale_cache: false,
+        });
+    }
+    let off_s = offset.to_string();
+    let lim_s = limit.to_string();
+    cached_api_fetch(
+        "search_works",
+        &[
+            ("ct", ct.key_prefix()),
+            ("q", q),
+            ("offset", &off_s),
+            ("limit", &lim_s),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+        force_refresh,
+        || fetch_search_works_network(settings, ct, q, offset, limit),
+    )
+}
+
 pub fn search_works(
+    settings: &AppSettings,
+    ct: ContentType,
+    keyword: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<PagedWorks, String> {
+    search_works_cached(settings, ct, keyword, offset, limit, false).map(|o| o.data)
+}
+
+fn fetch_search_works_network(
     settings: &AppSettings,
     ct: ContentType,
     keyword: &str,
@@ -819,7 +1051,33 @@ pub fn search_works(
     }
 }
 
+pub fn get_work_detail_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    path_word: &str,
+    force_refresh: bool,
+) -> Result<FetchOutcome<WorkDetail>, String> {
+    cached_api_fetch(
+        "work_detail",
+        &[
+            ("ct", ct.key_prefix()),
+            ("pw", path_word),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+        force_refresh,
+        || fetch_work_detail_network(settings, ct, path_word),
+    )
+}
+
 pub fn get_work_detail(
+    settings: &AppSettings,
+    ct: ContentType,
+    path_word: &str,
+) -> Result<WorkDetail, String> {
+    get_work_detail_cached(settings, ct, path_word, false).map(|o| o.data)
+}
+
+fn fetch_work_detail_network(
     settings: &AppSettings,
     ct: ContentType,
     path_word: &str,
@@ -972,7 +1230,37 @@ pub fn get_work_detail(
     }
 }
 
+pub fn get_chapters_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    path_word: &str,
+    group: &str,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<ChapterItem>>, String> {
+    let g = if group.is_empty() { "default" } else { group };
+    cached_api_fetch(
+        "chapters",
+        &[
+            ("ct", ct.key_prefix()),
+            ("pw", path_word),
+            ("group", g),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+        force_refresh,
+        || fetch_chapters_network(settings, ct, path_word, group),
+    )
+}
+
 pub fn get_chapters(
+    settings: &AppSettings,
+    ct: ContentType,
+    path_word: &str,
+    group: &str,
+) -> Result<Vec<ChapterItem>, String> {
+    get_chapters_cached(settings, ct, path_word, group, false).map(|o| o.data)
+}
+
+fn fetch_chapters_network(
     settings: &AppSettings,
     ct: ContentType,
     path_word: &str,
@@ -1049,7 +1337,30 @@ pub fn get_chapters(
     }
 }
 
+pub fn get_manga_chapter_pages_cached(
+    settings: &AppSettings,
+    path_word: &str,
+    chapter_id: &str,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<String>>, String> {
+    let cdn = settings.cdn_region.to_string();
+    cached_api_fetch(
+        "manga_chapter_pages",
+        &[("pw", path_word), ("cid", chapter_id), ("cdn", &cdn)],
+        force_refresh,
+        || fetch_manga_chapter_pages_network(settings, path_word, chapter_id),
+    )
+}
+
 pub fn get_manga_chapter_pages(
+    settings: &AppSettings,
+    path_word: &str,
+    chapter_id: &str,
+) -> Result<Vec<String>, String> {
+    get_manga_chapter_pages_cached(settings, path_word, chapter_id, false).map(|o| o.data)
+}
+
+fn fetch_manga_chapter_pages_network(
     settings: &AppSettings,
     path_word: &str,
     chapter_id: &str,
@@ -1160,6 +1471,28 @@ pub fn get_novel_volume_content(
     path_word: &str,
     volume_id: &str,
 ) -> Result<Vec<NovelBlock>, String> {
+    let cache_key = novel_volume_cache_key(path_word, volume_id, settings.convert_t2s);
+    if let Some(c) = cache::global() {
+        if let Some(bytes) = c.get_content(&cache_key) {
+            if let Ok(blocks) = serde_json::from_slice::<Vec<NovelBlock>>(&bytes) {
+                return Ok(blocks);
+            }
+        }
+    }
+    let blocks = fetch_novel_volume_content_network(settings, path_word, volume_id)?;
+    if let Some(c) = cache::global() {
+        if let Ok(bytes) = serde_json::to_vec(&blocks) {
+            c.put_content(&cache_key, "json", &bytes);
+        }
+    }
+    Ok(blocks)
+}
+
+fn fetch_novel_volume_content_network(
+    settings: &AppSettings,
+    path_word: &str,
+    volume_id: &str,
+) -> Result<Vec<NovelBlock>, String> {
     let enc = encode_query_component(path_word);
     let vid = encode_query_component(volume_id);
     let r = api_get(settings, &format!("/api/v3/book/{enc}/volume/{vid}"), &[])?;
@@ -1201,7 +1534,7 @@ pub fn get_novel_volume_content(
             let ctype = i_val(e, "content_type");
             if ctype == 1 {
                 let start = (i_val(e, "start_lines").max(0) as usize).min(lines.len());
-                let end = (i_val(e, "end_lines").max(0) as usize).min(lines.len());
+                let end = (i_val(e, "end_lines").max(0) as usize).clamp(start, lines.len());
                 for &raw in &lines[start..end] {
                     let clean = decode_numeric_refs(raw).trim().to_owned();
                     if !clean.is_empty() {

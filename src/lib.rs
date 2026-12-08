@@ -1,10 +1,12 @@
 //! Matcha: 轻量纯净原生在线漫画与轻小说阅读器
 
+pub mod cache;
 pub mod db;
 pub mod downloader;
 pub mod i18n;
 pub mod image_loader;
 pub mod novel;
+pub mod paths;
 pub mod shell;
 pub mod source;
 pub mod store;
@@ -16,6 +18,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const MATCHA_THEME_JSON: &str = include_str!("../theme.json");
 
 pub const APP_META: AppMeta = AppMeta {
     name: "Matcha",
@@ -35,18 +38,25 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     store::load();
 
-    bento::shell::desktop_window("Matcha", 960.0, 640.0, 48.0, || {
+    let root_content = || {
         view()
             .flex_1()
             .bg(move || match store::route() {
-                store::Route::MangaReader { .. } => bento::ui::color("reader-canvas"),
+                store::Route::MangaReader { .. } => {
+                    AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
+                }
                 store::Route::NovelReader { .. } => {
                     bento::ui::color(store::settings().novel_theme.bg_token())
                 }
                 _ => theme().background,
             })
             .text_color(move || theme().foreground)
-            .p_safe_area()
             .child(shell::screen())
-    })
+    };
+
+    if bento::shell::is_mobile_platform() {
+        root_content().into_element()
+    } else {
+        bento::shell::desktop_window("Matcha", 960.0, 640.0, 48.0, root_content).into_element()
+    }
 }

@@ -9,6 +9,9 @@ use nsh_core::prelude::IntoElement;
 use crate::store::{self, Route};
 
 fn step_page(delta: i32) {
+    if store::reader_loading() {
+        return;
+    }
     let pages = store::manga_pages();
     if pages.is_empty() {
         return;
@@ -29,7 +32,7 @@ fn step_page(delta: i32) {
             store::set_manga_page_index(next);
         }
     } else if cur == 0 {
-        store::manga_prev_chapter();
+        store::manga_prev_chapter_at_end();
     } else {
         let prev = cur.saturating_sub(step);
         store::set_manga_page_index(prev);
@@ -47,7 +50,7 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
                 .get(idx)
                 .and_then(|url| store::image_src_for(url))
         }),
-        request_image: Rc::new(store::request_image),
+        request_image: Rc::new(store::request_content_image),
         page: Rc::new(store::manga_page_index),
         set_page: Rc::new(store::set_manga_page_index),
         prev_page: Rc::new(|| step_page(-1)),
@@ -96,6 +99,9 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
         set_quick_settings_open: Rc::new(store::set_reader_qs_open),
         close_popovers: Rc::new(store::close_reader_popovers),
         go_back: Rc::new(store::go_back_from_reader),
+        show_status_bar: Rc::new(|| store::settings().reader_show_status_bar),
+        set_show_status_bar: Rc::new(store::set_reader_show_status_bar),
+        save_image: Some(Rc::new(store::save_manga_page_image)),
     };
     mochi::manga_reader_screen(win, host)
 }

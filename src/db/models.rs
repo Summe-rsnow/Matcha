@@ -33,6 +33,13 @@ impl ContentType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WorkViewMode {
+    #[default]
+    Grid,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ProxyMode {
     #[default]
     None,
@@ -138,27 +145,27 @@ pub struct ChapterItem {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct HomeSection {
     pub key: String,
     pub title: String,
     pub items: Vec<WorkSummary>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct HomeFeed {
     pub banners: Vec<WorkSummary>,
     pub sections: Vec<HomeSection>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FilterOptions {
     pub themes: Vec<TagItem>,
     pub regions: Vec<TagItem>,
     pub orderings: Vec<TagItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PagedWorks {
     pub items: Vec<WorkSummary>,
     pub total: usize,
@@ -212,6 +219,8 @@ pub struct DownloadTask {
     pub local_dir: String,
     pub local_files: Vec<String>,
     pub novel_blocks_path: Option<String>,
+    #[serde(default)]
+    pub total_bytes: u64,
     pub error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -248,9 +257,14 @@ pub struct NodeSpeedResult {
 pub struct AppSettings {
     pub language: String,
     pub theme: ThemeMode,
+    pub accent_color: String,
     pub close_behavior: CloseBehavior,
     pub convert_t2s: bool,
+    pub work_view_mode: WorkViewMode,
     pub download_dir: String,
+    pub download_notifications: bool,
+    pub download_chapter_concurrency: u8,
+    pub download_image_concurrency: u8,
     // Network toolbox
     pub api_host: String,
     pub web_host: String,
@@ -263,12 +277,15 @@ pub struct AppSettings {
     pub layout: PageLayout,
     pub fit_mode: FitMode,
     pub rtl: bool,
+    pub reader_show_status_bar: bool,
     // Novel reader
     pub novel_page_mode: NovelPageMode,
     pub novel_theme: NovelThemePreset,
     pub novel_font_size: u32,
     pub novel_line_height_pct: u32,
     pub novel_padding: u32,
+    pub novel_vertical_padding: u32,
+    pub novel_paragraph_spacing: u32,
     pub novel_columns: NovelColumns,
     pub novel_convert_sc: bool,
 }
@@ -278,9 +295,14 @@ impl Default for AppSettings {
         Self {
             language: "zh-CN".to_owned(),
             theme: ThemeMode::System,
+            accent_color: "matcha".to_owned(),
             close_behavior: CloseBehavior::Ask,
             convert_t2s: true,
+            work_view_mode: WorkViewMode::Grid,
             download_dir: String::new(),
+            download_notifications: true,
+            download_chapter_concurrency: 2,
+            download_image_concurrency: 3,
             api_host: "api.copy202601.com".to_owned(),
             web_host: "copy4000.com".to_owned(),
             cdn_region: 1,
@@ -291,11 +313,14 @@ impl Default for AppSettings {
             layout: PageLayout::Single,
             fit_mode: FitMode::Width,
             rtl: false,
+            reader_show_status_bar: true,
             novel_page_mode: NovelPageMode::Slide,
             novel_theme: NovelThemePreset::Sepia,
             novel_font_size: 19,
             novel_line_height_pct: 180,
-            novel_padding: 48,
+            novel_padding: 20,
+            novel_vertical_padding: 10,
+            novel_paragraph_spacing: 12,
             novel_columns: NovelColumns::Single,
             novel_convert_sc: true,
         }

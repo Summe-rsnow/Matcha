@@ -3,26 +3,30 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::{AudienceType, ContentType, RankDateType};
+use crate::db::models::{AudienceType, ContentType, RankDateType, WorkViewMode};
 use crate::store;
 use crate::ui::{
-    action, compute_card_width, segmented_text_group, segmented_text_item, t, work_card_sized,
-    ButtonKind,
+    action, compute_card_width, segmented_text_group, segmented_text_item, t,
+    view_mode_toggle_button, work_item_view, ButtonKind,
 };
 
 pub fn rank_screen() -> impl IntoElement {
-    let card_w = signal(168.0_f32);
+    let is_mobile = bento::shell::is_mobile_platform();
+    let pad = if is_mobile { 12.0_f32 } else { 20.0_f32 };
+    let card_w = signal(if is_mobile { 160.0_f32 } else { 168.0_f32 });
     let scroll_ref = element_ref();
     let restored = stored(false);
 
     view()
         .flex_1()
         .h_full()
-        .p_5()
+        .pt(px(pad))
         .gap_3()
         .child(
             view()
+                .px(px(pad))
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_3()
@@ -36,8 +40,10 @@ pub fn rank_screen() -> impl IntoElement {
                 .child(
                     view()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
+                        .child(view_mode_toggle_button())
                         .child(
                             segmented_text_group()
                                 .child(segmented_text_item(
@@ -85,7 +91,8 @@ pub fn rank_screen() -> impl IntoElement {
                 .flex_1()
                 .on_scroll(|e: &ScrollEvent| store::set_scroll_offset("rank", e.offset.y.0))
                 .on_layout(move |b: &Bounds<Points>| {
-                    let next = compute_card_width(b.size.width.0);
+                    let inner_w = (b.size.width.0 - pad * 2.0).max(0.0);
+                    let next = compute_card_width(inner_w);
                     if (card_w.get_untracked() - next).abs() > 1.5 {
                         card_w.set(next);
                     }
@@ -123,9 +130,14 @@ pub fn rank_screen() -> impl IntoElement {
                             .into_element();
                     }
                     let has_more = paged.items.len() < paged.total;
-                    let mut grid = view().w_full().flex_row().flex_wrap().gap_3();
+                    let is_list = store::work_view_mode() == WorkViewMode::List;
+                    let mut grid = if is_list {
+                        view().w_full().px(px(pad)).gap_2p5()
+                    } else {
+                        view().w_full().px(px(pad)).flex_row().flex_wrap().gap(px(crate::ui::grid_gap()))
+                    };
                     for (idx, item) in paged.items.into_iter().enumerate() {
-                        grid = grid.child(work_card_sized(
+                        grid = grid.child(work_item_view(
                             item,
                             Some(idx + 1),
                             move || card_w.get(),

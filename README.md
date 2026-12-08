@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/Summe-rsnow/Matcha/releases"><img src="https://img.shields.io/github/v/release/Summe-rsnow/Matcha?style=flat-square&label=Release&color=10b981" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Rust-2024-orange?style=flat-square&logo=rust" alt="Rust 2024" />
-  <img src="https://img.shields.io/badge/Platform-Windows-0ea5e9?style=flat-square&logo=windows" alt="Platform Windows" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Android-0ea5e9?style=flat-square" alt="Platform Windows | Android" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-146c2e?style=flat-square" alt="License Apache-2.0" /></a>
 </p>
 
@@ -26,22 +26,26 @@
 
 ## ✨ 核心特性
 
+- **跨平台原生体验（Windows & Android）**：桌面端提供隐藏标题栏 + 208px 侧边栏与系统托盘；移动端自动切换为顶部搜索栏、抽屉菜单与自动显隐底部导航栏，完整支持硬件返回键、手势滑动切页与触控翻页。
 - **双通道在线漫画 & 轻小说源**：接入 CopyManga 双通道协议（6 节点热漫高速镜像直连 + 官方 API v3 轻小说/榜单通道 + Web AES-128-CBC 降级），内置 45 秒节点健康熔断与自动切换。
-- **完整在线浏览体验**：顶部一键切换「漫画 / 轻小说」与全站搜索；侧边栏支持 **发现首页 / 分类筛选 / 排行榜 / 本地书架 / 阅读历史 / 设置**。
-- **本地书架与一键追更**：免登录即可本地 `redb` 收藏与记录阅读进度，支持一键检查书架追更并以红点 `有更新` 徽章提醒。
+- **完整在线浏览与视图切换**：支持「漫画 / 轻小说」切换、发现页 3:4 封面推荐轮播、分类筛选、排行榜、全站搜索，所有列表支持网格 / 列表双视图切换。
+- **本地书架、追更与三层缓存**：免登录即可本地 `redb` 收藏与记录阅读进度，一键检查追更并以 `有更新` 徽章提醒；内置 API / 封面 / 内容三层磁盘 LRU 缓存与可视化容量管理。
+- **按作品分组的离线下载**：支持多章节批量勾选/区间选择下载、并发数调节、暂停/恢复/重试、系统下载进度通知以及离线优先阅读（目录结构兼容 Mango）。
 - **沉浸式漫画 & 轻小说阅读器**：
-  - 漫画阅读器支持条漫滚动、单页/双页/RTL 翻页、缩放、N+3 图片预加载与完整键盘控制。
-  - 轻小说阅读器支持原生 GPU 合成驱动的**左右平移（Slide）**、**覆盖翻页（Cover，带阴影）**、**淡入淡出（Fade）**与**上下滚动**，桌面单/双栏切换、5 套护眼主题、字号/行距/页边距调节、内联插图全屏灯箱预览以及纯 Rust 词组优先**繁转简**。
-- **内置网络工具箱**：支持自定义 API/网页域名预设、大陆/海外 CDN 线路切换、HTTP / SOCKS5 代理配置及一键并发节点测速。
+  - 漫画阅读器支持条漫滚动、单页/双页/RTL 翻页、缩放平移、长按保存原图、底部时间/电量状态栏、智能预加载与完整键鼠/触控操作。
+  - 轻小说阅读器支持原生 GPU 合成驱动的**左右平移（Slide）**、**覆盖翻页（Cover，带阴影）**、**淡入淡出（Fade）**与**上下滚动**，桌面单/双栏切换、5 套护眼主题、字号/行距/水平与垂直页边距/段间距调节、内联插图全屏灯箱预览以及纯 Rust 词组优先**繁转简**。
+- **动态主题色 & 网络工具箱**：支持 6 套预设主题色与自定义 `#RRGGBB` 强调色（明暗背景/卡片/侧边栏整体协调变色）；内置一键并发节点测速、大陆/海外 CDN 线路切换及 HTTP / SOCKS5 代理配置。
 
 ---
 
 ## 🚀 快速开始
 
 ```bash
-nsh run                        # 运行开发版
+nsh run                        # 运行桌面开发版
+nsh run --target android       # 运行 Android 开发版
 nsh check && nsh test          # 检查与测试
 nsh package --target windows   # 打包 Windows 发行版
+nsh package --target android   # 打包 Android APK 发行版
 ```
 
 ---

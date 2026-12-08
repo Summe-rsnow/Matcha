@@ -12,8 +12,7 @@ use crate::db::models::{
 };
 
 pub fn default_db_path() -> PathBuf {
-    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("Matcha").join("matcha.redb")
+    crate::paths::default_db_path()
 }
 
 pub fn open_default() -> Result<Database, String> {

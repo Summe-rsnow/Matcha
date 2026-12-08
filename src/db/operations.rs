@@ -294,6 +294,7 @@ mod tests {
             local_dir: "C:/tmp/demo/ch1".into(),
             local_files: vec!["C:/tmp/demo/ch1/001.jpg".into()],
             novel_blocks_path: None,
+            total_bytes: 0,
             error: None,
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-01T00:00:00Z".into(),

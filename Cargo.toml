@@ -1,6 +1,6 @@
 [package]
 name = "nsh-app-matcha"
-version = "1.1.1"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.97"
 license = "Apache-2.0"
@@ -13,8 +13,8 @@ publish = false
 [dependencies]
 nsh-core = { version = "=0.8.0", features = ["svg"] }
 nsh-base = { version = "=0.8.0", default-features = false }
-bento = { git = "https://github.com/Summe-rsnow/Bento.git", tag = "v1.7.1" }
-mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v1.0.1" }
+bento = { git = "https://github.com/Summe-rsnow/Bento.git", tag = "v1.8.0" }
+mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v1.1.0" }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
