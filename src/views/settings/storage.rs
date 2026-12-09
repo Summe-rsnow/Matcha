@@ -365,21 +365,12 @@ pub(super) fn storage_section(
                         move || {
                             let st = store::cache_stats();
                             let sz = format_bytes(st.api_bytes);
-                            if store::locale() == Locale::ZhCn {
-                                SharedString::from(format!(
-                                    "{} / {} 条（{}）",
-                                    st.api_count,
-                                    api_limit_sig.get().round() as u64,
-                                    sz
-                                ))
-                            } else {
-                                SharedString::from(format!(
-                                    "{} / {} items ({})",
-                                    st.api_count,
-                                    api_limit_sig.get().round() as u64,
-                                    sz
-                                ))
-                            }
+                            let count_s = st.api_count.to_string();
+                            let limit_s = (api_limit_sig.get().round() as u64).to_string();
+                            SharedString::from(crate::ui::tf(
+                                "CacheApiSummary",
+                                &[("count", &count_s), ("limit", &limit_s), ("size", &sz)],
+                            ))
                         },
                         api_limit_sig,
                         API_LIMIT_MIN,
@@ -388,10 +379,9 @@ pub(super) fn storage_section(
                         |v| {
                             if v == 0 {
                                 t("SettingsCacheOff").to_owned()
-                            } else if store::locale() == Locale::ZhCn {
-                                format!("{v} 条")
                             } else {
-                                format!("{v}")
+                                let v_s = v.to_string();
+                                crate::ui::tf("CacheApiLimitValue", &[("value", &v_s)])
                             }
                         },
                         commit_limits,
@@ -403,14 +393,11 @@ pub(super) fn storage_section(
                             let st = store::cache_stats();
                             let sz = format_bytes(st.cover_bytes);
                             let lim = format_mb_limit(cover_mb_sig.get().round() as u64);
-                            if store::locale() == Locale::ZhCn {
-                                SharedString::from(format!("{sz} / {lim}（{} 张）", st.cover_count))
-                            } else {
-                                SharedString::from(format!(
-                                    "{sz} / {lim} ({} images)",
-                                    st.cover_count
-                                ))
-                            }
+                            let count_s = st.cover_count.to_string();
+                            SharedString::from(crate::ui::tf(
+                                "CacheCoverSummary",
+                                &[("size", &sz), ("limit", &lim), ("count", &count_s)],
+                            ))
                         },
                         cover_mb_sig,
                         COVER_MB_MIN,
@@ -426,17 +413,11 @@ pub(super) fn storage_section(
                             let st = store::cache_stats();
                             let sz = format_bytes(st.content_bytes);
                             let lim = format_mb_limit(content_mb_sig.get().round() as u64);
-                            if store::locale() == Locale::ZhCn {
-                                SharedString::from(format!(
-                                    "{sz} / {lim}（{} 项）",
-                                    st.content_count
-                                ))
-                            } else {
-                                SharedString::from(format!(
-                                    "{sz} / {lim} ({} items)",
-                                    st.content_count
-                                ))
-                            }
+                            let count_s = st.content_count.to_string();
+                            SharedString::from(crate::ui::tf(
+                                "CacheContentSummary",
+                                &[("size", &sz), ("limit", &lim), ("count", &count_s)],
+                            ))
                         },
                         content_mb_sig,
                         CONTENT_MB_MIN,

@@ -1,52 +1,23 @@
-﻿//! Offline download queue, worker orchestration, and batch actions.
-#[allow(unused_imports)]
-use std::collections::{HashMap, HashSet};
-#[allow(unused_imports)]
+//! Offline download queue, worker orchestration, and batch actions.
+
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[allow(unused_imports)]
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-#[allow(unused_imports)]
-use bento::shell::{open_directory, NoticeCenter, ThemeMode};
-#[allow(unused_imports)]
-use bento::updater::{check_latest_release, UpdateStatus};
-#[allow(unused_imports)]
-use bento::{set_bento_locale, AppMeta, BentoLocale};
-#[allow(unused_imports)]
-use nsh_core::element::ImageSrc;
-#[allow(unused_imports)]
+use bento::shell::open_directory;
 use nsh_core::prelude::*;
-#[allow(unused_imports)]
-use parking_lot::Mutex;
-#[allow(unused_imports)]
-use redb::Database;
 
-#[allow(unused_imports)]
-use crate::db::models::{
-    AppSettings, AudienceType, BookshelfItem, CachedWorkMeta, ChapterItem, ContentType,
-    DownloadStatus, DownloadTask, FilterOptions, FitMode, HistoryItem, HomeFeed, NodeSpeedResult,
-    PageLayout, PagedWorks, ProxyMode, RankDateType, ReadingMode, WorkDetail,
-};
-#[allow(unused_imports)]
-use crate::db::{self, operations};
-#[allow(unused_imports)]
+use crate::db::models::{AppSettings, ChapterItem, ContentType, DownloadStatus, DownloadTask};
+use crate::db::operations;
 use crate::downloader;
-#[allow(unused_imports)]
-use crate::i18n::{self, Locale};
-#[allow(unused_imports)]
-use crate::image_loader;
-#[allow(unused_imports)]
-use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
-#[allow(unused_imports)]
+use crate::i18n;
+use crate::novel::NovelBlock;
 use crate::source;
-#[allow(unused_imports)]
-use super::*;
-#[allow(unused_imports)]
+
 use super::settings::locale;
-#[allow(unused_imports)]
 use super::state::*;
+use super::*;
 
 // ── Downloads & Offline Reader Support ───────────────────────────────────────
 
@@ -173,12 +144,8 @@ pub fn enqueue_download_chapters(
     }
     reload_downloads();
     if added > 0 {
-        let msg = if locale() == Locale::ZhCn {
-            format!("已添加 {added} 个章节到下载队列")
-        } else {
-            format!("Queued {added} chapter(s) for download")
-        };
-        notices().notify_ok(msg);
+        let added_s = added.to_string();
+        notices().notify_ok(i18n::tf(locale(), "NoticeQueuedDownloads", &[("count", &added_s)]));
         kick_download_worker();
     } else {
         notices().notify_info(i18n::t(locale(), "NoticeAlreadyDownloaded"));
@@ -240,7 +207,7 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
         return;
     }
 
-    let is_zh = locale() == Locale::ZhCn;
+    let loc = locale();
     let is_mobile = bento::shell::is_mobile_platform();
     global::<ExportingState>().set(ExportingState(true));
 
@@ -277,22 +244,14 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
         global::<ExportingState>().set(ExportingState(false));
         match res {
             Ok(Ok(summary)) => {
-                let msg = if is_zh {
-                    format!(
-                        "已保存 {} 个章节（共 {} 个文件）到 {}",
-                        summary.exported_chapters,
-                        summary.exported_files,
-                        summary.dest_dir.display()
-                    )
-                } else {
-                    format!(
-                        "Saved {} chapter(s) ({} files) to {}",
-                        summary.exported_chapters,
-                        summary.exported_files,
-                        summary.dest_dir.display()
-                    )
-                };
-                notices().notify_ok(msg);
+                let chapters_s = summary.exported_chapters.to_string();
+                let files_s = summary.exported_files.to_string();
+                let dir_s = summary.dest_dir.display().to_string();
+                notices().notify_ok(i18n::tf(
+                    loc,
+                    "NoticeExportedChapters",
+                    &[("chapters", &chapters_s), ("files", &files_s), ("dir", &dir_s)],
+                ));
             }
             Ok(Err(e)) => {
                 notices().notify_bad(format!("{}: {e}", i18n::t(locale(), "NoticeExportFailed")));
@@ -548,12 +507,8 @@ fn notify_download_progress(work_title: &str, chapter_name: &str, progress: usiz
     if !cfg.download_notifications {
         return;
     }
-    let is_zh = locale() == Locale::ZhCn;
-    let title = if is_zh {
-        format!("正在下载 ({active} 个任务)")
-    } else {
-        format!("Downloading ({active} active)")
-    };
+    let active_s = active.to_string();
+    let title = i18n::tf(locale(), "NotifyDownloadingTitle", &[("count", &active_s)]);
     let body = if total > 0 {
         format!("{work_title} · {chapter_name} ({progress}/{total})")
     } else {
@@ -574,22 +529,22 @@ fn notify_download_batch_finished() {
     if !cfg.download_notifications {
         return;
     }
-    let is_zh = locale() == Locale::ZhCn;
+    let loc = locale();
+    let completed_s = completed.to_string();
+    let failed_s = failed.to_string();
     let (title, body) = if failed == 0 {
-        if is_zh {
-            ("下载完成".to_owned(), format!("已完成 {completed} 个下载任务"))
-        } else {
-            ("Downloads Complete".to_owned(), format!("Completed {completed} download(s)"))
-        }
-    } else if is_zh {
         (
-            "下载结束（含失败任务）".to_owned(),
-            format!("完成 {completed} 个，失败 {failed} 个"),
+            i18n::t(loc, "NotifyDownloadsDoneTitle").to_owned(),
+            i18n::tf(loc, "NotifyDownloadsDoneBody", &[("count", &completed_s)]),
         )
     } else {
         (
-            "Downloads Finished with Errors".to_owned(),
-            format!("{completed} completed, {failed} failed"),
+            i18n::t(loc, "NotifyDownloadsFailedTitle").to_owned(),
+            i18n::tf(
+                loc,
+                "NotifyDownloadsFailedBody",
+                &[("completed", &completed_s), ("failed", &failed_s)],
+            ),
         )
     };
     bento::notifications::notify("matcha-download", title, body, false);

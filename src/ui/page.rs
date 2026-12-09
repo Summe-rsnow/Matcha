@@ -117,55 +117,8 @@ pub fn screen_toolbar(
     row.child(actions_el)
 }
 
-/// Shared loading / error-with-retry / ready body wrapper.
-pub fn async_state_shell<FReady, EReady>(
-    is_loading_empty: impl Fn() -> bool + Copy + 'static,
-    error_when_empty: impl Fn() -> Option<String> + Copy + 'static,
-    on_retry: impl Fn() + Copy + 'static,
-    ready: FReady,
-) -> impl IntoElement
-where
-    FReady: Fn() -> EReady + 'static,
-    EReady: IntoElement + 'static,
-{
-    let ready = std::rc::Rc::new(ready);
-    when(is_loading_empty, || {
-        view()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .child(
-                text(move || t("Loading"))
-                    .text_sm()
-                    .text_color(move || theme().muted_foreground),
-            )
-    })
-    .otherwise(move || {
-        let ready_inner = std::rc::Rc::clone(&ready);
-        when(
-            move || error_when_empty().is_some(),
-            move || {
-                view()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .px_6()
-                    .child(
-                        text(move || error_when_empty().unwrap_or_default())
-                            .text_sm()
-                            .text_color(move || theme().destructive),
-                    )
-                    .child(action(
-                        ButtonKind::Primary,
-                        move || SharedString::from(t("Retry")),
-                        on_retry,
-                    ))
-            },
-        )
-        .otherwise(move || (ready_inner)().into_element())
-    })
-}
+/// Shared loading / error-with-retry / ready body wrapper (re-exported from Bento).
+pub use bento::ui::async_state_shell;
 
 /// Unified vertical scroll container for work grids/lists that automatically:
 /// - remembers and restores scroll position under `scroll_key`

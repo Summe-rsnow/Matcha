@@ -1,50 +1,23 @@
-﻿//! App settings, appearance, cache management, and node speed testing.
-#[allow(unused_imports)]
-use std::collections::{HashMap, HashSet};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[allow(unused_imports)]
-use std::sync::{Arc, LazyLock};
+//! App settings, appearance, cache management, and node speed testing.
 
-#[allow(unused_imports)]
-use bento::shell::{open_directory, NoticeCenter, ThemeMode};
-#[allow(unused_imports)]
+use std::sync::atomic::Ordering;
+
+use bento::shell::ThemeMode;
 use bento::updater::{check_latest_release, UpdateStatus};
-#[allow(unused_imports)]
 use bento::{set_bento_locale, AppMeta, BentoLocale};
-#[allow(unused_imports)]
-use nsh_core::element::ImageSrc;
-#[allow(unused_imports)]
 use nsh_core::prelude::*;
-#[allow(unused_imports)]
-use parking_lot::Mutex;
-#[allow(unused_imports)]
-use redb::Database;
 
-#[allow(unused_imports)]
 use crate::db::models::{
-    AppSettings, AudienceType, BookshelfItem, CachedWorkMeta, ChapterItem, ContentType,
-    DownloadStatus, DownloadTask, FilterOptions, FitMode, HistoryItem, HomeFeed, NodeSpeedResult,
-    PageLayout, PagedWorks, ProxyMode, RankDateType, ReadingMode, WorkDetail,
+    AppSettings, ContentType, FitMode, NodeSpeedResult, PageLayout, ReadingMode,
 };
-#[allow(unused_imports)]
-use crate::db::{self, operations};
-#[allow(unused_imports)]
-use crate::downloader;
-#[allow(unused_imports)]
+use crate::db::operations;
 use crate::i18n::{self, Locale};
-#[allow(unused_imports)]
 use crate::image_loader;
-#[allow(unused_imports)]
-use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
-#[allow(unused_imports)]
+use crate::novel::{NovelColumns, NovelPageMode, NovelThemePreset};
 use crate::source;
-#[allow(unused_imports)]
-use super::*;
-#[allow(unused_imports)]
+
 use super::state::*;
+use super::*;
 
 pub fn content_type() -> ContentType {
     global::<ContentTypeState>().get().0
@@ -609,24 +582,21 @@ pub fn run_speed_test() {
 
             global::<SpeedTestResultsState>().set(SpeedTestResultsState(list));
 
-            let is_zh = locale() == Locale::ZhCn;
+            let loc = locale();
             if let Some(best) = best_api {
                 let ms = best.latency_ms.unwrap_or(0);
+                let ms_s = ms.to_string();
                 let best_host = best.host.clone();
                 if source::PRESET_API_HOSTS.contains(&best_host.as_str()) {
                     update_settings(|s| s.api_host = best_host.clone());
                 }
-                notices().notify_ok(if is_zh {
-                    format!("已自动优选最快线路：{best_host} ({ms} ms)")
-                } else {
-                    format!("Switched to fastest node: {best_host} ({ms} ms)")
-                });
+                notices().notify_ok(i18n::tf(
+                    loc,
+                    "NoticeSwitchedFastestNode",
+                    &[("host", &best_host), ("ms", &ms_s)],
+                ));
             } else {
-                notices().notify_bad(if is_zh {
-                    "暂无可用节点，请尝试切换国内/海外线路或开启代理"
-                } else {
-                    "No reachable nodes; try switching region or enabling a proxy"
-                });
+                notices().notify_bad(i18n::t(loc, "NoticeNoAvailableNodes"));
             }
         }
         global::<SpeedTestRunningState>().set(SpeedTestRunningState(false));

@@ -1,52 +1,18 @@
-﻿//! Work detail & chapter list state and loading.
-#[allow(unused_imports)]
-use std::collections::{HashMap, HashSet};
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[allow(unused_imports)]
-use std::sync::{Arc, LazyLock};
+//! Work detail & chapter list state and loading.
 
-#[allow(unused_imports)]
-use bento::shell::{open_directory, NoticeCenter, ThemeMode};
-#[allow(unused_imports)]
-use bento::updater::{check_latest_release, UpdateStatus};
-#[allow(unused_imports)]
-use bento::{set_bento_locale, AppMeta, BentoLocale};
-#[allow(unused_imports)]
-use nsh_core::element::ImageSrc;
-#[allow(unused_imports)]
+use std::sync::atomic::Ordering;
+
 use nsh_core::prelude::*;
-#[allow(unused_imports)]
-use parking_lot::Mutex;
-#[allow(unused_imports)]
-use redb::Database;
 
-#[allow(unused_imports)]
-use crate::db::models::{
-    AppSettings, AudienceType, BookshelfItem, CachedWorkMeta, ChapterItem, ContentType,
-    DownloadStatus, DownloadTask, FilterOptions, FitMode, HistoryItem, HomeFeed, NodeSpeedResult,
-    PageLayout, PagedWorks, ProxyMode, RankDateType, ReadingMode, WorkDetail,
-};
-#[allow(unused_imports)]
-use crate::db::{self, operations};
-#[allow(unused_imports)]
-use crate::downloader;
-#[allow(unused_imports)]
-use crate::i18n::{self, Locale};
-#[allow(unused_imports)]
+use crate::db::models::{CachedWorkMeta, ChapterItem, ContentType, DownloadStatus, WorkDetail};
+use crate::db::operations;
+use crate::i18n;
 use crate::image_loader;
-#[allow(unused_imports)]
-use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
-#[allow(unused_imports)]
 use crate::source;
-#[allow(unused_imports)]
-use super::*;
-#[allow(unused_imports)]
+
 use super::settings::locale;
-#[allow(unused_imports)]
 use super::state::*;
+use super::*;
 
 // ── Detail ───────────────────────────────────────────────────────────────────
 
@@ -164,12 +130,7 @@ pub fn quick_continue_reading(
 
     // 3. Fetch chapters online in background and enter reader directly
     let cfg = global::<SettingsState>().get_untracked().0;
-    let is_zh = locale() == Locale::ZhCn;
-    notices().notify_info(if is_zh {
-        "正在加载章节..."
-    } else {
-        "Loading chapters..."
-    });
+    notices().notify_info(i18n::t(locale(), "NoticeLoadingChapters"));
     spawn_root(async move {
         let cfg_bg = cfg.clone();
         let pw_bg = path_word.clone();

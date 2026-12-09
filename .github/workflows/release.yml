@@ -15,6 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Guard against local Cargo [patch]
+        shell: pwsh
+        run: |
+          if (Select-String -Path Cargo.toml -Pattern '^\s*\[patch\.') {
+            throw "Uncommented [patch] block found in Cargo.toml"
+          }
+
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Install nsh
@@ -113,6 +120,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Guard against local Cargo [patch]
+        shell: bash
+        run: |
+          if grep -Eq '^[[:space:]]*\[patch\.' Cargo.toml; then
+            echo "::error::Uncommented [patch] block found in Cargo.toml"
+            exit 1
+          fi
 
       - uses: dtolnay/rust-toolchain@stable
         with:

@@ -44,7 +44,6 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
     effect(move || {
         let behavior = store::close_behavior();
         let loc = store::locale();
-        let is_zh = loc == crate::i18n::Locale::ZhCn;
         let dl_count = active_dls.get();
 
         let win_click = win_tray.clone();
@@ -53,16 +52,15 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
         let win_dls = win_tray.clone();
         let win_about = win_tray.clone();
 
-        let tooltip = if is_zh {
-            if dl_count > 0 {
-                format!("Matcha v{} — 正在下载 {dl_count} 个任务", crate::APP_VERSION)
-            } else {
-                format!("Matcha v{} — 在线漫画与轻小说阅读器", crate::APP_VERSION)
-            }
-        } else if dl_count > 0 {
-            format!("Matcha v{} — Downloading {dl_count} item(s)", crate::APP_VERSION)
+        let dl_count_s = dl_count.to_string();
+        let tooltip = if dl_count > 0 {
+            crate::i18n::tf(
+                loc,
+                "TrayTooltipDownloading",
+                &[("version", crate::APP_VERSION), ("count", &dl_count_s)],
+            )
         } else {
-            format!("Matcha v{} — Online Manga & Light Novel Reader", crate::APP_VERSION)
+            crate::i18n::tf(loc, "TrayTooltipIdle", &[("version", crate::APP_VERSION)])
         };
 
         set_tray(
@@ -71,33 +69,33 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
                 .tooltip(tooltip)
                 .on_click(move |_| toggle_window_visibility(&win_click))
                 .menu([
-                    MenuItem::new(if is_zh { "显示/隐藏窗口" } else { "Show / Hide Window" })
+                    MenuItem::new(crate::i18n::t(loc, "TrayShowHide"))
                         .on_select(move || toggle_window_visibility(&win_toggle)),
-                    MenuItem::new(if is_zh { "本地书架" } else { "Bookshelf" }).on_select(
+                    MenuItem::new(crate::i18n::t(loc, "TrayBookshelf")).on_select(
                         move || {
                             restore_and_focus_window(&win_shelf);
                             store::navigate(Route::Bookshelf);
                         },
                     ),
-                    MenuItem::new(if is_zh { "本地下载" } else { "Downloads" }).on_select(
+                    MenuItem::new(crate::i18n::t(loc, "TrayDownloads")).on_select(
                         move || {
                             restore_and_focus_window(&win_dls);
                             store::navigate(Route::Downloads);
                         },
                     ),
-                    MenuItem::new(if is_zh { "检查书架追更" } else { "Check Updates" })
+                    MenuItem::new(crate::i18n::t(loc, "TrayCheckUpdates"))
                         .on_select(store::check_bookshelf_updates),
                     MenuItem::separator(),
                     autostart_tray_item(),
                     close_behavior_submenu(behavior, store::set_close_behavior),
                     MenuItem::separator(),
-                    MenuItem::new(if is_zh { "关于 Matcha" } else { "About Matcha" }).on_select(
+                    MenuItem::new(crate::i18n::t(loc, "TrayAbout")).on_select(
                         move || {
                             restore_and_focus_window(&win_about);
                             store::set_about_open(true);
                         },
                     ),
-                    MenuItem::new(if is_zh { "退出 Matcha" } else { "Quit Matcha" }).on_select(quit),
+                    MenuItem::new(crate::i18n::t(loc, "TrayQuit")).on_select(quit),
                 ]),
         );
     });

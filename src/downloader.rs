@@ -73,7 +73,7 @@ fn write_file_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-use mochi::image_cache::mime_from_bytes;
+pub use mochi::image_cache::ext_from_bytes;
 
 use crate::db::models::{AppSettings, ContentType, DownloadStatus, DownloadTask};
 use crate::image_loader::{self, CacheImageKind};
@@ -107,15 +107,6 @@ pub fn sanitize_name(raw: &str) -> String {
         "untitled".to_owned()
     } else {
         trimmed.chars().take(96).collect()
-    }
-}
-
-pub fn ext_from_bytes(bytes: &[u8]) -> &'static str {
-    match mime_from_bytes(bytes) {
-        "image/png" => "png",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        _ => "jpg",
     }
 }
 

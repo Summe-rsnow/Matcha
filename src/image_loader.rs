@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use mochi::image_cache::{cached_image_from_bytes, mime_from_bytes, ImageLruCache};
+use mochi::image_cache::{cached_image_from_bytes, ImageLruCache};
 use nsh_core::element::ImageSrc;
 use parking_lot::Mutex;
 
@@ -40,15 +40,6 @@ fn active_pinned_dir() -> PathBuf {
 
 fn pinned_cover_path(url: &str) -> PathBuf {
     active_pinned_dir().join(format!("{}.img", url_hash_64_hex(url)))
-}
-
-fn ext_from_bytes(bytes: &[u8]) -> &'static str {
-    match mime_from_bytes(bytes) {
-        "image/png" => "png",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        _ => "jpg",
-    }
 }
 
 /// Clears the L1 in-memory decoded image LRU cache (e.g. when user clears disk cache).
@@ -105,7 +96,7 @@ pub fn fetch_cached_bytes(
             }
             let bytes = source::fetch_bytes(settings, url)?;
             if let Some(c) = cache::global() {
-                c.put_content(&key, ext_from_bytes(&bytes), &bytes);
+                c.put_content(&key, crate::downloader::ext_from_bytes(&bytes), &bytes);
             }
             Ok(bytes)
         }

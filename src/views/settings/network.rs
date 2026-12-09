@@ -4,7 +4,6 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::ProxyMode;
-use crate::i18n::Locale;
 use crate::source::{PRESET_API_HOSTS, PRESET_WEB_HOSTS};
 use crate::store;
 use crate::ui::{
@@ -342,11 +341,9 @@ pub(super) fn network_section(
                                             None => {
                                                 let detail = r.error.clone().unwrap_or_else(|| "Timeout".into());
                                                 let short = if detail.to_ascii_lowercase().contains("timeout") {
-                                                    if store::locale() == Locale::ZhCn { "超时" } else { "Timeout" }
-                                                } else if store::locale() == Locale::ZhCn {
-                                                    "失败"
+                                                    t("SpeedTestTimeout")
                                                 } else {
-                                                    "Failed"
+                                                    t("SpeedTestFailed")
                                                 };
                                                 (short.to_owned(), ValueTone::Bad, Some(detail))
                                             }

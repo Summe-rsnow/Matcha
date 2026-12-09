@@ -1,52 +1,23 @@
-﻿//! Manga & light-novel reader session state, chapter switching, and prefetch.
-#[allow(unused_imports)]
-use std::collections::{HashMap, HashSet};
-#[allow(unused_imports)]
+//! Manga & light-novel reader session state, chapter switching, and prefetch.
+
 use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[allow(unused_imports)]
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-#[allow(unused_imports)]
-use bento::shell::{open_directory, NoticeCenter, ThemeMode};
-#[allow(unused_imports)]
-use bento::updater::{check_latest_release, UpdateStatus};
-#[allow(unused_imports)]
-use bento::{set_bento_locale, AppMeta, BentoLocale};
-#[allow(unused_imports)]
-use nsh_core::element::ImageSrc;
-#[allow(unused_imports)]
 use nsh_core::prelude::*;
-#[allow(unused_imports)]
-use parking_lot::Mutex;
-#[allow(unused_imports)]
-use redb::Database;
 
-#[allow(unused_imports)]
 use crate::db::models::{
-    AppSettings, AudienceType, BookshelfItem, CachedWorkMeta, ChapterItem, ContentType,
-    DownloadStatus, DownloadTask, FilterOptions, FitMode, HistoryItem, HomeFeed, NodeSpeedResult,
-    PageLayout, PagedWorks, ProxyMode, RankDateType, ReadingMode, WorkDetail,
+    ChapterItem, ContentType, DownloadStatus, PageLayout, ProxyMode, ReadingMode,
 };
-#[allow(unused_imports)]
-use crate::db::{self, operations};
-#[allow(unused_imports)]
+use crate::db::operations;
 use crate::downloader;
-#[allow(unused_imports)]
-use crate::i18n::{self, Locale};
-#[allow(unused_imports)]
+use crate::i18n;
 use crate::image_loader;
-#[allow(unused_imports)]
-use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
-#[allow(unused_imports)]
+use crate::novel::NovelBlock;
 use crate::source;
-#[allow(unused_imports)]
-use super::*;
-#[allow(unused_imports)]
+
 use super::settings::locale;
-#[allow(unused_imports)]
 use super::state::*;
+use super::*;
 
 // ── Readers (Manga & Novel) ──────────────────────────────────────────────────
 
@@ -627,7 +598,7 @@ pub fn save_manga_page_image(page_idx: usize) {
     let ch_name = global::<ReaderChaptersState>()
         .with_untracked(|c| c.0.get(ch_idx).map(|x| x.name.clone()).unwrap_or_default());
     let cfg = global::<SettingsState>().get_untracked().0;
-    let is_zh = locale() == Locale::ZhCn;
+    let loc = locale();
 
     spawn_root(async move {
         let src_bg = url_or_path.clone();
@@ -649,15 +620,11 @@ pub fn save_manga_page_image(page_idx: usize) {
         let bytes = match bytes_res {
             Ok(Ok(b)) if !b.is_empty() => b,
             Ok(Err(e)) => {
-                notices().notify_bad(if is_zh {
-                    format!("保存失败：{e}")
-                } else {
-                    format!("Save failed: {e}")
-                });
+                notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &e)]));
                 return;
             }
             _ => {
-                notices().notify_bad(if is_zh { "图片尚未加载完成" } else { "Image not loaded yet" });
+                notices().notify_bad(i18n::t(loc, "NoticeImageNotLoaded"));
                 return;
             }
         };
@@ -694,16 +661,13 @@ pub fn save_manga_page_image(page_idx: usize) {
                 }
             }
             match saved_path {
-                Some(dest) => notices().notify_ok(if is_zh {
-                    format!("已保存图片：{}", dest.display())
-                } else {
-                    format!("Saved image: {}", dest.display())
-                }),
-                None => notices().notify_bad(if is_zh {
-                    format!("保存失败：{last_err}")
-                } else {
-                    format!("Save failed: {last_err}")
-                }),
+                Some(dest) => {
+                    let path_s = dest.display().to_string();
+                    notices().notify_ok(i18n::tf(loc, "NoticeSavedImage", &[("path", &path_s)]));
+                }
+                None => {
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &last_err)]));
+                }
             }
         } else {
             let dialog = nsh_core::file_dialog::SaveDialog::new()
@@ -714,23 +678,24 @@ pub fn save_manga_page_image(page_idx: usize) {
                 ));
             match nsh_core::element::pick_save_path(dialog).await {
                 Ok(Some(path)) => match std::fs::write(&path, &bytes) {
-                    Ok(()) => notices().notify_ok(if is_zh {
-                        format!("已保存到 {}", path.display())
-                    } else {
-                        format!("Saved to {}", path.display())
-                    }),
-                    Err(e) => notices().notify_bad(if is_zh {
-                        format!("保存失败：{e}")
-                    } else {
-                        format!("Save failed: {e}")
-                    }),
+                    Ok(()) => {
+                        let path_s = path.display().to_string();
+                        notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
+                    }
+                    Err(e) => {
+                        let err_s = e.to_string();
+                        notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &err_s)]));
+                    }
                 },
                 Ok(None) => {}
-                Err(e) => notices().notify_bad(if is_zh {
-                    format!("无法打开保存对话框：{e}")
-                } else {
-                    format!("Save dialog failed: {e}")
-                }),
+                Err(e) => {
+                    let err_s = e.to_string();
+                    notices().notify_bad(i18n::tf(
+                        loc,
+                        "NoticeSaveDialogFailed",
+                        &[("err", &err_s)],
+                    ));
+                }
             }
         }
     });
