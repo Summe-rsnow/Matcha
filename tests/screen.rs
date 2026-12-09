@@ -426,6 +426,16 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
                     .h(px(1.0))
                     .on_press(store::manga_prev_chapter_at_end),
             )
+            .child(
+                view()
+                    .test_id("test-prev-ch-hud")
+                    .absolute()
+                    .top_0()
+                    .left(px(12.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(store::manga_prev_chapter),
+            )
     }
 
     *PENDING_DB.lock().unwrap() = Some(db_path);
@@ -452,13 +462,20 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     assert!(app.screen().id("reader-chapter-picker-popup").is_ok());
     assert!(app.screen().shows("第 20 话"));
 
-    // 4. Scrolling/stepping back to previous chapter lands on its last page (6 / 6)
+    // 4. Scrolling/stepping back to previous chapter lands on its last page (6 / 6),
+    //    while top HUD previous-chapter button lands on page 1 (1 / 6)
     app.press("id:test-switch-ch02").expect("switch to ch-02");
     app.wait_for("1 / 4").expect("ch-02 opens at page 1");
     app.press("id:test-prev-ch-end").expect("step back to ch-01 at end");
     app.wait_for("6 / 6")
         .expect("previous chapter transition must land on last page of ch-01");
     assert!(app.screen().shows("第 1 话"));
+
+    app.press("id:test-switch-ch02").expect("switch to ch-02 again");
+    app.wait_for("1 / 4").expect("ch-02 opens at page 1 again");
+    app.press("id:test-prev-ch-hud").expect("top HUD prev chapter opens at page 1");
+    app.wait_for("1 / 6")
+        .expect("top HUD previous-chapter button must land on page 1 of ch-01");
 
     drop(app);
     drop(dir);

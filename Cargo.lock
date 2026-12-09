@@ -1880,7 +1880,7 @@ dependencies = [
 [[package]]
 name = "mochi"
 version = "1.2.0"
-source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v1.2.0#2e3dd22fd3b2a8adb369a6ead3eda35cc85455a8"
+source = "git+https://github.com/Summe-rsnow/Mochi.git?rev=becefa3#becefa3a67d6e2386e788bc621ed906d7fdd6822"
 dependencies = [
  "base64",
  "bento",

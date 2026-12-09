@@ -53,7 +53,8 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
                 .collect()
         }),
         chapter_index: Rc::new(store::reader_chapter_index),
-        prev_chapter: Rc::new(store::novel_prev_volume_at_end),
+        prev_chapter: Rc::new(store::novel_prev_volume),
+        prev_chapter_at_end: Some(Rc::new(store::novel_prev_volume_at_end)),
         next_chapter: Rc::new(store::novel_next_volume),
         select_chapter: Rc::new(|_, id| store::switch_novel_volume(id)),
         hud_visible: Rc::new(store::reader_hud_visible),
