@@ -368,10 +368,12 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
                 && !dl.local_files.is_empty()
                 && Path::new(&dl.local_files[0]).exists()
             {
-                let cur_page = resolve_loaded_manga_page(
-                    global::<MangaPageIdxState>().get_untracked().0,
-                    dl.local_files.len(),
-                );
+                let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
+                    usize::MAX
+                } else {
+                    global::<MangaPageIdxState>().get_untracked().0
+                };
+                let cur_page = resolve_loaded_manga_page(requested, dl.local_files.len());
                 batch(|| {
                     global::<MangaPageIdxState>().set(MangaPageIdxState(cur_page));
                     global::<MangaPagesState>().set(MangaPagesState(dl.local_files));
@@ -387,10 +389,12 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
     // 2. Memory chapter pages cache (e.g. from cross-chapter prefetch)
     let key = (path_word.clone(), chapter_id.clone());
     if let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned() {
-        let cur_page = resolve_loaded_manga_page(
-            global::<MangaPageIdxState>().get_untracked().0,
-            cached_pages.len(),
-        );
+        let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
+            usize::MAX
+        } else {
+            global::<MangaPageIdxState>().get_untracked().0
+        };
+        let cur_page = resolve_loaded_manga_page(requested, cached_pages.len());
         batch(|| {
             global::<MangaPageIdxState>().set(MangaPageIdxState(cur_page));
             global::<MangaPagesState>().set(MangaPagesState(cached_pages));

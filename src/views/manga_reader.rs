@@ -84,7 +84,7 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
             let total = store::reader_chapters().len();
             total > 0 && store::reader_chapter_index() + 1 < total
         }),
-        prev_chapter: Rc::new(store::manga_prev_chapter),
+        prev_chapter: Rc::new(store::manga_prev_chapter_at_end),
         next_chapter: Rc::new(store::manga_next_chapter),
         go_to_chapter: Rc::new(|idx| {
             if let Some(ch) = store::reader_chapters().get(idx) {

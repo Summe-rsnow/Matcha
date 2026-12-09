@@ -298,6 +298,7 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
         let database = db::open_at(&db_path).expect("open reader test db");
         for (cid, name, files) in [
             ("ch-01", "第 1 话", pages_ch1),
+            ("ch-02", "第 2 话", pages_ch20.clone()),
             ("ch-20", "第 20 话", pages_ch20),
         ] {
             let total = files.len();
@@ -405,6 +406,26 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
                     .h(px(1.0))
                     .on_press(|| store::set_reader_qs_open(true)),
             )
+            .child(
+                view()
+                    .test_id("test-switch-ch02")
+                    .absolute()
+                    .top_0()
+                    .left(px(8.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::switch_manga_chapter("ch-02".to_owned())),
+            )
+            .child(
+                view()
+                    .test_id("test-prev-ch-end")
+                    .absolute()
+                    .top_0()
+                    .left(px(10.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(store::manga_prev_chapter_at_end),
+            )
     }
 
     *PENDING_DB.lock().unwrap() = Some(db_path);
@@ -430,6 +451,14 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     app.press("id:test-open-cp").expect("open chapter picker");
     assert!(app.screen().id("reader-chapter-picker-popup").is_ok());
     assert!(app.screen().shows("第 20 话"));
+
+    // 4. Scrolling/stepping back to previous chapter lands on its last page (6 / 6)
+    app.press("id:test-switch-ch02").expect("switch to ch-02");
+    app.wait_for("1 / 4").expect("ch-02 opens at page 1");
+    app.press("id:test-prev-ch-end").expect("step back to ch-01 at end");
+    app.wait_for("6 / 6")
+        .expect("previous chapter transition must land on last page of ch-01");
+    assert!(app.screen().shows("第 1 话"));
 
     drop(app);
     drop(dir);
