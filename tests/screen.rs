@@ -156,9 +156,12 @@ fn desktop_bookshelf_default_sidebar_and_segmented_settings() {
     app.press("去发现找好书").expect("press Explore CTA");
     assert!(app.screen().shows("发现"));
 
-    // Navigate to History.
+    // Navigate to History: shows corner type badge on cover instead of text pill.
     app.press("label:历史").expect("press History");
     assert!(app.screen().shows("阅读历史"));
+    assert!(app.screen().id("history-type-badge").is_ok());
+    assert!(!app.screen().shows("漫画"));
+    assert!(!app.screen().shows("轻小说"));
 
     // Navigate to segmented Settings and exercise all 3 subsections.
     app.press("label:设置").expect("press Settings");
@@ -236,6 +239,9 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     // Verify top-bar History navigation and real back-stack popping.
     app.press("label:History").expect("press History icon");
     assert!(app.screen().shows("最近阅读测试漫画"));
+    assert!(app.screen().id("history-type-badge").is_ok());
+    assert!(!app.screen().shows("漫画"));
+    assert!(!app.screen().shows("轻小说"));
 
     // Verify mobile bottom Action Sheet opens and dismisses via handle_mobile_back().
     app.press("id:test-open-sheet").expect("open mobile action sheet");

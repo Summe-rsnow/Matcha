@@ -52,8 +52,12 @@ pub fn content_type_icon(ct: ContentType) -> &'static str {
     }
 }
 
-/// Compact icon-only badge for media card covers (with tooltip).
-pub fn content_type_badge_icon_only(ct: ContentType) -> impl IntoElement {
+fn content_type_badge_icon(
+    ct: ContentType,
+    box_size: f32,
+    icon_size: f32,
+    corner_radius: f32,
+) -> impl IntoElement {
     let tip = move || {
         SharedString::from(if ct == ContentType::Novel {
             t("TypeNovel")
@@ -62,18 +66,28 @@ pub fn content_type_badge_icon_only(ct: ContentType) -> impl IntoElement {
         })
     };
     view()
-        .w(px(22.0))
-        .h(px(22.0))
-        .rounded(px(6.0))
+        .w(px(box_size))
+        .h(px(box_size))
+        .rounded(px(corner_radius))
         .items_center()
         .justify_center()
         .bg(move || color("reader-overlay"))
         .border_1()
         .border_color(move || color("reader-overlay-border"))
         .tooltip(hint_tooltip(tip))
-        .child(icons::svg_icon(content_type_icon(ct), 12.0, move || {
+        .child(icons::svg_icon(content_type_icon(ct), icon_size, move || {
             color("reader-overlay-foreground")
         }))
+}
+
+/// Compact icon-only badge for media card covers (with tooltip).
+pub fn content_type_badge_icon_only(ct: ContentType) -> impl IntoElement {
+    content_type_badge_icon(ct, 22.0, 12.0, 6.0)
+}
+
+/// Small icon-only corner badge sized for compact list cover thumbnails (e.g. History).
+pub fn content_type_badge_icon_only_sm(ct: ContentType) -> impl IntoElement {
+    content_type_badge_icon(ct, 18.0, 10.0, 4.0)
 }
 
 /// Compact icon + text pill badge for headers, details, and list rows.

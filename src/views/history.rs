@@ -3,11 +3,11 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::{ContentType, WorkSummary};
+use crate::db::models::WorkSummary;
 use crate::store;
 use crate::ui::{
-    action_sm, bottom_scroll_clearance, card, empty_state, metrics, page_horizontal_padding,
-    remote_cover_image, screen_toolbar, status_badge, t, ButtonKind, ValueTone,
+    action_sm, bottom_scroll_clearance, card, content_type_badge_icon_only_sm, empty_state,
+    metrics, page_horizontal_padding, remote_cover_image, screen_toolbar, t, ButtonKind,
 };
 
 pub fn history_screen() -> impl IntoElement {
@@ -128,12 +128,21 @@ pub fn history_screen() -> impl IntoElement {
                                                 .w(px(46.0))
                                                 .h(px(62.0))
                                                 .flex_shrink_0()
+                                                .relative()
                                                 .rounded(px(6.0))
                                                 .overflow_hidden()
                                                 .child(remote_cover_image(
                                                     item.cover,
                                                     ResizeMode::Cover,
-                                                )),
+                                                ))
+                                                .child(
+                                                    view()
+                                                        .test_id("history-type-badge")
+                                                        .absolute()
+                                                        .bottom(px(3.0))
+                                                        .right(px(3.0))
+                                                        .child(content_type_badge_icon_only_sm(ct)),
+                                                ),
                                         )
                                         .child(
                                             view()
@@ -142,40 +151,11 @@ pub fn history_screen() -> impl IntoElement {
                                                 .overflow_hidden()
                                                 .gap_1()
                                                 .child(
-                                                    view()
-                                                        .flex_row()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .min_w(px(0.0))
-                                                        .child(
-                                                            text(item.title)
-                                                                .flex_1()
-                                                                .min_w(px(0.0))
-                                                                .number_of_lines(1)
-                                                                .text_sm()
-                                                                .font_weight(FontWeight::SEMIBOLD)
-                                                                .text_color(move || {
-                                                                    theme().foreground
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            view().flex_shrink_0().child(
-                                                                status_badge(
-                                                                    move || {
-                                                                        SharedString::from(
-                                                                            if ct
-                                                                                == ContentType::Novel
-                                                                            {
-                                                                                t("TypeNovel")
-                                                                            } else {
-                                                                                t("TypeManga")
-                                                                            },
-                                                                        )
-                                                                    },
-                                                                    ValueTone::Neutral,
-                                                                ),
-                                                            ),
-                                                        ),
+                                                    text(item.title)
+                                                        .number_of_lines(1)
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(move || theme().foreground),
                                                 )
                                                 .child(
                                                     text(ch_name)
