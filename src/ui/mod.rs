@@ -20,8 +20,8 @@ pub use bento::ui::{
 };
 pub use page::{
     async_state_shell, bottom_scroll_clearance, metrics, open_work_summary_sheet,
-    page_horizontal_padding, paged_work_scroll_container, safe_insets, screen_toolbar,
-    work_scroll_container,
+    page_horizontal_padding, paged_work_scroll_container, paged_work_scroll_container_with_header,
+    safe_insets, screen_toolbar, work_scroll_container,
 };
 
 use nsh_base::{button as base_button, theme};

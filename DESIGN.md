@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Dual-Platform Targets
 
-**Matcha** (`nsh-app-matcha`) is a lightweight, ad-free native online manga & light novel reader built on **Native Shell (NSH 0.8.0)**, **`Bento` (`v1.9.0`)**, and **`Mochi` (`v1.1.2`)**. Both Desktop and Android are treated as first-class targets sharing 100% of business state, storage, caching, and source protocol layers while exposing platform-native shells and interactions.
+**Matcha** (`nsh-app-matcha`) is a lightweight, ad-free native online manga & light novel reader built on **Native Shell (NSH 0.8.0)**, **`Bento` (`v1.9.0`)**, and **`Mochi` (`v1.1.3`)**. Both Desktop and Android are treated as first-class targets sharing 100% of business state, storage, caching, and source protocol layers while exposing platform-native shells and interactions.
 
 - **Primary targets**:
   - **Desktop** (Windows / macOS / Linux): `minSize: 960x640`, hidden `48px` native title bar, `208px` **Bookshelf-first** sidebar (`Bookshelf / Discover / Category / Rank / Downloads / History / Settings`), pointer + keyboard-first workflow, right-click context menus (`styled_context_menu`), system tray, and bilingual `zh-CN` / `en-US`.
@@ -25,12 +25,12 @@
 |---|---|---|---|---|
 | **Global Controls (`bento::ui`)** | Button, segmented item, filter chip & slider thumb hover / press / drag | Native `.hover()` wash (`instant` 120ms) + `.active(\|s\| s.scale(0.97))` / slider thumb `scale(1.1)` (`fast` 150ms) | Instant wash, no scale | [x] |
 | **Desktop Title Bar & Sidebar (`shell/desktop.rs`)** | Manga/Novel switch & active route selection | `segmented_text_group`, `sidebar_nav_item_reactive` (`fast` 150ms) | Instant swap | [x] |
-| **Mobile Explore Subtabs (`shell/mobile.rs`)** | Flowing underline indicator & horizontal pan tab switch (`Discover ↔ Category ↔ Rank`) | Native `PanActivation::horizontal(7dp, 24dp)` + compositor `AnimatedValue::spring` (`260ms`, damping `0.84`) on `bind_translate_x` with live drag follow & edge damping | Instant jump (`reduce_motion()`) | [x] |
-| **Mobile Paged Lists (`ui/page.rs`)** | Bottom rubber-band pull-up overscroll to load more | Native `PanActivation::vertical(8dp, 22dp, Up)` + compositor `AnimatedValue` rubber-band (`bind_translate_y`) & spring release (`260ms`, damping `0.88`) | Instant trigger without translation | [x] |
+| **Mobile Explore Subtabs (`shell/mobile.rs`)** | Flowing underline indicator & horizontal pan tab switch (`Discover ↔ Category ↔ Rank`) | Native UI-thread `pan_values` + `PanActivation::horizontal(8dp, 28dp)` + `AnimatedNode::interpolate` & `add` + `spring` (`260ms`, damping `0.84`) on `bind_translate_x` | Instant jump (`reduce_motion()`) | [x] |
+| **Mobile Paged Lists (`ui/page.rs`)** | Bottom rubber-band pull-up overscroll to load more | Native UI-thread `pan_values` + `PanActivation::vertical(8dp, 22dp, Up)` + `AnimatedNode::interpolate` rubber-band (`bind_translate_y`) & spring release (`260ms`, damping `0.88`) | Instant trigger without translation | [x] |
 | **Mobile Floating Dock (`shell/mobile.rs`)** | Active tab pill highlight & scroll auto-hide / reveal (`translate_y` + `opacity`) | `transition_all` (`200ms` dock show/hide; `fast` 150ms active pill) | Instant show/hide (`0ms`) | [x] |
 | **Mobile Action Sheet (`bento::ui::action_sheet`)** | Bottom sheet enter/dismiss over scrim & row highlight | `MotionPreset::FadeInUp` + `transition_colors` (`fast` 150ms) | Instant appear & swap | [x] |
 | **Work Cards (`ui/mod.rs`, `bookshelf.rs`)** | Card hover border tint & touch active wash | `transition_colors` (`instant` 120ms) | Instant swap | [x] |
-| **Manga Reader (`mochi::manga_reader`)** | HUD bars, Chapter Picker & Quick Settings popovers | `styled_popover` origin-anchored scale (`0.96 -> 1.0`) & fade (`instant`) | Instant show/hide | [x] |
+| **Manga Reader (`mochi::manga_reader`)** | HUD bars, Chapter Picker & Quick Settings popovers; bottom rubber-band pull/scroll to next chapter | `styled_popover` origin-anchored scale (`0.96 -> 1.0`) & fade (`instant`); native `pan_values` + `AnimatedNode::interpolate` rubber-band (`bind_translate_y`) & spring (`260ms`, damping `0.88`) | Instant show/hide; trigger without translation | [x] |
 | **Novel Reader (`mochi::novel_reader`)** | Page flip (`Slide` / `Cover` with spine shadow / `Fade`) | Native compositor `AnimatedValue::timing` (`base` 240ms Slide / 260ms Cover / 200ms Fade, ease-out) on `bind_translate_x` & `bind_opacity` | Instant swap (`reduce_motion()`) | [x] |
 | **Novel Reader (`mochi::novel_reader`)** | Inline illustration lightbox & popovers | `styled_popover` (`instant`); full-window scrim lightbox | Instant show/hide | [x] |
 | **Dialogs & Toasts** | About / Update dialog & NoticeCenter toast | `bento::ui::modal_dialog` (`slow` 360ms) & `notice_toast` (`base` 240ms) | Instant appear/dismiss | [x] |

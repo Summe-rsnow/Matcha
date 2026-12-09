@@ -14,14 +14,13 @@ use nsh_core::desktop::{
 use nsh_core::element::desktop::{quit, set_tray, tray, MenuItem, WindowRef};
 use nsh_core::prelude::*;
 
-use crate::db::models::ContentType;
 use crate::store::{self, Route};
 use crate::ui::{
-    color, icons, search_input_with_submit, segmented_text_group, sidebar_nav_item_reactive, t,
+    color, icons, search_input_with_submit, sidebar_nav_item_reactive, t,
     view_mode_toggle_button,
 };
 
-use super::{content_type_tab, mobile, workspace};
+use super::{content_type_switcher, mobile, workspace};
 
 fn toggle_window_visibility(win: &WindowRef) {
     let visible_unminimized =
@@ -152,11 +151,7 @@ fn title_bar() -> impl IntoElement {
         .gap_3()
         .child(when(
             || store::route().is_explore(),
-            || {
-                segmented_text_group()
-                    .child(content_type_tab(ContentType::Manga, "TypeManga"))
-                    .child(content_type_tab(ContentType::Novel, "TypeNovel"))
-            },
+            content_type_switcher,
         ))
         .child(view_mode_toggle_button())
         .child(

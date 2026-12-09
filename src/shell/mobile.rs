@@ -11,14 +11,13 @@ use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 use nsh_core::PanActivation;
 
-use crate::db::models::ContentType;
 use crate::store::{self, Route};
 use crate::ui::{
-    color, focus_ring, icons, safe_insets, search_input_with_submit, segmented_text_group, t,
-    view_mode_toggle_button, MOTION_FAST_MS,
+    color, focus_ring, icons, safe_insets, search_input_with_submit, t, view_mode_toggle_button,
+    MOTION_FAST_MS,
 };
 
-use super::{content_type_tab, workspace};
+use super::{content_type_switcher, workspace};
 
 fn mobile_touch_icon(
     icon_svg: &'static str,
@@ -81,11 +80,7 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
                 .child(
                     when(
                         || store::route().is_explore(),
-                        || {
-                            segmented_text_group()
-                                .child(content_type_tab(ContentType::Manga, "TypeManga"))
-                                .child(content_type_tab(ContentType::Novel, "TypeNovel"))
-                        },
+                        content_type_switcher,
                     )
                     .otherwise(|| {
                         view()
@@ -211,7 +206,7 @@ fn explore_underline_tab(
         )
 }
 
-fn mobile_explore_subtabs(indicator_x: AnimatedValue) -> impl IntoElement {
+fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
     let strip_w = EXPLORE_TAB_W * 3.0 + EXPLORE_TAB_GAP * 2.0;
     view()
         .w_full()
@@ -420,21 +415,29 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
     let show_bottom_bar = move || !matches!(store::route(), Route::Detail { .. });
     let show_explore_subtabs = move || store::route().is_explore();
 
-    // Compositor-driven flowing underline & subtle page-follow feedback for Explore tabs
+    // Native UI-thread pan + compositor-driven flowing underline & page-follow feedback
+    // Using native `pan_values` + `pan_activation` + `on_pan_end` makes Android's Box.pannable()
+    // true so inner vertical ScrollBoxes yield horizontal swipes immediately without stealing them.
     let init_idx = explore_tab_index(&untracked(store::route));
-    let indicator_x = animated_value(explore_indicator_target_x(init_idx));
-    let swipe_content_x = animated_value(0.0);
-    let dragging_explore = std::rc::Rc::new(std::cell::Cell::new(false));
-    let swipe_start_x = std::rc::Rc::new(std::cell::Cell::new(None::<f32>));
-    let swipe_last_x = std::rc::Rc::new(std::cell::Cell::new(None::<f32>));
+    let indicator_base_x = animated_value(explore_indicator_target_x(init_idx));
+    let raw_pan_x = animated_value(0.0);
+
+    let indicator_drag_dx = raw_pan_x.interpolate(
+        &[-240.0, 0.0, 240.0],
+        &[EXPLORE_TAB_STEP, 0.0, -EXPLORE_TAB_STEP],
+    );
+    let indicator_x = indicator_base_x.add(&indicator_drag_dx);
+    let swipe_content_x = raw_pan_x.interpolate(
+        &[-260.0, -100.0, 0.0, 100.0, 260.0],
+        &[-52.0, -28.0, 0.0, 28.0, 52.0],
+    );
 
     // Smoothly spring the flowing underline whenever the active Explore tab changes
     {
-        let ind = indicator_x.clone();
-        let drag_flag = std::rc::Rc::clone(&dragging_explore);
+        let ind = indicator_base_x.clone();
         effect(move || {
             let r = store::route();
-            if !r.is_explore() || drag_flag.get() {
+            if !r.is_explore() {
                 return;
             }
             let target = explore_indicator_target_x(explore_tab_index(&r));
@@ -446,25 +449,20 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
         });
     }
 
-    let ind_subtabs = indicator_x.clone();
-    let ind_move = indicator_x.clone();
-    let ind_rel = indicator_x.clone();
-    let ind_term = indicator_x;
-    let cx_move = swipe_content_x.clone();
-    let cx_rel = swipe_content_x.clone();
-    let cx_term = swipe_content_x.clone();
+    let ind_subtabs = indicator_x;
+    let ind_end = indicator_base_x;
+    let pan_end = raw_pan_x.clone();
 
-    let drag_g = std::rc::Rc::clone(&dragging_explore);
-    let drag_r = std::rc::Rc::clone(&dragging_explore);
-    let drag_t = std::rc::Rc::clone(&dragging_explore);
-    let sx_g = std::rc::Rc::clone(&swipe_start_x);
-    let lx_g = std::rc::Rc::clone(&swipe_last_x);
-    let sx_m = std::rc::Rc::clone(&swipe_start_x);
-    let lx_m = std::rc::Rc::clone(&swipe_last_x);
-    let sx_r = std::rc::Rc::clone(&swipe_start_x);
-    let lx_r = std::rc::Rc::clone(&swipe_last_x);
-    let sx_t = std::rc::Rc::clone(&swipe_start_x);
-    let lx_t = std::rc::Rc::clone(&swipe_last_x);
+    let content_inner = view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .child(workspace::workspace());
+    let content_inner = if reduce_motion() {
+        content_inner
+    } else {
+        content_inner.bind_translate_x(&swipe_content_x)
+    };
 
     view()
         .flex_1()
@@ -478,74 +476,26 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
                 .flex_1()
                 .min_h(px(0.0))
                 .overflow_hidden()
-                // Native platform pan recognizer: claims horizontal swipes at 7dp on the main
-                // thread while tolerating up to 24dp vertical drift so diagonal thumb swipes
-                // reliably switch Explore tabs instead of scrolling the page vertically.
-                .claim_touches(
-                    TouchClaim::on_pan(PanActivation::horizontal(px(7.0), px(24.0)))
-                        .capture()
-                        .ask(move |req: &ClaimRequest| {
-                            if untracked(store::route).is_explore() {
-                                req.claim();
-                            }
-                        }),
-                )
-                .keep_touches(true)
-                .on_responder_grant(move |e: &ResponderEvent| {
-                    drag_g.set(true);
-                    sx_g.set(Some(e.page.x.0));
-                    lx_g.set(Some(e.page.x.0));
-                })
-                .on_responder_move(move |e: &ResponderEvent| {
-                    lx_m.set(Some(e.page.x.0));
+                .pan_enabled(move || store::route().is_explore())
+                .pan_activation(PanActivation::horizontal(px(8.0), px(28.0)))
+                .pan_values(Some(&raw_pan_x), None)
+                .on_pan_end(move |e: &PanEvent| {
                     let cur = untracked(store::route);
                     if !cur.is_explore() {
+                        pan_end.set(0.0);
                         return;
                     }
-                    let fallback_dx = sx_m.get().map(|s| e.page.x.0 - s).unwrap_or(0.0);
-                    let dx = if e.gesture.delta.x.0.abs() > fallback_dx.abs() {
-                        e.gesture.delta.x.0
-                    } else {
-                        fallback_dx
-                    };
-                    let idx = explore_tab_index(&cur);
-                    let at_edge = (idx == 0 && dx > 0.0) || (idx == 2 && dx < 0.0);
-                    let effective_dx = if at_edge { dx * 0.22 } else { dx };
-                    let progress = (-effective_dx / 240.0).clamp(-1.0, 1.0);
-                    let target_x = explore_indicator_target_x(idx) + progress * EXPLORE_TAB_STEP;
-                    ind_move.set(target_x);
-                    if !reduce_motion() {
-                        cx_move.set((effective_dx * 0.14).clamp(-42.0, 42.0));
-                    }
-                })
-                .on_responder_release(move |e: &ResponderEvent| {
-                    drag_r.set(false);
-                    let fallback_dx = match (sx_r.take(), lx_r.take()) {
-                        (Some(s), Some(l)) => l - s,
-                        _ => 0.0,
-                    };
-                    let cur = untracked(store::route);
-                    if reduce_motion() {
-                        cx_rel.set(0.0);
-                    } else {
-                        cx_rel.spring(0.0, Spring::new(240.0).damping_ratio(0.9));
-                    }
-                    if !cur.is_explore() {
-                        return;
-                    }
-                    let dx = if e.gesture.delta.x.0.abs() > fallback_dx.abs() {
-                        e.gesture.delta.x.0
-                    } else {
-                        fallback_dx
-                    };
-                    let vx = e.gesture.vx;
-                    let next = if dx <= -24.0 || vx <= -180.0 {
+                    let dx = e.translation.x.0;
+                    let vx = e.velocity_x;
+                    let next = if e.cancelled {
+                        None
+                    } else if dx <= -28.0 || vx <= -200.0 {
                         match cur {
                             Route::Discover => Some(Route::Category),
                             Route::Category => Some(Route::Rank),
                             _ => None,
                         }
-                    } else if dx >= 24.0 || vx >= 180.0 {
+                    } else if dx >= 28.0 || vx >= 200.0 {
                         match cur {
                             Route::Rank => Some(Route::Category),
                             Route::Category => Some(Route::Discover),
@@ -554,41 +504,22 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
                     } else {
                         None
                     };
-                    let settle_idx = next
-                        .as_ref()
-                        .map(explore_tab_index)
-                        .unwrap_or_else(|| explore_tab_index(&cur));
-                    let settle_x = explore_indicator_target_x(settle_idx);
-                    if reduce_motion() {
-                        ind_rel.set(settle_x);
-                    } else {
-                        ind_rel.spring(settle_x, Spring::new(260.0).damping_ratio(0.84));
-                    }
                     if let Some(target) = next {
+                        let idx = explore_tab_index(&cur);
+                        let progress = (-dx / 240.0).clamp(-1.0, 1.0);
+                        let visual_x = explore_indicator_target_x(idx) + progress * EXPLORE_TAB_STEP;
+                        // Anchor base indicator at its current dragged position before zeroing pan_x
+                        // so the spring glides seamlessly to the new tab without snapping back.
+                        ind_end.set(visual_x);
+                        pan_end.set(0.0);
                         spawn(async move { store::navigate(target) });
-                    }
-                })
-                .on_responder_terminate(move |_: &ResponderEvent| {
-                    drag_t.set(false);
-                    sx_t.set(None);
-                    lx_t.set(None);
-                    let settle_x = explore_indicator_target_x(explore_tab_index(&untracked(store::route)));
-                    if reduce_motion() {
-                        ind_term.set(settle_x);
-                        cx_term.set(0.0);
+                    } else if reduce_motion() {
+                        pan_end.set(0.0);
                     } else {
-                        ind_term.spring(settle_x, Spring::new(260.0).damping_ratio(0.84));
-                        cx_term.spring(0.0, Spring::new(240.0).damping_ratio(0.9));
+                        pan_end.spring(0.0, Spring::new(240.0).damping_ratio(0.88));
                     }
                 })
-                .child(
-                    view()
-                        .flex_1()
-                        .w_full()
-                        .h_full()
-                        .bind_translate_x(&swipe_content_x)
-                        .child(workspace::workspace()),
-                ),
+                .child(content_inner),
         )
         .child(when(show_bottom_bar, mobile_bottom_bar))
 }

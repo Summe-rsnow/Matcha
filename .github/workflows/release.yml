@@ -153,11 +153,15 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release.jks
-            nsh package --target android --keystore /tmp/release.jks --key-alias "$ANDROID_KEY_ALIAS"
-            rm -f /tmp/release.jks
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
+            trap 'rm -f /tmp/release.jks' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > /tmp/release.jks
+            nsh package --target android --keystore /tmp/release.jks --key-alias "$ANDROID_KEY_ALIAS" --keystore-password "$NSH_KEYSTORE_PASSWORD"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD). Refusing to sign a tagged release with an ephemeral debug key."
+            exit 1
           else
+            echo "::warning::Signing non-tag workflow_dispatch APK with debug key (secrets not configured)."
             nsh package --target android
           fi
           ls -lh .nsh/out/

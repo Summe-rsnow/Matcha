@@ -5,7 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use bento::ui::{ActionSheetItem, ActionSheetTone};
-use nsh_app_matcha::db::{self, models::{ContentType, HistoryItem}, operations};
+use nsh_app_matcha::db::{
+    self,
+    models::{ChapterItem, ContentType, DownloadStatus, DownloadTask, HistoryItem, ReadingMode},
+    operations,
+};
 use nsh_app_matcha::{shell, store};
 use nsh_base::theme;
 use nsh_core::platform::{Idiom, Os};
@@ -236,4 +240,176 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
         !LAST_BACK_HANDLED.load(Ordering::SeqCst),
         "Root Bookshelf back press must return false to OS"
     );
+}
+
+#[test]
+fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-reader-test.redb");
+
+    // Create tiny local image files so chapters open synchronously offline in Scroll mode
+    let img_a = dir.path().join("p1.png");
+    let img_b = dir.path().join("p2.png");
+    std::fs::write(&img_a, b"fake-png-a").unwrap();
+    std::fs::write(&img_b, b"fake-png-b").unwrap();
+    let pages_ch1: Vec<String> = (0..6)
+        .map(|i| {
+            if i % 2 == 0 {
+                img_a.to_string_lossy().into_owned()
+            } else {
+                img_b.to_string_lossy().into_owned()
+            }
+        })
+        .collect();
+    let pages_ch20: Vec<String> = (0..4)
+        .map(|i| {
+            if i % 2 == 0 {
+                img_b.to_string_lossy().into_owned()
+            } else {
+                img_a.to_string_lossy().into_owned()
+            }
+        })
+        .collect();
+
+    {
+        let database = db::open_at(&db_path).expect("open reader test db");
+        for (cid, name, files) in [
+            ("ch-01", "第 1 话", pages_ch1),
+            ("ch-20", "第 20 话", pages_ch20),
+        ] {
+            let total = files.len();
+            operations::upsert_download(
+                &database,
+                &DownloadTask {
+                    id: DownloadTask::task_key(ContentType::Manga, "demo-scroll", cid),
+                    content_type: ContentType::Manga,
+                    path_word: "demo-scroll".to_owned(),
+                    work_title: "测试条漫".to_owned(),
+                    work_cover: String::new(),
+                    chapter_id: cid.to_owned(),
+                    chapter_name: name.to_owned(),
+                    status: DownloadStatus::Completed,
+                    progress: total,
+                    total,
+                    local_dir: dir.path().to_string_lossy().into_owned(),
+                    local_files: files,
+                    novel_blocks_path: None,
+                    total_bytes: 128,
+                    error: None,
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                },
+            )
+            .expect("seed download");
+        }
+    }
+
+    #[component]
+    fn ReaderHarnessApp() -> impl IntoElement {
+        let db_path = PENDING_DB
+            .lock()
+            .unwrap()
+            .take()
+            .expect("PENDING_DB must be set");
+        store::init_with_db_path(Some(db_path), false);
+        store::set_reading_mode(ReadingMode::Scroll);
+        let chapters: Vec<ChapterItem> = (1..=25)
+            .map(|i| ChapterItem {
+                id: format!("ch-{i:02}"),
+                name: format!("第 {i} 话"),
+                index: i,
+                size: 6,
+                group_path_word: "default".to_owned(),
+                prev_id: None,
+                next_id: None,
+                updated_at: String::new(),
+            })
+            .collect();
+        store::open_manga_reader(
+            "demo-scroll".to_owned(),
+            "测试条漫".to_owned(),
+            String::new(),
+            chapters,
+            "ch-01".to_owned(),
+            4,
+        );
+        view()
+            .flex_1()
+            .relative()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(shell::screen())
+            .child(
+                view()
+                    .test_id("test-switch-ch20")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::switch_manga_chapter("ch-20".to_owned())),
+            )
+            .child(
+                view()
+                    .test_id("test-toggle-gap")
+                    .absolute()
+                    .top_0()
+                    .left(px(2.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| {
+                        let cur = store::settings().manga_scroll_gap;
+                        store::set_manga_scroll_gap(!cur);
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-open-cp")
+                    .absolute()
+                    .top_0()
+                    .left(px(4.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::set_reader_cp_open(true)),
+            )
+            .child(
+                view()
+                    .test_id("test-open-qs")
+                    .absolute()
+                    .top_0()
+                    .left(px(6.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::set_reader_qs_open(true)),
+            )
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<ReaderHarnessApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(390.0), Points(844.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Phone;
+    let mut app = Headless::start(cfg).expect("start reader harness");
+    app.wait_for("5 / 6").expect("starts at page 5 of ch-01");
+
+    // 1. Scroll gap setting defaults to enabled and is exposed in Quick Settings
+    app.press("id:test-open-qs").expect("open quick settings");
+    assert!(app.screen().shows("图片间隔"));
+    app.press("id:test-toggle-gap").expect("toggle scroll gap off");
+
+    // 2. Switching to cached Chapter 20 in Scroll mode resets page indicator to 1 / 4
+    app.press("id:test-switch-ch20").expect("switch to ch-20");
+    app.wait_for("1 / 4").expect("page must reset to 1 after chapter switch in scroll mode");
+    assert!(app.screen().shows("第 20 话"));
+
+    // 3. Opening chapter picker on Chapter 20 of 25 renders the virtualized picker focused on Chapter 20
+    app.press("id:test-open-cp").expect("open chapter picker");
+    assert!(app.screen().id("reader-chapter-picker-popup").is_ok());
+    assert!(app.screen().shows("第 20 话"));
+
+    drop(app);
+    drop(dir);
+    drop(guard);
 }

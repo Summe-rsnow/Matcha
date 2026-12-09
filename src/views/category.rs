@@ -5,7 +5,8 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    filter_chip, metrics, page_horizontal_padding, paged_work_scroll_container, screen_toolbar, t,
+    filter_chip, metrics, page_horizontal_padding, paged_work_scroll_container_with_header,
+    screen_toolbar, t,
 };
 
 const DEFAULT_VISIBLE_THEMES: usize = 16;
@@ -33,94 +34,94 @@ pub fn category_screen() -> impl IntoElement {
         ));
     }
 
-    page
-        // Multi-row filter bars (no horizontal scrollbar)
+    // Multi-row filter bars scroll naturally with the works list instead of staying pinned
+    let filter_bars = view()
+        .pl(px(pad_l))
+        .pr(px(pad_r))
+        .gap_2()
+        .child(dynamic(move || {
+            let opts = store::filter_options();
+            let cur = store::cat_theme();
+            let expanded = store::cat_themes_expanded();
+            let total_themes = opts.themes.len();
+            let limit = if expanded || total_themes <= DEFAULT_VISIBLE_THEMES {
+                total_themes
+            } else {
+                DEFAULT_VISIBLE_THEMES
+            };
+            let mut row = view().w_full().flex_row().flex_wrap().items_center().gap_1p5();
+            for tag in opts.themes.into_iter().take(limit) {
+                let pw = tag.path_word.clone();
+                let active = cur == pw;
+                row = row.child(filter_chip(
+                    move || active,
+                    tag.name,
+                    move || store::set_cat_theme(pw.clone()),
+                ));
+            }
+            if total_themes > DEFAULT_VISIBLE_THEMES {
+                row = row.child(filter_chip(
+                    || false,
+                    move || {
+                        SharedString::from(if expanded {
+                            t("CategoryCollapseThemes")
+                        } else {
+                            t("CategoryExpandThemes")
+                        })
+                    },
+                    move || store::set_cat_themes_expanded(!store::cat_themes_expanded()),
+                ));
+            }
+            row
+        }))
         .child(
             view()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
                 .gap_2()
-                .child(dynamic(move || {
+                .child(dynamic(|| {
                     let opts = store::filter_options();
-                    let cur = store::cat_theme();
-                    let expanded = store::cat_themes_expanded();
-                    let total_themes = opts.themes.len();
-                    let limit = if expanded || total_themes <= DEFAULT_VISIBLE_THEMES {
-                        total_themes
-                    } else {
-                        DEFAULT_VISIBLE_THEMES
-                    };
-                    let mut row = view().w_full().flex_row().flex_wrap().items_center().gap_1p5();
-                    for tag in opts.themes.into_iter().take(limit) {
+                    let cur = store::cat_region();
+                    let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
+                    for tag in opts.regions {
                         let pw = tag.path_word.clone();
                         let active = cur == pw;
                         row = row.child(filter_chip(
                             move || active,
                             tag.name,
-                            move || store::set_cat_theme(pw.clone()),
-                        ));
-                    }
-                    if total_themes > DEFAULT_VISIBLE_THEMES {
-                        row = row.child(filter_chip(
-                            || false,
-                            move || {
-                                SharedString::from(if expanded {
-                                    t("CategoryCollapseThemes")
-                                } else {
-                                    t("CategoryExpandThemes")
-                                })
-                            },
-                            move || store::set_cat_themes_expanded(!store::cat_themes_expanded()),
+                            move || store::set_cat_region(pw.clone()),
                         ));
                     }
                     row
                 }))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(dynamic(|| {
-                            let opts = store::filter_options();
-                            let cur = store::cat_region();
-                            let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                            for tag in opts.regions {
-                                let pw = tag.path_word.clone();
-                                let active = cur == pw;
-                                row = row.child(filter_chip(
-                                    move || active,
-                                    tag.name,
-                                    move || store::set_cat_region(pw.clone()),
-                                ));
-                            }
-                            row
-                        }))
-                        .child(dynamic(|| {
-                            let opts = store::filter_options();
-                            let cur = store::cat_ordering();
-                            let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                            for tag in opts.orderings {
-                                let pw = tag.path_word.clone();
-                                let active = cur == pw;
-                                row = row.child(filter_chip(
-                                    move || active,
-                                    tag.name,
-                                    move || store::set_cat_ordering(pw.clone()),
-                                ));
-                            }
-                            row
-                        })),
-                ),
+                .child(dynamic(|| {
+                    let opts = store::filter_options();
+                    let cur = store::cat_ordering();
+                    let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
+                    for tag in opts.orderings {
+                        let pw = tag.path_word.clone();
+                        let active = cur == pw;
+                        row = row.child(filter_chip(
+                            move || active,
+                            tag.name,
+                            move || store::set_cat_ordering(pw.clone()),
+                        ));
+                    }
+                    row
+                })),
         )
-        .child(paged_work_scroll_container(
-            "category",
-            store::cat_works,
-            store::cat_loading,
-            None,
-            false,
-            card_w,
-            || store::load_category_works(true),
-        ))
+        .into_element();
+
+    page.child(paged_work_scroll_container_with_header(
+        "category",
+        Some(filter_bars),
+        store::cat_works,
+        store::cat_loading,
+        None,
+        false,
+        card_w,
+        || store::load_category_works(true),
+    ))
 }

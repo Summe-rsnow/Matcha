@@ -1,9 +1,6 @@
 //! Shared page layout primitives, scroll containers, async state shells, and
 //! mobile action-sheet helpers to keep all Matcha screens DRY and platform-tuned.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use bento::shell::{effective_safe_insets, is_mobile_platform, LayoutMetrics, SafeInsets};
 use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_base::theme;
@@ -233,43 +230,52 @@ pub fn paged_work_scroll_container(
     card_w: Signal<f32>,
     on_load_more: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
+    paged_work_scroll_container_with_header(
+        scroll_key,
+        None,
+        paged,
+        loading,
+        empty_hint_key,
+        ranked,
+        card_w,
+        on_load_more,
+    )
+}
+
+/// Paginated works scroll container with an optional scrollable `header` placed
+/// directly above the grid/list (e.g. Category filter bars scrolling naturally with content).
+#[allow(clippy::too_many_arguments)]
+pub fn paged_work_scroll_container_with_header(
+    scroll_key: &'static str,
+    header: Option<AnyElement>,
+    paged: impl Fn() -> PagedWorks + Copy + 'static,
+    loading: impl Fn() -> bool + Copy + 'static,
+    empty_hint_key: Option<&'static str>,
+    ranked: bool,
+    card_w: Signal<f32>,
+    on_load_more: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
     let scroll_ref = element_ref();
     let restored = stored(false);
     let m = metrics();
     let is_mobile = m.is_mobile;
 
-    let at_bottom = Rc::new(Cell::new(false));
-    let pull_start_y = Rc::new(Cell::new(None::<f32>));
-    let pull_last_y = Rc::new(Cell::new(None::<f32>));
-    let pull_damped = Rc::new(Cell::new(0.0_f32));
-    let pull_y = animated_value(0.0);
-    let pull_progress = signal(0.0_f32);
+    let raw_pull_y = animated_value(0.0);
+    let damped_pull_y = raw_pull_y.interpolate(
+        &[-300.0, -160.0, -80.0, 0.0, 40.0],
+        &[-76.0, -56.0, -34.0, 0.0, 0.0],
+    );
 
-    const TRIGGER_PULL_DP: f32 = 40.0;
-
+    let has_more_tracked = move || {
+        let p = paged();
+        !p.items.is_empty() && p.items.len() < p.total
+    };
     let has_more_untracked = move || {
         let p = untracked(paged);
         !p.items.is_empty() && p.items.len() < p.total
     };
 
-    let at_bot_scroll = Rc::clone(&at_bottom);
-    let at_bot_claim = Rc::clone(&at_bottom);
-    let sy_g = Rc::clone(&pull_start_y);
-    let ly_g = Rc::clone(&pull_last_y);
-    let pd_g = Rc::clone(&pull_damped);
-    let sy_m = Rc::clone(&pull_start_y);
-    let ly_m = Rc::clone(&pull_last_y);
-    let pd_m = Rc::clone(&pull_damped);
-    let sy_r = Rc::clone(&pull_start_y);
-    let ly_r = Rc::clone(&pull_last_y);
-    let pd_r = Rc::clone(&pull_damped);
-    let sy_t = Rc::clone(&pull_start_y);
-    let ly_t = Rc::clone(&pull_last_y);
-    let pd_t = Rc::clone(&pull_damped);
-
-    let py_m = pull_y.clone();
-    let py_r = pull_y.clone();
-    let py_t = pull_y.clone();
+    let py_end = raw_pull_y.clone();
 
     let inner_content = dynamic(move || {
         let data = paged();
@@ -336,40 +342,20 @@ pub fn paged_work_scroll_container(
                 .child(when(
                     move || has_more && !loading(),
                     move || {
-                        let ready = move || pull_progress.get() >= 1.0;
                         view()
                             .items_center()
                             .gap_1p5()
                             .child(
                                 view()
-                                    .w(move || px(24.0 + pull_progress.get() * 48.0))
+                                    .w(px(32.0))
                                     .h(px(3.0))
                                     .rounded_full()
-                                    .bg(move || {
-                                        if ready() {
-                                            theme().primary
-                                        } else {
-                                            theme().border
-                                        }
-                                    }),
+                                    .bg(move || theme().border),
                             )
                             .child(
-                                text(move || {
-                                    if ready() {
-                                        t("ReleaseToLoadMore")
-                                    } else {
-                                        t("PullUpToLoadMore")
-                                    }
-                                })
-                                .text_xs()
-                                .style_with(move |s| {
-                                    if ready() {
-                                        s.font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().primary)
-                                    } else {
-                                        s.text_color(move || theme().muted_foreground)
-                                    }
-                                }),
+                                text(move || t("PullUpToLoadMore"))
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground),
                             )
                     },
                 ))
@@ -421,15 +407,21 @@ pub fn paged_work_scroll_container(
             .into_element()
     });
 
+    let mut scroll_body = view()
+        .w_full()
+        .gap_3()
+        .pb(move || px(bottom_scroll_clearance()));
+    if let Some(hdr) = header {
+        scroll_body = scroll_body.child(hdr);
+    }
+    scroll_body = scroll_body.child(inner_content);
+
     let scroll_el = scroll()
         .element_ref(&scroll_ref)
         .flex_1()
         .w_full()
         .on_scroll(move |e: &ScrollEvent| {
             store::set_scroll_offset(scroll_key, e.offset.y.0);
-            let max_y = (e.content_size.height.0 - e.size.height.0).max(0.0);
-            let near_bottom = max_y <= 8.0 || e.offset.y.0 >= max_y - 28.0;
-            at_bot_scroll.set(near_bottom);
         })
         .on_layout(move |b: &Bounds<Points>| {
             let (pad_l, pad_r) = page_horizontal_padding();
@@ -448,91 +440,41 @@ pub fn paged_work_scroll_container(
                 }
             }
         })
-        .child(
-            view()
-                .w_full()
-                .pb(move || px(bottom_scroll_clearance()))
-                .child(inner_content),
-        );
+        .child(scroll_body);
 
     if !is_mobile {
         return scroll_el.into_element();
     }
+
+    let inner_wrap = view().flex_1().w_full().h_full().child(scroll_el);
+    let inner_wrap = if reduce_motion() {
+        inner_wrap
+    } else {
+        inner_wrap.bind_translate_y(&damped_pull_y)
+    };
 
     view()
         .flex_1()
         .w_full()
         .min_h(px(0.0))
         .overflow_hidden()
-        .claim_touches(
-            TouchClaim::on_pan(
-                PanActivation::vertical(px(8.0), px(22.0)).direction(PanDirection::Up),
-            )
-            .capture()
-            .ask(move |req: &ClaimRequest| {
-                if at_bot_claim.get() && has_more_untracked() && !untracked(loading) {
-                    req.claim();
-                }
-            }),
-        )
-        .keep_touches(true)
-        .on_responder_grant(move |e: &ResponderEvent| {
-            sy_g.set(Some(e.page.y.0));
-            ly_g.set(Some(e.page.y.0));
-            pd_g.set(0.0);
-        })
-        .on_responder_move(move |e: &ResponderEvent| {
-            ly_m.set(Some(e.page.y.0));
-            let fallback_dy = sy_m.get().map(|s| e.page.y.0 - s).unwrap_or(0.0);
-            let dy = if e.gesture.delta.y.0.abs() > fallback_dy.abs() {
-                e.gesture.delta.y.0
-            } else {
-                fallback_dy
-            };
-            let raw_up = (-dy).max(0.0);
-            // Rubber-band resistance curve: soft start, firmer resistance past threshold
-            let damped = ((raw_up * 0.48) / (1.0 + raw_up / 260.0)).min(76.0);
-            pd_m.set(damped);
-            pull_progress.set((damped / TRIGGER_PULL_DP).clamp(0.0, 1.0));
-            if !reduce_motion() {
-                py_m.set(-damped);
-            }
-        })
-        .on_responder_release(move |e: &ResponderEvent| {
-            let _ = (sy_r.take(), ly_r.take());
-            let damped = pd_r.replace(0.0);
-            let vy = e.gesture.vy;
-            pull_progress.set(0.0);
+        .pan_enabled(move || has_more_tracked() && !loading())
+        .pan_activation(PanActivation::vertical(px(8.0), px(22.0)).direction(PanDirection::Up))
+        .pan_values(None, Some(&raw_pull_y))
+        .on_pan_end(move |e: &PanEvent| {
             if reduce_motion() {
-                py_r.set(0.0);
+                py_end.set(0.0);
             } else {
-                py_r.spring(0.0, Spring::new(260.0).damping_ratio(0.88));
+                py_end.spring(0.0, Spring::new(260.0).damping_ratio(0.88));
             }
-            if (damped >= TRIGGER_PULL_DP || vy <= -280.0)
+            if !e.cancelled
+                && (e.translation.y.0 <= -64.0 || e.velocity_y <= -320.0)
                 && has_more_untracked()
                 && !untracked(loading)
             {
                 on_load_more();
             }
         })
-        .on_responder_terminate(move |_: &ResponderEvent| {
-            sy_t.set(None);
-            ly_t.set(None);
-            pd_t.set(0.0);
-            pull_progress.set(0.0);
-            if reduce_motion() {
-                py_t.set(0.0);
-            } else {
-                py_t.spring(0.0, Spring::new(260.0).damping_ratio(0.88));
-            }
-        })
-        .child(
-            view()
-                .flex_1()
-                .w_full()
-                .h_full()
-                .bind_translate_y(&pull_y)
-                .child(scroll_el),
-        )
+        .child(inner_wrap)
         .into_element()
 }

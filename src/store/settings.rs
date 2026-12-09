@@ -312,6 +312,9 @@ pub fn set_accent_color(accent: String) {
 pub fn set_reader_show_status_bar(v: bool) {
     update_settings(|s| s.reader_show_status_bar = v);
 }
+pub fn set_manga_scroll_gap(v: bool) {
+    update_settings(|s| s.manga_scroll_gap = v);
+}
 pub fn set_novel_font_size(sz: u32) {
     update_settings(|s| s.novel_font_size = sz.clamp(10, 40));
 }

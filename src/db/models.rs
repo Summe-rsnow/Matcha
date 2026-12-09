@@ -278,6 +278,7 @@ pub struct AppSettings {
     pub fit_mode: FitMode,
     pub rtl: bool,
     pub reader_show_status_bar: bool,
+    pub manga_scroll_gap: bool,
     // Novel reader
     pub novel_page_mode: NovelPageMode,
     pub novel_theme: NovelThemePreset,
@@ -314,6 +315,7 @@ impl Default for AppSettings {
             fit_mode: FitMode::Width,
             rtl: false,
             reader_show_status_bar: true,
+            manga_scroll_gap: true,
             novel_page_mode: NovelPageMode::Slide,
             novel_theme: NovelThemePreset::Sepia,
             novel_font_size: 19,

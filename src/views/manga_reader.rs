@@ -101,6 +101,8 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
         go_back: Rc::new(store::go_back_from_reader),
         show_status_bar: Rc::new(|| store::settings().reader_show_status_bar),
         set_show_status_bar: Rc::new(store::set_reader_show_status_bar),
+        scroll_gap: Rc::new(|| store::settings().manga_scroll_gap),
+        set_scroll_gap: Rc::new(store::set_manga_scroll_gap),
         save_image: Some(Rc::new(store::save_manga_page_image)),
     };
     mochi::manga_reader_screen(win, host)
