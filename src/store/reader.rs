@@ -211,12 +211,20 @@ pub fn open_manga_reader(
     let idx = chapters.iter().position(|c| c.id == chapter_id).unwrap_or(0);
     let ch_name = chapters.get(idx).map(|c| c.name.clone()).unwrap_or_default();
     let cur_route = global::<RouteState>().get_untracked().0;
+    let prev_pw = global::<ReaderPathWordState>().get_untracked().0;
     let already_in_reader = matches!(
         cur_route,
         Route::MangaReader { .. } | Route::NovelReader { .. }
     );
     if !already_in_reader {
         global::<ReaderReturnRouteState>().set(ReaderReturnRouteState(Some(cur_route)));
+    }
+    // Apply per-manga preferred reading mode whenever entering a manga freshly
+    // (in-reader mode switches during the same session never overwrite this preference).
+    if !already_in_reader || prev_pw != path_word {
+        let initial_mode = super::settings::manga_reading_mode_pref_untracked(&path_word)
+            .unwrap_or_else(|| global::<SettingsState>().get_untracked().0.reading_mode);
+        global::<ReaderReadingModeState>().set(ReaderReadingModeState(initial_mode));
     }
     let start_at_end = initial_page == usize::MAX;
 
@@ -368,7 +376,7 @@ fn resolve_loaded_manga_page(requested: usize, page_count: usize) -> usize {
     } else if requested == usize::MAX {
         let last = page_count - 1;
         let is_double = global::<SettingsState>().get_untracked().0.layout == PageLayout::Double
-            && global::<SettingsState>().get_untracked().0.reading_mode == ReadingMode::PageFlip;
+            && global::<ReaderReadingModeState>().get_untracked().0 == ReadingMode::PageFlip;
         if is_double && last > 0 {
             last - (last % 2)
         } else {

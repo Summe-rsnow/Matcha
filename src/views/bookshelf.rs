@@ -4,7 +4,7 @@
 use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
-use crate::db::models::{BookshelfItem, ContentType, HistoryItem, WorkViewMode};
+use crate::db::models::{BookshelfItem, ContentType, HistoryItem, WorkSummary, WorkViewMode};
 use crate::store::{self, Route, ShelfFilter};
 use crate::ui::{
     action, action_busy, action_sm, color, content_type_badge_icon_only,
@@ -15,8 +15,23 @@ use crate::ui::{
     MOTION_INSTANT_MS,
 };
 
+fn shelf_preview(item: &BookshelfItem) -> WorkSummary {
+    WorkSummary {
+        content_type: item.content_type,
+        path_word: item.path_word.clone(),
+        title: item.title.clone(),
+        cover: item.cover.clone(),
+        authors: item.authors.clone(),
+        status_display: item.status_display.clone(),
+        last_chapter_id: item.last_known_chapter_id.clone(),
+        last_chapter_name: item.last_known_chapter_name.clone(),
+        ..Default::default()
+    }
+}
+
 fn open_bookshelf_sheet(item: BookshelfItem) {
     let ct = item.content_type;
+    let preview = shelf_preview(&item);
     let pw = item.path_word.clone();
     let title = item.title.clone();
     let cover = item.cover.clone();
@@ -38,7 +53,7 @@ fn open_bookshelf_sheet(item: BookshelfItem) {
         let pw_read = pw.clone();
         let title_read = title.clone();
         let cover_read = cover.clone();
-        let pw_detail = pw.clone();
+        let preview_detail = preview.clone();
         let pw_remove = pw.clone();
         vec![
             ActionSheetItem::new(
@@ -59,7 +74,7 @@ fn open_bookshelf_sheet(item: BookshelfItem) {
             .with_icon(icons::PLAY)
             .with_tone(ActionSheetTone::Primary),
             ActionSheetItem::new(t("ContextOpenDetail"), move || {
-                store::open_detail(ct, pw_detail.clone());
+                store::open_detail_with_preview(preview_detail.clone());
             })
             .with_icon(icons::BOOK_OPEN),
             ActionSheetItem::new(t("BookshelfRemove"), move || {
@@ -73,8 +88,8 @@ fn open_bookshelf_sheet(item: BookshelfItem) {
 
 fn shelf_list_item(item: BookshelfItem, is_mobile: bool) -> impl IntoElement {
     let ct = item.content_type;
-    let pw = item.path_word.clone();
-    let pw_open = item.path_word.clone();
+    let preview_click = shelf_preview(&item);
+    let preview_menu = preview_click.clone();
     let pw_rm = item.path_word.clone();
     let pw_quick = item.path_word.clone();
     let pw_hist = item.path_word.clone();
@@ -93,7 +108,7 @@ fn shelf_list_item(item: BookshelfItem, is_mobile: bool) -> impl IntoElement {
     let sheet_item = item.clone();
 
     let left_area = base_button()
-        .on_press(move || store::open_detail(ct, pw.clone()))
+        .on_press(move || store::open_detail_with_preview(preview_click.clone()))
         .flex_1()
         .min_w(px(0.0))
         .flex_row()
@@ -205,7 +220,7 @@ fn shelf_list_item(item: BookshelfItem, is_mobile: bool) -> impl IntoElement {
             .trigger(left_area)
             .child(styled_menu_item(
                 move || SharedString::from(t("ContextOpenDetail")),
-                move || store::open_detail(ct, pw_open.clone()),
+                move || store::open_detail_with_preview(preview_menu.clone()),
             ))
             .child(styled_menu_separator())
             .child(styled_menu_item(
@@ -275,8 +290,8 @@ fn shelf_list_item(item: BookshelfItem, is_mobile: bool) -> impl IntoElement {
 
 fn shelf_grid_card(item: BookshelfItem, card_w: Signal<f32>, is_mobile: bool) -> AnyElement {
     let ct = item.content_type;
-    let pw = item.path_word.clone();
-    let pw_open = item.path_word.clone();
+    let preview_click = shelf_preview(&item);
+    let preview_menu = preview_click.clone();
     let pw_rm = item.path_word.clone();
     let has_upd = item.has_update;
     let sub = item
@@ -298,7 +313,7 @@ fn shelf_grid_card(item: BookshelfItem, card_w: Signal<f32>, is_mobile: bool) ->
         .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
         .child(
             base_button()
-                .on_press(move || store::open_detail(ct, pw.clone()))
+                .on_press(move || store::open_detail_with_preview(preview_click.clone()))
                 .w_full()
                 .focus_visible(focus_ring)
                 .child(
@@ -385,7 +400,7 @@ fn shelf_grid_card(item: BookshelfItem, card_w: Signal<f32>, is_mobile: bool) ->
             .trigger(card_body)
             .child(styled_menu_item(
                 move || SharedString::from(t("ContextOpenDetail")),
-                move || store::open_detail(ct, pw_open.clone()),
+                move || store::open_detail_with_preview(preview_menu.clone()),
             ))
             .child(styled_menu_separator())
             .child(styled_menu_item(

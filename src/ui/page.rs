@@ -10,7 +10,9 @@ use nsh_core::{PanActivation, PanDirection};
 use crate::db::models::{PagedWorks, WorkSummary, WorkViewMode};
 use crate::store;
 
-use super::{action, empty_state, grid_gap, icons, t, work_item_view, ButtonKind};
+use super::{
+    action, empty_state, grid_gap, icons, t, work_grid_skeleton, work_item_view, ButtonKind,
+};
 
 /// Current platform layout metrics (delegated to `bento::shell::LayoutMetrics`).
 pub fn metrics() -> LayoutMetrics {
@@ -54,11 +56,11 @@ pub fn open_work_summary_sheet(work: WorkSummary) {
 
     store::open_action_sheet(title, subtitle, move || {
         let in_shelf = store::is_in_bookshelf(ct, &pw);
-        let pw_open = pw.clone();
+        let work_open = work.clone();
         let work_toggle = work.clone();
         vec![
             ActionSheetItem::new(t("ContextOpenDetail"), move || {
-                store::open_detail(ct, pw_open.clone());
+                store::open_detail_with_preview(work_open.clone());
             })
             .with_icon(icons::BOOK_OPEN),
             ActionSheetItem::new(
@@ -177,8 +179,18 @@ pub fn work_scroll_container(
     content: impl IntoElement,
 ) -> impl IntoElement {
     let scroll_ref = element_ref();
+    let scroll_ref_top = scroll_ref.clone();
     let restored = stored(false);
+    let last_top_tick = stored(0u64);
     let m = metrics();
+
+    effect(move || {
+        let tick = store::scroll_top_tick(scroll_key);
+        if tick > 0 && tick != last_top_tick.get() {
+            last_top_tick.replace(tick);
+            scroll_ref_top.scroll_to(point(px(0.0), px(0.0)), !reduce_motion());
+        }
+    });
 
     scroll()
         .element_ref(&scroll_ref)
@@ -221,10 +233,13 @@ pub fn work_scroll_container(
 /// - **Mobile**: removes manual button tapping in favor of a rubber-band pull-up
 ///   overscroll gesture at the bottom of the list (keep pulling upward past resistance
 ///   to trigger `on_load_more`, or flick upward firmly while at the bottom).
+#[allow(clippy::too_many_arguments)]
 pub fn paged_work_scroll_container(
     scroll_key: &'static str,
     paged: impl Fn() -> PagedWorks + Copy + 'static,
     loading: impl Fn() -> bool + Copy + 'static,
+    error: impl Fn() -> Option<String> + Copy + 'static,
+    on_retry: impl Fn() + Copy + 'static,
     empty_hint_key: Option<&'static str>,
     ranked: bool,
     card_w: Signal<f32>,
@@ -235,6 +250,8 @@ pub fn paged_work_scroll_container(
         None,
         paged,
         loading,
+        error,
+        on_retry,
         empty_hint_key,
         ranked,
         card_w,
@@ -250,15 +267,27 @@ pub fn paged_work_scroll_container_with_header(
     header: Option<AnyElement>,
     paged: impl Fn() -> PagedWorks + Copy + 'static,
     loading: impl Fn() -> bool + Copy + 'static,
+    error: impl Fn() -> Option<String> + Copy + 'static,
+    on_retry: impl Fn() + Copy + 'static,
     empty_hint_key: Option<&'static str>,
     ranked: bool,
     card_w: Signal<f32>,
     on_load_more: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
     let scroll_ref = element_ref();
+    let scroll_ref_top = scroll_ref.clone();
     let restored = stored(false);
+    let last_top_tick = stored(0u64);
     let m = metrics();
     let is_mobile = m.is_mobile;
+
+    effect(move || {
+        let tick = store::scroll_top_tick(scroll_key);
+        if tick > 0 && tick != last_top_tick.get() {
+            last_top_tick.replace(tick);
+            scroll_ref_top.scroll_to(point(px(0.0), px(0.0)), !reduce_motion());
+        }
+    });
 
     let raw_pull_y = animated_value(0.0);
     let damped_pull_y = raw_pull_y.interpolate(
@@ -280,18 +309,40 @@ pub fn paged_work_scroll_container_with_header(
     let inner_content = dynamic(move || {
         let data = paged();
         let is_loading = loading();
+        let is_list = store::work_view_mode() == WorkViewMode::List;
+        let (pad_l, pad_r) = page_horizontal_padding();
+
         if is_loading && data.items.is_empty() {
+            let count = if is_mobile { 6 } else { 12 };
             return view()
-                .py_12()
-                .items_center()
-                .child(
-                    text(move || t("Loading"))
-                        .text_sm()
-                        .text_color(move || theme().muted_foreground),
-                )
+                .w_full()
+                .pl(px(pad_l))
+                .pr(px(pad_r))
+                .child(work_grid_skeleton(is_list, card_w.get(), count))
                 .into_element();
         }
         if data.items.is_empty() {
+            if let Some(err_msg) = error() {
+                return view()
+                    .test_id("paged-error-state")
+                    .w_full()
+                    .py_12()
+                    .px_6()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        text(err_msg)
+                            .text_sm()
+                            .text_color(move || theme().destructive),
+                    )
+                    .child(action(
+                        ButtonKind::Primary,
+                        move || SharedString::from(t("Retry")),
+                        on_retry,
+                    ))
+                    .into_element();
+            }
             return if let Some(hint_key) = empty_hint_key {
                 view()
                     .py_12()
@@ -314,8 +365,6 @@ pub fn paged_work_scroll_container_with_header(
         }
 
         let has_more = data.items.len() < data.total;
-        let is_list = store::work_view_mode() == WorkViewMode::List;
-        let (pad_l, pad_r) = page_horizontal_padding();
         let mut grid = if is_list {
             view().w_full().pl(px(pad_l)).pr(px(pad_r)).gap_2p5()
         } else {

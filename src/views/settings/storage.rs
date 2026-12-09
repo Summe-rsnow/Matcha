@@ -453,12 +453,12 @@ pub(super) fn storage_section(
                             let sz = format_bytes(st.pinned_cover_bytes);
                             if store::locale() == Locale::ZhCn {
                                 format!(
-                                    "书架封面已固定：{} 张（{}），不参与 LRU 淘汰与常规清空",
+                                    "书架封面已固定：{} 张（{}），检查追更时会自动刷新",
                                     st.pinned_cover_count, sz
                                 )
                             } else {
                                 format!(
-                                    "Pinned bookshelf covers: {} ({}), exempt from LRU eviction and Clear All",
+                                    "Pinned bookshelf covers: {} ({}), refreshed automatically when checking updates",
                                     st.pinned_cover_count, sz
                                 )
                             }
@@ -477,27 +477,27 @@ pub(super) fn storage_section(
                                 move || SharedString::from(t("SettingsCacheClearAll")),
                                 store::clear_all_caches,
                             ))
+                            .child(action_busy(
+                                ButtonKind::Secondary,
+                                move || {
+                                    SharedString::from(if store::cache_refresh_busy() {
+                                        t("SettingsCacheRefreshing")
+                                    } else {
+                                        t("SettingsCacheRefresh")
+                                    })
+                                },
+                                store::cache_refresh_busy,
+                                store::refresh_cache_stats_manual,
+                            ))
                             .child(when(
                                 || !bento::shell::is_mobile_platform(),
                                 || {
                                     action(
-                                        ButtonKind::Secondary,
+                                        ButtonKind::Ghost,
                                         move || SharedString::from(t("SettingsCacheOpenDir")),
                                         store::open_cache_root,
                                     )
                                 },
-                            ))
-                            .child(action_busy(
-                                ButtonKind::Ghost,
-                                move || {
-                                    SharedString::from(if store::cache_rebuild_busy() {
-                                        t("SettingsCacheRebuilding")
-                                    } else {
-                                        t("SettingsCacheRebuildPinned")
-                                    })
-                                },
-                                store::cache_rebuild_busy,
-                                store::rebuild_pinned_covers,
                             )),
                     ),
             )

@@ -105,12 +105,56 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
                         .child(when(
                             || matches!(store::route(), Route::Discover),
                             || {
-                                mobile_touch_icon(
-                                    icons::REFRESH,
-                                    "Refresh",
-                                    store::discover_loading,
-                                    store::refresh_discover,
-                                )
+                                base_button()
+                                    .test_id("mobile-discover-refresh")
+                                    .on_press(store::refresh_discover)
+                                    .disabled(store::discover_loading)
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(if store::discover_loading() {
+                                            t("Refreshing")
+                                        } else {
+                                            t("Refresh")
+                                        }))
+                                    })
+                                    .w(px(40.0))
+                                    .h(px(40.0))
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .style_when(store::discover_loading, |s| {
+                                        s.bg(move || theme().accent)
+                                    })
+                                    .active(|s| {
+                                        s.bg(move || theme().muted).scale(move || {
+                                            if reduce_motion() { 1.0_f32 } else { 0.95_f32 }
+                                        })
+                                    })
+                                    .transition_colors()
+                                    .duration(move || {
+                                        if reduce_motion() { 0.0 } else { MOTION_FAST_MS }
+                                    })
+                                    .focus_visible(focus_ring)
+                                    .child(
+                                        view()
+                                            .size(px(20.0))
+                                            .items_center()
+                                            .justify_center()
+                                            .style_when(
+                                                || store::discover_loading() && !reduce_motion(),
+                                                |s| s.animate_spin(),
+                                            )
+                                            .child(icons::svg_icon(
+                                                icons::REFRESH,
+                                                19.0,
+                                                move || {
+                                                    if store::discover_loading() {
+                                                        theme().primary
+                                                    } else {
+                                                        theme().foreground
+                                                    }
+                                                },
+                                            )),
+                                    )
                             },
                         ))
                         .child(view_mode_toggle_button())
@@ -184,12 +228,21 @@ fn explore_underline_tab(
 ) -> impl IntoElement {
     base_button()
         .on_press(on_press)
+        .selected(active)
         .w(px(EXPLORE_TAB_W))
         .min_h(px(40.0))
         .pt_1p5()
         .pb_2()
+        .rounded_md()
         .items_center()
         .justify_center()
+        .hover(|s| s.bg(move || theme().muted.opacity(0.6)))
+        .active(|s| {
+            s.bg(move || theme().accent)
+                .scale(move || if reduce_motion() { 1.0_f32 } else { 0.96_f32 })
+        })
+        .transition_all()
+        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
         .focus_visible(focus_ring)
         .child(
             text(move || t(label_key))
@@ -230,17 +283,17 @@ fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
                         .child(explore_underline_tab(
                             || matches!(store::route(), Route::Discover),
                             "NavDiscover",
-                            || store::navigate(Route::Discover),
+                            || store::on_explore_tab_tap(Route::Discover),
                         ))
                         .child(explore_underline_tab(
                             || matches!(store::route(), Route::Category),
                             "NavCategory",
-                            || store::navigate(Route::Category),
+                            || store::on_explore_tab_tap(Route::Category),
                         ))
                         .child(explore_underline_tab(
                             || matches!(store::route(), Route::Rank),
                             "NavRank",
-                            || store::navigate(Route::Rank),
+                            || store::on_explore_tab_tap(Route::Rank),
                         )),
                 )
                 // Single shared compositor-animated flowing underline indicator
@@ -384,11 +437,7 @@ fn mobile_bottom_bar() -> impl IntoElement {
                     icons::COMPASS,
                     "NavDiscover",
                     || None,
-                    || {
-                        if !store::route().is_explore() {
-                            store::navigate(Route::Discover);
-                        }
-                    },
+                    || store::on_explore_tab_tap(Route::Discover),
                 ))
                 .child(floating_dock_item(
                     || matches!(store::route(), Route::Downloads),

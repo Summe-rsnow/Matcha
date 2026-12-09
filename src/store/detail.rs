@@ -53,11 +53,20 @@ use super::state::*;
 pub fn detail() -> Option<WorkDetail> {
     global::<DetailState>().get().0
 }
+pub fn detail_preview_only() -> bool {
+    global::<DetailPreviewOnlyState>().get().0
+}
 pub fn detail_group() -> String {
     global::<DetailGroupState>().get().0
 }
 pub fn detail_chapters() -> Vec<ChapterItem> {
     global::<DetailChaptersState>().get().0
+}
+pub fn detail_chapters_loading() -> bool {
+    global::<DetailChaptersLoadingState>().get().0
+}
+pub fn detail_chapters_error() -> Option<String> {
+    global::<DetailChaptersErrorState>().get().0
 }
 pub fn detail_loading() -> bool {
     global::<DetailLoadingState>().get().0
@@ -226,6 +235,81 @@ pub fn quick_continue_reading(
     });
 }
 
+fn preview_detail_from_summary(s: crate::db::models::WorkSummary) -> WorkDetail {
+    WorkDetail {
+        content_type: s.content_type,
+        path_word: s.path_word,
+        title: s.title,
+        alias: String::new(),
+        cover: s.cover,
+        brief: s.brief,
+        authors: s
+            .authors
+            .into_iter()
+            .map(|name| crate::db::models::TagItem {
+                name,
+                path_word: String::new(),
+                count: 0,
+            })
+            .collect(),
+        themes: Vec::new(),
+        status_display: s.status_display,
+        region_display: String::new(),
+        popular: s.popular,
+        updated_at: s.updated_at,
+        last_chapter_id: s.last_chapter_id,
+        last_chapter_name: s.last_chapter_name,
+        groups: Vec::new(),
+    }
+}
+
+/// Opens the Detail screen with an already-known [`WorkSummary`] pre-populated so the
+/// hero card renders at 0ms while full metadata and chapter tiles load progressively.
+pub fn open_detail_with_preview(summary: crate::db::models::WorkSummary) {
+    let ct = summary.content_type;
+    let path_word = summary.path_word.clone();
+    let cached_meta = current_db()
+        .and_then(|db_arc| operations::get_shelf_meta(&db_arc.lock(), ct, &path_word).ok())
+        .flatten();
+    let has_cached = cached_meta.is_some();
+
+    if let Some(meta) = cached_meta {
+        let cover = meta.detail.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(meta.detail)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+            global::<DetailGroupState>().set(DetailGroupState(meta.default_group));
+            global::<DetailChaptersState>().set(DetailChaptersState(meta.chapters));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(false));
+        });
+        request_image(&cover);
+    } else {
+        let preview = preview_detail_from_summary(summary);
+        let cover = preview.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(preview)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(true));
+            global::<DetailGroupState>().set(DetailGroupState(String::new()));
+            global::<DetailChaptersState>().set(DetailChaptersState(Vec::new()));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(true));
+        });
+        request_image(&cover);
+    }
+
+    navigate(Route::Detail {
+        content_type: ct,
+        path_word: path_word.clone(),
+    });
+
+    fetch_detail_async(ct, path_word, has_cached, false);
+}
+
 pub fn open_detail(ct: ContentType, path_word: String) {
     let cached_meta = current_db()
         .and_then(|db_arc| operations::get_shelf_meta(&db_arc.lock(), ct, &path_word).ok())
@@ -236,8 +320,11 @@ pub fn open_detail(ct: ContentType, path_word: String) {
         let cover = meta.detail.cover.clone();
         batch(|| {
             global::<DetailState>().set(DetailState(Some(meta.detail)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
             global::<DetailGroupState>().set(DetailGroupState(meta.default_group));
             global::<DetailChaptersState>().set(DetailChaptersState(meta.chapters));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
             global::<DetailErrorState>().set(DetailErrorState(None));
             global::<DetailLoadingState>().set(DetailLoadingState(false));
         });
@@ -245,7 +332,11 @@ pub fn open_detail(ct: ContentType, path_word: String) {
     } else {
         batch(|| {
             global::<DetailState>().set(DetailState(None));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+            global::<DetailGroupState>().set(DetailGroupState(String::new()));
             global::<DetailChaptersState>().set(DetailChaptersState(Vec::new()));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
             global::<DetailErrorState>().set(DetailErrorState(None));
             global::<DetailLoadingState>().set(DetailLoadingState(true));
         });
@@ -266,9 +357,46 @@ pub fn refresh_detail() {
         path_word,
     } = route
     {
-        global::<DetailLoadingState>().set(DetailLoadingState(true));
-        fetch_detail_async(ct, path_word, true, true);
+        let has_existing = global::<DetailState>().get_untracked().0.is_some();
+        batch(|| {
+            global::<DetailLoadingState>().set(DetailLoadingState(true));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+        });
+        fetch_detail_async(ct, path_word, has_existing, true);
     }
+}
+
+pub fn retry_detail_chapters() {
+    let Some(detail) = global::<DetailState>().get_untracked().0 else {
+        refresh_detail();
+        return;
+    };
+    let group = {
+        let cur = global::<DetailGroupState>().get_untracked().0;
+        if cur.is_empty() {
+            detail
+                .groups
+                .first()
+                .map(|g| g.path_word.clone())
+                .unwrap_or_else(|| "default".to_owned())
+        } else {
+            cur
+        }
+    };
+    fetch_detail_chapters_only(detail.content_type, detail.path_word, group, true);
+}
+
+fn is_still_viewing_detail(seq: u64, ct: ContentType, path_word: &str) -> bool {
+    DETAIL_REQ_SEQ.load(Ordering::SeqCst) == seq
+        && matches!(
+            global::<RouteState>().get_untracked().0,
+            Route::Detail {
+                content_type: rct,
+                path_word: ref rpw,
+            } if rct == ct && rpw == path_word
+        )
 }
 
 fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, force_refresh: bool) {
@@ -276,45 +404,123 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
     let cfg = global::<SettingsState>().get_untracked().0;
     let db_opt = current_db();
     spawn_root(async move {
-        let pw = path_word.clone();
-        let cfg2 = cfg.clone();
-        let res = blocking(move || {
-            let detail_out = source::get_work_detail_cached(&cfg2, ct, &pw, force_refresh)?;
-            let detail = detail_out.data;
-            let default_group = detail
-                .groups
-                .first()
-                .map(|g| g.path_word.clone())
-                .unwrap_or_else(|| "default".to_owned());
-            let ch_out = source::get_chapters_cached(&cfg2, ct, &pw, &default_group, force_refresh);
-            let from_stale =
-                detail_out.from_stale_cache || ch_out.as_ref().is_ok_and(|o| o.from_stale_cache);
-            let chapters = ch_out.map(|o| o.data).unwrap_or_default();
-            Ok::<_, String>((detail, default_group, chapters, from_stale))
-        })
-        .await;
+        // Phase 1: Fetch work detail metadata and commit hero + group bar immediately
+        let pw1 = path_word.clone();
+        let cfg1 = cfg.clone();
+        let detail_res =
+            blocking(move || source::get_work_detail_cached(&cfg1, ct, &pw1, force_refresh)).await;
 
-        let is_latest = DETAIL_REQ_SEQ.load(Ordering::SeqCst) == seq;
-        let still_viewing = is_latest
-            && matches!(
-                global::<RouteState>().get_untracked().0,
-                Route::Detail {
-                    content_type: rct,
-                    path_word: ref rpw,
-                } if rct == ct && rpw == &path_word
-            );
+        let still_viewing = is_still_viewing_detail(seq, ct, &path_word);
+        let (detail, default_group, detail_stale) = match detail_res {
+            Ok(Ok(detail_out)) => {
+                let d = detail_out.data;
+                let grp = d
+                    .groups
+                    .first()
+                    .map(|g| g.path_word.clone())
+                    .unwrap_or_else(|| "default".to_owned());
+                (d, grp, detail_out.from_stale_cache)
+            }
+            Ok(Err(e)) => {
+                if still_viewing {
+                    let has_any = has_cached || global::<DetailState>().get_untracked().0.is_some();
+                    if !has_any {
+                        batch(|| {
+                            global::<DetailErrorState>().set(DetailErrorState(Some(e)));
+                            global::<DetailLoadingState>().set(DetailLoadingState(false));
+                            global::<DetailChaptersLoadingState>()
+                                .set(DetailChaptersLoadingState(false));
+                        });
+                    } else {
+                        batch(|| {
+                            global::<DetailLoadingState>().set(DetailLoadingState(false));
+                            global::<DetailChaptersLoadingState>()
+                                .set(DetailChaptersLoadingState(false));
+                            if global::<DetailChaptersState>()
+                                .get_untracked()
+                                .0
+                                .is_empty()
+                            {
+                                global::<DetailChaptersErrorState>()
+                                    .set(DetailChaptersErrorState(Some(e.clone())));
+                            }
+                        });
+                        notices().notify_bad(e);
+                    }
+                }
+                return;
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if still_viewing {
+                    let has_any = has_cached || global::<DetailState>().get_untracked().0.is_some();
+                    if !has_any {
+                        batch(|| {
+                            global::<DetailErrorState>().set(DetailErrorState(Some(msg)));
+                            global::<DetailLoadingState>().set(DetailLoadingState(false));
+                            global::<DetailChaptersLoadingState>()
+                                .set(DetailChaptersLoadingState(false));
+                        });
+                    } else {
+                        batch(|| {
+                            global::<DetailLoadingState>().set(DetailLoadingState(false));
+                            global::<DetailChaptersLoadingState>()
+                                .set(DetailChaptersLoadingState(false));
+                            if global::<DetailChaptersState>()
+                                .get_untracked()
+                                .0
+                                .is_empty()
+                            {
+                                global::<DetailChaptersErrorState>()
+                                    .set(DetailChaptersErrorState(Some(msg.clone())));
+                            }
+                        });
+                        notices().notify_bad(msg);
+                    }
+                }
+                return;
+            }
+        };
 
-        match res {
-            Ok(Ok((detail, grp, chs, from_stale))) => {
-                if from_stale && still_viewing {
+        if still_viewing {
+            if detail_stale {
+                notices().notify_info(i18n::t(locale(), "NoticeStaleCache"));
+            }
+            request_image(&detail.cover);
+            batch(|| {
+                global::<DetailState>().set(DetailState(Some(detail.clone())));
+                global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+                global::<DetailGroupState>().set(DetailGroupState(default_group.clone()));
+                global::<DetailErrorState>().set(DetailErrorState(None));
+                global::<DetailLoadingState>().set(DetailLoadingState(false));
+                if !has_cached || force_refresh {
+                    global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
+                    global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+                }
+            });
+        }
+
+        // Phase 2: Fetch chapters independently so hero is already interactive
+        let pw2 = path_word.clone();
+        let grp2 = default_group.clone();
+        let cfg2 = cfg;
+        let ch_res =
+            blocking(move || source::get_chapters_cached(&cfg2, ct, &pw2, &grp2, force_refresh))
+                .await;
+
+        let still_viewing_ch = is_still_viewing_detail(seq, ct, &path_word);
+        match ch_res {
+            Ok(Ok(ch_out)) => {
+                if ch_out.from_stale_cache && !detail_stale && still_viewing_ch {
                     notices().notify_info(i18n::t(locale(), "NoticeStaleCache"));
                 }
+                let chs = ch_out.data;
                 // Keep bookshelf metadata & cover cache fresh if this work is shelved
                 if is_in_bookshelf(ct, &path_word) {
                     if let Some(db_arc) = db_opt {
                         let meta = CachedWorkMeta {
                             detail: detail.clone(),
-                            default_group: grp.clone(),
+                            default_group: default_group.clone(),
                             chapters: chs.clone(),
                             cached_at: chrono::Utc::now().to_rfc3339(),
                         };
@@ -325,7 +531,8 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
                                 .iter_mut()
                                 .find(|x| x.content_type == ct && x.path_word == path_word)
                             {
-                                let cover_changed = !detail.cover.is_empty() && detail.cover != s.cover;
+                                let cover_changed =
+                                    !detail.cover.is_empty() && detail.cover != s.cover;
                                 if cover_changed && !s.cover.is_empty() {
                                     image_loader::remove_cached_cover(&s.cover);
                                 }
@@ -346,60 +553,56 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
                         reload_shelf_and_history();
                     }
                 }
-                if still_viewing {
+                if still_viewing_ch {
                     batch(|| {
-                        global::<DetailState>().set(DetailState(Some(detail)));
-                        global::<DetailGroupState>().set(DetailGroupState(grp));
                         global::<DetailChaptersState>().set(DetailChaptersState(chs));
-                        global::<DetailErrorState>().set(DetailErrorState(None));
-                        global::<DetailLoadingState>().set(DetailLoadingState(false));
+                        global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+                        global::<DetailChaptersLoadingState>()
+                            .set(DetailChaptersLoadingState(false));
                     });
                 }
             }
             Ok(Err(e)) => {
-                if still_viewing {
-                    if !has_cached {
-                        batch(|| {
-                            global::<DetailErrorState>().set(DetailErrorState(Some(e)));
-                            global::<DetailLoadingState>().set(DetailLoadingState(false));
-                        });
-                    } else {
-                        global::<DetailLoadingState>().set(DetailLoadingState(false));
-                        notices().notify_bad(e);
-                    }
+                if still_viewing_ch {
+                    batch(|| {
+                        global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(Some(e)));
+                        global::<DetailChaptersLoadingState>()
+                            .set(DetailChaptersLoadingState(false));
+                    });
                 }
             }
             Err(e) => {
-                if still_viewing {
-                    if !has_cached {
-                        batch(|| {
-                            global::<DetailErrorState>()
-                                .set(DetailErrorState(Some(e.to_string())));
-                            global::<DetailLoadingState>().set(DetailLoadingState(false));
-                        });
-                    } else {
-                        global::<DetailLoadingState>().set(DetailLoadingState(false));
-                        notices().notify_bad(e.to_string());
-                    }
+                if still_viewing_ch {
+                    batch(|| {
+                        global::<DetailChaptersErrorState>()
+                            .set(DetailChaptersErrorState(Some(e.to_string())));
+                        global::<DetailChaptersLoadingState>()
+                            .set(DetailChaptersLoadingState(false));
+                    });
                 }
             }
         }
     });
 }
 
-pub fn switch_detail_group(group: String) {
-    let Some(detail) = global::<DetailState>().get_untracked().0 else {
-        return;
-    };
+fn fetch_detail_chapters_only(
+    ct: ContentType,
+    pw: String,
+    group: String,
+    force_refresh: bool,
+) {
     let seq = DETAIL_GROUP_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    global::<DetailGroupState>().set(DetailGroupState(group.clone()));
-    global::<DetailLoadingState>().set(DetailLoadingState(true));
+    batch(|| {
+        global::<DetailGroupState>().set(DetailGroupState(group.clone()));
+        global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
+        global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+    });
     let cfg = global::<SettingsState>().get_untracked().0;
-    let ct = detail.content_type;
-    let pw = detail.path_word;
     let pw_chk = pw.clone();
     spawn_root(async move {
-        let res = blocking(move || source::get_chapters(&cfg, ct, &pw, &group)).await;
+        let res =
+            blocking(move || source::get_chapters_cached(&cfg, ct, &pw, &group, force_refresh))
+                .await;
         if DETAIL_GROUP_SEQ.load(Ordering::SeqCst) != seq {
             return;
         }
@@ -410,10 +613,34 @@ pub fn switch_detail_group(group: String) {
         if !still_same_work {
             return;
         }
-        if let Ok(Ok(chs)) = res {
-            global::<DetailChaptersState>().set(DetailChaptersState(chs));
+        match res {
+            Ok(Ok(outcome)) => {
+                if outcome.from_stale_cache {
+                    notices().notify_info(i18n::t(locale(), "NoticeStaleCache"));
+                }
+                batch(|| {
+                    global::<DetailChaptersState>().set(DetailChaptersState(outcome.data));
+                    global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+                    global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+                });
+            }
+            Ok(Err(e)) => batch(|| {
+                global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(Some(e)));
+                global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            }),
+            Err(e) => batch(|| {
+                global::<DetailChaptersErrorState>()
+                    .set(DetailChaptersErrorState(Some(e.to_string())));
+                global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            }),
         }
-        global::<DetailLoadingState>().set(DetailLoadingState(false));
     });
+}
+
+pub fn switch_detail_group(group: String) {
+    let Some(detail) = global::<DetailState>().get_untracked().0 else {
+        return;
+    };
+    fetch_detail_chapters_only(detail.content_type, detail.path_word, group, false);
 }
 

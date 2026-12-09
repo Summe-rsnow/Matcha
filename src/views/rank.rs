@@ -90,6 +90,8 @@ pub fn rank_screen() -> impl IntoElement {
             "rank",
             store::rank_works,
             store::rank_loading,
+            store::rank_error,
+            || store::load_ranks(false),
             None,
             true,
             card_w,

@@ -86,6 +86,224 @@ fn bool_flag(v: bool) -> &'static str {
     if v { "1" } else { "0" }
 }
 
+// ── Discover Per-Section Cached Endpoints ────────────────────────────────────
+
+pub fn get_discover_banners_cached(
+    settings: &AppSettings,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<WorkSummary>>, String> {
+    cached_api_fetch(
+        "discover_banners",
+        &[("ct", "manga"), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_manga_banners_network(settings),
+    )
+}
+
+pub fn get_discover_recs_cached(
+    settings: &AppSettings,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<WorkSummary>>, String> {
+    cached_api_fetch(
+        "discover_recs",
+        &[("ct", "manga"), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_manga_recs_network(settings),
+    )
+}
+
+pub fn get_discover_newest_cached(
+    settings: &AppSettings,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<WorkSummary>>, String> {
+    cached_api_fetch(
+        "discover_newest",
+        &[("ct", "manga"), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_manga_newest_network(settings),
+    )
+}
+
+pub fn get_discover_popular_cached(
+    settings: &AppSettings,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<WorkSummary>>, String> {
+    cached_api_fetch(
+        "discover_popular",
+        &[("ct", "manga"), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_manga_popular_network(settings),
+    )
+}
+
+pub fn get_discover_novel_popular_cached(
+    settings: &AppSettings,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<WorkSummary>>, String> {
+    cached_api_fetch(
+        "discover_novel_popular",
+        &[("ct", "novel"), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_novel_popular_network(settings),
+    )
+}
+
+pub fn get_discover_novel_latest_cached(
+    settings: &AppSettings,
+    force_refresh: bool,
+) -> Result<FetchOutcome<Vec<WorkSummary>>, String> {
+    cached_api_fetch(
+        "discover_novel_latest",
+        &[("ct", "novel"), ("t2s", bool_flag(settings.convert_t2s))],
+        force_refresh,
+        || fetch_novel_latest_network(settings),
+    )
+}
+
+fn fetch_manga_banners_network(settings: &AppSettings) -> Result<Vec<WorkSummary>, String> {
+    let t2s = settings.convert_t2s;
+    let r = hot_get(
+        settings,
+        "/api/v3/h5/discoverIndex/freeComic",
+        &[("platform", "3"), ("_update", "true")],
+    )?;
+    let mut banners = Vec::new();
+    if let Some(arr) = r.get("banners").and_then(Value::as_array) {
+        for elem in arr {
+            let comic = elem.get("comic").unwrap_or(elem);
+            let pw = s_val(comic, "path_word");
+            if pw.is_empty() {
+                continue;
+            }
+            let title = {
+                let n = s_val(comic, "name");
+                if n.is_empty() {
+                    s_val(elem, "brief")
+                } else {
+                    n
+                }
+            };
+            let cover = {
+                let c = s_val(elem, "cover");
+                if c.is_empty() {
+                    s_val(comic, "cover")
+                } else {
+                    c
+                }
+            };
+            banners.push(WorkSummary {
+                content_type: ContentType::Manga,
+                path_word: pw,
+                title: cv(&title, t2s),
+                cover,
+                brief: cv(&s_val(elem, "brief"), t2s),
+                ..Default::default()
+            });
+        }
+    }
+    Ok(banners)
+}
+
+fn fetch_manga_recs_network(settings: &AppSettings) -> Result<Vec<WorkSummary>, String> {
+    let t2s = settings.convert_t2s;
+    let r = hot_get(
+        settings,
+        "/api/v3/recs",
+        &[
+            ("pos", "2201202"),
+            ("limit", "12"),
+            ("offset", "0"),
+            ("free_type", "1"),
+        ],
+    )
+    .or_else(|_| {
+        api_get(
+            settings,
+            "/api/v3/recs",
+            &[("pos", "3200102"), ("limit", "12"), ("offset", "0")],
+        )
+    })?;
+    Ok(parse_paged(&r, ContentType::Manga, Some("comic"), 0, 12, t2s).items)
+}
+
+fn fetch_manga_newest_network(settings: &AppSettings) -> Result<Vec<WorkSummary>, String> {
+    let t2s = settings.convert_t2s;
+    let r = hot_get(
+        settings,
+        "/api/v3/comics",
+        &[
+            ("free_type", "1"),
+            ("ordering", "-datetime_updated"),
+            ("limit", "12"),
+            ("offset", "0"),
+        ],
+    )
+    .or_else(|_| {
+        api_get(
+            settings,
+            "/api/v3/comics",
+            &[
+                ("free_type", "1"),
+                ("ordering", "-datetime_updated"),
+                ("limit", "12"),
+                ("offset", "0"),
+            ],
+        )
+    })?;
+    Ok(parse_paged(&r, ContentType::Manga, None, 0, 12, t2s).items)
+}
+
+fn fetch_manga_popular_network(settings: &AppSettings) -> Result<Vec<WorkSummary>, String> {
+    let t2s = settings.convert_t2s;
+    let r = hot_get(
+        settings,
+        "/api/v3/comics",
+        &[
+            ("free_type", "1"),
+            ("ordering", "-popular"),
+            ("limit", "12"),
+            ("offset", "0"),
+        ],
+    )
+    .or_else(|_| {
+        api_get(
+            settings,
+            "/api/v3/comics",
+            &[
+                ("free_type", "1"),
+                ("ordering", "-popular"),
+                ("limit", "12"),
+                ("offset", "0"),
+            ],
+        )
+    })?;
+    Ok(parse_paged(&r, ContentType::Manga, None, 0, 12, t2s).items)
+}
+
+fn fetch_novel_popular_network(settings: &AppSettings) -> Result<Vec<WorkSummary>, String> {
+    let t2s = settings.convert_t2s;
+    let pop_r = api_get(
+        settings,
+        "/api/v3/books",
+        &[("ordering", "-popular"), ("limit", "18"), ("offset", "0")],
+    )?;
+    Ok(parse_paged(&pop_r, ContentType::Novel, None, 0, 18, t2s).items)
+}
+
+fn fetch_novel_latest_network(settings: &AppSettings) -> Result<Vec<WorkSummary>, String> {
+    let t2s = settings.convert_t2s;
+    let latest_r = api_get(
+        settings,
+        "/api/v3/books",
+        &[
+            ("ordering", "-datetime_updated"),
+            ("limit", "18"),
+            ("offset", "0"),
+        ],
+    )?;
+    Ok(parse_paged(&latest_r, ContentType::Novel, None, 0, 18, t2s).items)
+}
+
 pub fn get_home_cached(
     settings: &AppSettings,
     ct: ContentType,
@@ -104,88 +322,13 @@ pub fn get_home(settings: &AppSettings, ct: ContentType) -> Result<HomeFeed, Str
 }
 
 fn fetch_home_network(settings: &AppSettings, ct: ContentType) -> Result<HomeFeed, String> {
-    let t2s = settings.convert_t2s;
     match ct {
         ContentType::Manga => {
-            let mut banners = Vec::new();
+            let mut banners = fetch_manga_banners_network(settings).unwrap_or_default();
+            let recs = fetch_manga_recs_network(settings).unwrap_or_default();
+            let newest = fetch_manga_newest_network(settings).unwrap_or_default();
+            let popular = fetch_manga_popular_network(settings).unwrap_or_default();
             let mut sections = Vec::new();
-
-            if let Ok(r) = hot_get(
-                settings,
-                "/api/v3/h5/discoverIndex/freeComic",
-                &[("platform", "3"), ("_update", "true")],
-            ) {
-                if let Some(arr) = r.get("banners").and_then(Value::as_array) {
-                    for elem in arr {
-                        let comic = elem.get("comic").unwrap_or(elem);
-                        let pw = s_val(comic, "path_word");
-                        if pw.is_empty() {
-                            continue;
-                        }
-                        let title = {
-                            let n = s_val(comic, "name");
-                            if n.is_empty() { s_val(elem, "brief") } else { n }
-                        };
-                        let cover = {
-                            let c = s_val(elem, "cover");
-                            if c.is_empty() { s_val(comic, "cover") } else { c }
-                        };
-                        banners.push(WorkSummary {
-                            content_type: ContentType::Manga,
-                            path_word: pw,
-                            title: cv(&title, t2s),
-                            cover,
-                            brief: cv(&s_val(elem, "brief"), t2s),
-                            ..Default::default()
-                        });
-                    }
-                }
-            }
-
-            let recs = hot_get(
-                settings,
-                "/api/v3/recs",
-                &[("pos", "2201202"), ("limit", "12"), ("offset", "0"), ("free_type", "1")],
-            )
-            .or_else(|_| {
-                api_get(
-                    settings,
-                    "/api/v3/recs",
-                    &[("pos", "3200102"), ("limit", "12"), ("offset", "0")],
-                )
-            })
-            .map(|r| parse_paged(&r, ContentType::Manga, Some("comic"), 0, 12, t2s).items)
-            .unwrap_or_default();
-
-            let newest = hot_get(
-                settings,
-                "/api/v3/comics",
-                &[("free_type", "1"), ("ordering", "-datetime_updated"), ("limit", "12"), ("offset", "0")],
-            )
-            .or_else(|_| {
-                api_get(
-                    settings,
-                    "/api/v3/comics",
-                    &[("free_type", "1"), ("ordering", "-datetime_updated"), ("limit", "12"), ("offset", "0")],
-                )
-            })
-            .map(|r| parse_paged(&r, ContentType::Manga, None, 0, 12, t2s).items)
-            .unwrap_or_default();
-
-            let popular = hot_get(
-                settings,
-                "/api/v3/comics",
-                &[("free_type", "1"), ("ordering", "-popular"), ("limit", "12"), ("offset", "0")],
-            )
-            .or_else(|_| {
-                api_get(
-                    settings,
-                    "/api/v3/comics",
-                    &[("free_type", "1"), ("ordering", "-popular"), ("limit", "12"), ("offset", "0")],
-                )
-            })
-            .map(|r| parse_paged(&r, ContentType::Manga, None, 0, 12, t2s).items)
-            .unwrap_or_default();
 
             if !recs.is_empty() {
                 sections.push(HomeSection {
@@ -217,18 +360,8 @@ fn fetch_home_network(settings: &AppSettings, ct: ContentType) -> Result<HomeFee
             Ok(HomeFeed { banners, sections })
         }
         ContentType::Novel => {
-            let pop_r = api_get(
-                settings,
-                "/api/v3/books",
-                &[("ordering", "-popular"), ("limit", "18"), ("offset", "0")],
-            )?;
-            let latest_r = api_get(
-                settings,
-                "/api/v3/books",
-                &[("ordering", "-datetime_updated"), ("limit", "18"), ("offset", "0")],
-            )?;
-            let pop = parse_paged(&pop_r, ContentType::Novel, None, 0, 18, t2s).items;
-            let latest = parse_paged(&latest_r, ContentType::Novel, None, 0, 18, t2s).items;
+            let pop = fetch_novel_popular_network(settings)?;
+            let latest = fetch_novel_latest_network(settings)?;
             let banners = pop.iter().take(6).cloned().collect();
             Ok(HomeFeed {
                 banners,
@@ -333,8 +466,13 @@ pub fn filter_works_cached(
 ) -> Result<FetchOutcome<PagedWorks>, String> {
     let off_s = offset.to_string();
     let lim_s = limit.to_string();
+    let method = if ordering == "-datetime_updated" && top != "finish" {
+        "filter_works_latest"
+    } else {
+        "filter_works_popular"
+    };
     cached_api_fetch(
-        "filter_works",
+        method,
         &[
             ("ct", ct.key_prefix()),
             ("theme", theme),
@@ -411,8 +549,14 @@ pub fn get_ranks_cached(
 ) -> Result<FetchOutcome<PagedWorks>, String> {
     let off_s = offset.to_string();
     let lim_s = limit.to_string();
+    let method = match date_type {
+        RankDateType::Day => "ranks_day",
+        RankDateType::Week => "ranks_week",
+        RankDateType::Month => "ranks_month",
+        RankDateType::Total => "ranks_total",
+    };
     cached_api_fetch(
-        "ranks",
+        method,
         &[
             ("ct", ct.key_prefix()),
             ("date", date_type.api_value()),
@@ -746,8 +890,12 @@ pub fn get_chapters_cached(
     force_refresh: bool,
 ) -> Result<FetchOutcome<Vec<ChapterItem>>, String> {
     let g = if group.is_empty() { "default" } else { group };
+    let method = match ct {
+        ContentType::Manga => "chapters_manga",
+        ContentType::Novel => "chapters_novel",
+    };
     cached_api_fetch(
-        "chapters",
+        method,
         &[
             ("ct", ct.key_prefix()),
             ("pw", path_word),

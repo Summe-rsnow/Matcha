@@ -1,11 +1,13 @@
 //! `redb` CRUD operations for Matcha bookshelf, reading history, and settings.
 
+use std::collections::HashMap;
+
 use redb::{Database, ReadableDatabase, ReadableTable};
 
 use crate::db::models::{
     AppSettings, BookshelfItem, CachedWorkMeta, ContentType, DownloadStatus, DownloadTask,
-    HistoryItem, BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE, SETTINGS_TABLE,
-    SHELF_META_TABLE,
+    HistoryItem, ReadingMode, BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE,
+    MANGA_READING_MODES_TABLE, SETTINGS_TABLE, SHELF_META_TABLE,
 };
 
 fn map_err(e: impl std::fmt::Display) -> String {
@@ -222,6 +224,43 @@ pub fn remove_download(db: &Database, task_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn get_manga_reading_modes(db: &Database) -> Result<HashMap<String, ReadingMode>, String> {
+    let tx = db.begin_read().map_err(map_err)?;
+    let Ok(table) = tx.open_table(MANGA_READING_MODES_TABLE) else {
+        return Ok(HashMap::new());
+    };
+    let mut map = HashMap::new();
+    for entry in table.iter().map_err(map_err)? {
+        let (k, v) = entry.map_err(map_err)?;
+        if let Ok(mode) = serde_json::from_str::<ReadingMode>(v.value()) {
+            map.insert(k.value().to_owned(), mode);
+        }
+    }
+    Ok(map)
+}
+
+pub fn set_manga_reading_mode(
+    db: &Database,
+    path_word: &str,
+    mode: Option<ReadingMode>,
+) -> Result<(), String> {
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(MANGA_READING_MODES_TABLE).map_err(map_err)?;
+        match mode {
+            Some(m) => {
+                let json = serde_json::to_string(&m).map_err(map_err)?;
+                table.insert(path_word, json.as_str()).map_err(map_err)?;
+            }
+            None => {
+                table.remove(path_word).map_err(map_err)?;
+            }
+        }
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +343,15 @@ mod tests {
         assert!(get_download(&db, ContentType::Manga, "demo", "ch1").unwrap().is_some());
         remove_download(&db, &dl.id).unwrap();
         assert!(get_downloads(&db).unwrap().is_empty());
+
+        // Per-manga reading mode preference round-trip
+        assert!(get_manga_reading_modes(&db).unwrap().is_empty());
+        set_manga_reading_mode(&db, "demo", Some(ReadingMode::PageFlip)).unwrap();
+        assert_eq!(
+            get_manga_reading_modes(&db).unwrap().get("demo"),
+            Some(&ReadingMode::PageFlip)
+        );
+        set_manga_reading_mode(&db, "demo", None).unwrap();
+        assert!(get_manga_reading_modes(&db).unwrap().get("demo").is_none());
     }
 }

@@ -11,6 +11,8 @@ pub const SHELF_META_TABLE: TableDefinition<&str, &str> = TableDefinition::new("
 pub const DOWNLOADS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("downloads");
 pub const HISTORY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("history");
 pub const SETTINGS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("settings");
+pub const MANGA_READING_MODES_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("manga_reading_modes");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum ContentType {

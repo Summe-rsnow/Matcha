@@ -3,7 +3,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::ContentType;
+use crate::db::models::{ContentType, WorkSummary};
 use crate::store;
 use crate::ui::{
     action_sm, bottom_scroll_clearance, card, empty_state, metrics, page_horizontal_padding,
@@ -99,7 +99,15 @@ pub fn history_screen() -> impl IntoElement {
                         .pb(move || px(bottom_scroll_clearance()));
                     for item in list {
                         let ct = item.content_type;
-                        let pw = item.path_word.clone();
+                        let preview = WorkSummary {
+                            content_type: item.content_type,
+                            path_word: item.path_word.clone(),
+                            title: item.title.clone(),
+                            cover: item.cover.clone(),
+                            last_chapter_id: Some(item.chapter_id.clone()),
+                            last_chapter_name: Some(item.chapter_name.clone()),
+                            ..Default::default()
+                        };
                         let ch_name = item.chapter_name.clone();
                         col = col.child(
                             card()
@@ -182,7 +190,7 @@ pub fn history_screen() -> impl IntoElement {
                                 .child(view().flex_shrink_0().child(action_sm(
                                     ButtonKind::Primary,
                                     move || SharedString::from(t("ContinueReading")),
-                                    move || store::open_detail(ct, pw.clone()),
+                                    move || store::open_detail_with_preview(preview.clone()),
                                 ))),
                         );
                     }

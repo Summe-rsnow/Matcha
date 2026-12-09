@@ -189,6 +189,121 @@ pub fn downloads_paused() -> bool {
     global::<DownloadPausedState>().get().0
 }
 
+pub fn exporting_downloads() -> bool {
+    global::<ExportingState>().get().0
+}
+
+fn resolve_mobile_export_dir() -> Result<PathBuf, String> {
+    let candidates = [
+        PathBuf::from("/storage/emulated/0/Download/Matcha"),
+        PathBuf::from("/sdcard/Download/Matcha"),
+        PathBuf::from("/storage/emulated/0/Documents/Matcha"),
+        PathBuf::from("/storage/emulated/0/Pictures/Matcha"),
+    ];
+    let mut last_err = String::new();
+    for dir in &candidates {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            last_err = format!("{} ({e})", dir.display());
+            continue;
+        }
+        let probe = dir.join(".matcha_write_probe");
+        match std::fs::write(&probe, b"ok") {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&probe);
+                return Ok(dir.clone());
+            }
+            Err(e) => {
+                last_err = format!("{} ({e})", dir.display());
+            }
+        }
+    }
+    Err(format!(
+        "无法写入系统公共存储目录（可能受 Android 存储权限限制），最后尝试：{last_err}"
+    ))
+}
+
+/// Exports completed download tasks identified by `task_ids` to a user-visible local folder
+/// (Desktop: native folder picker; Android: public `Download/Matcha` with safe fallbacks).
+pub fn export_downloads_to_local(task_ids: Vec<String>) {
+    if task_ids.is_empty() || global::<ExportingState>().get_untracked().0 {
+        return;
+    }
+    let id_set: HashSet<String> = task_ids.into_iter().collect();
+    let tasks: Vec<DownloadTask> = global::<DownloadsState>().with_untracked(|d| {
+        d.0.iter()
+            .filter(|t| id_set.contains(&t.id) && t.status == DownloadStatus::Completed)
+            .cloned()
+            .collect()
+    });
+    if tasks.is_empty() {
+        notices().notify_info(i18n::t(locale(), "NoticeExportEmpty"));
+        return;
+    }
+
+    let is_zh = locale() == Locale::ZhCn;
+    let is_mobile = bento::shell::is_mobile_platform();
+    global::<ExportingState>().set(ExportingState(true));
+
+    spawn_root(async move {
+        let dest_res: Result<Option<PathBuf>, String> = if is_mobile {
+            match blocking(resolve_mobile_export_dir).await {
+                Ok(Ok(dir)) => Ok(Some(dir)),
+                Ok(Err(e)) => Err(e),
+                Err(e) => Err(e.to_string()),
+            }
+        } else {
+            match nsh_core::element::pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await
+            {
+                Ok(Some(mut paths)) if !paths.is_empty() => Ok(Some(paths.remove(0))),
+                Ok(_) => Ok(None),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+
+        let dest_dir = match dest_res {
+            Ok(Some(dir)) => dir,
+            Ok(None) => {
+                global::<ExportingState>().set(ExportingState(false));
+                return;
+            }
+            Err(e) => {
+                global::<ExportingState>().set(ExportingState(false));
+                notices().notify_bad(format!("{}: {e}", i18n::t(locale(), "NoticeExportFailed")));
+                return;
+            }
+        };
+
+        let res = blocking(move || downloader::export_tasks_to_dir(&tasks, &dest_dir)).await;
+        global::<ExportingState>().set(ExportingState(false));
+        match res {
+            Ok(Ok(summary)) => {
+                let msg = if is_zh {
+                    format!(
+                        "已保存 {} 个章节（共 {} 个文件）到 {}",
+                        summary.exported_chapters,
+                        summary.exported_files,
+                        summary.dest_dir.display()
+                    )
+                } else {
+                    format!(
+                        "Saved {} chapter(s) ({} files) to {}",
+                        summary.exported_chapters,
+                        summary.exported_files,
+                        summary.dest_dir.display()
+                    )
+                };
+                notices().notify_ok(msg);
+            }
+            Ok(Err(e)) => {
+                notices().notify_bad(format!("{}: {e}", i18n::t(locale(), "NoticeExportFailed")));
+            }
+            Err(e) => {
+                notices().notify_bad(format!("{}: {e}", i18n::t(locale(), "NoticeExportFailed")));
+            }
+        }
+    });
+}
+
 pub fn pause_all_downloads() {
     DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
     global::<DownloadPausedState>().set(DownloadPausedState(true));

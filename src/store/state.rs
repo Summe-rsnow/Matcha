@@ -16,7 +16,7 @@ use redb::Database;
 use crate::db::models::{
     AppSettings, AudienceType, BookshelfItem, ChapterItem, ContentType, DownloadStatus,
     DownloadTask, FilterOptions, HistoryItem, HomeFeed, NodeSpeedResult, PagedWorks, RankDateType,
-    WorkDetail,
+    ReadingMode, WorkDetail, WorkSummary,
 };
 use crate::db::{self, operations};
 use crate::i18n::Locale;
@@ -153,9 +153,89 @@ pub(super) struct AboutOpenState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct UpdateState(pub(super) UpdateStatus);
 
+/// Individual Discover block load state for progressive concurrent rendering.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DiscoverSlot {
+    #[default]
+    Idle,
+    Loading,
+    Ready(Vec<WorkSummary>),
+    Error(String),
+}
+
+/// Identifies a specific Discover block for independent retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoverSlotKind {
+    MangaBanners,
+    MangaRecs,
+    MangaNewest,
+    MangaPopular,
+    NovelPopular,
+    NovelLatest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DiscoverSlots {
+    pub banners: DiscoverSlot,
+    pub recs: DiscoverSlot,
+    pub newest: DiscoverSlot,
+    pub popular: DiscoverSlot,
+    pub novel_popular: DiscoverSlot,
+    pub novel_latest: DiscoverSlot,
+}
+
+impl DiscoverSlots {
+    pub fn is_loading_for(&self, ct: ContentType) -> bool {
+        match ct {
+            ContentType::Manga => {
+                matches!(self.banners, DiscoverSlot::Loading)
+                    || matches!(self.recs, DiscoverSlot::Loading)
+                    || matches!(self.newest, DiscoverSlot::Loading)
+                    || matches!(self.popular, DiscoverSlot::Loading)
+            }
+            ContentType::Novel => {
+                matches!(self.novel_popular, DiscoverSlot::Loading)
+                    || matches!(self.novel_latest, DiscoverSlot::Loading)
+            }
+        }
+    }
+
+    pub fn has_started_for(&self, ct: ContentType) -> bool {
+        match ct {
+            ContentType::Manga => {
+                !matches!(self.banners, DiscoverSlot::Idle)
+                    || !matches!(self.recs, DiscoverSlot::Idle)
+                    || !matches!(self.newest, DiscoverSlot::Idle)
+                    || !matches!(self.popular, DiscoverSlot::Idle)
+            }
+            ContentType::Novel => {
+                !matches!(self.novel_popular, DiscoverSlot::Idle)
+                    || !matches!(self.novel_latest, DiscoverSlot::Idle)
+            }
+        }
+    }
+
+    pub fn has_any_ready_for(&self, ct: ContentType) -> bool {
+        match ct {
+            ContentType::Manga => {
+                matches!(self.banners, DiscoverSlot::Ready(ref v) if !v.is_empty())
+                    || matches!(self.recs, DiscoverSlot::Ready(ref v) if !v.is_empty())
+                    || matches!(self.newest, DiscoverSlot::Ready(ref v) if !v.is_empty())
+                    || matches!(self.popular, DiscoverSlot::Ready(ref v) if !v.is_empty())
+            }
+            ContentType::Novel => {
+                matches!(self.novel_popular, DiscoverSlot::Ready(ref v) if !v.is_empty())
+                    || matches!(self.novel_latest, DiscoverSlot::Ready(ref v) if !v.is_empty())
+            }
+        }
+    }
+}
+
 // Discover
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DiscoverFeedState(pub(super) Option<HomeFeed>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DiscoverSlotsState(pub(super) DiscoverSlots);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DiscoverLoadingState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
@@ -164,6 +244,10 @@ pub(super) struct DiscoverErrorState(pub(super) Option<String>);
 // Category
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct FilterOptsState(pub(super) FilterOptions);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FilterOptsLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FilterOptsErrorState(pub(super) Option<String>);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct CatThemeState(pub(super) String);
 #[derive(Default, Clone, PartialEq)]
@@ -179,6 +263,8 @@ impl Default for CatOrderingState {
 pub(super) struct CatWorksState(pub(super) PagedWorks);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct CatLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CatErrorState(pub(super) Option<String>);
 
 // Rank
 #[derive(Default, Clone, PartialEq)]
@@ -189,6 +275,8 @@ pub(super) struct RankAudienceState(pub(super) AudienceType);
 pub(super) struct RankWorksState(pub(super) PagedWorks);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct RankLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct RankErrorState(pub(super) Option<String>);
 
 // Search
 #[derive(Default, Clone, PartialEq)]
@@ -197,6 +285,8 @@ pub(super) struct SearchQueryState(pub(super) String);
 pub(super) struct SearchWorksState(pub(super) PagedWorks);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct SearchLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchErrorState(pub(super) Option<String>);
 
 // Bookshelf, Downloads & History
 #[derive(Default, Clone, PartialEq)]
@@ -206,21 +296,35 @@ pub(super) struct BookshelfCheckingState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DownloadsState(pub(super) Vec<DownloadTask>);
 #[derive(Default, Clone, PartialEq)]
+pub(super) struct ExportingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct HistoryState(pub(super) Vec<HistoryItem>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct MangaReadingModesState(pub(super) HashMap<String, ReadingMode>);
 
 // Detail
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DetailState(pub(super) Option<WorkDetail>);
 #[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailPreviewOnlyState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct DetailGroupState(pub(super) String);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DetailChaptersState(pub(super) Vec<ChapterItem>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailChaptersLoadingState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailChaptersErrorState(pub(super) Option<String>);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DetailLoadingState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DetailErrorState(pub(super) Option<String>);
 
 // Readers
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ReaderReadingModeState(pub(super) ReadingMode);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ScrollTopTickState(pub(super) (String, u64));
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct ReaderWorkTitleState(pub(super) String);
 #[derive(Default, Clone, PartialEq)]
@@ -271,7 +375,7 @@ pub(super) struct SpeedTestRunningState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct CacheStatsState(pub(super) crate::cache::CacheStats);
 #[derive(Default, Clone, PartialEq)]
-pub(super) struct CacheRebuildBusyState(pub(super) bool);
+pub(super) struct CacheRefreshBusyState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DownloadPausedState(pub(super) bool);
 
@@ -296,6 +400,7 @@ pub(super) struct SearchCacheEntry {
 #[derive(Default)]
 pub(super) struct ContentCache {
     pub(super) discover: HashMap<ContentType, HomeFeed>,
+    pub(super) discover_slots: HashMap<ContentType, DiscoverSlots>,
     pub(super) category: HashMap<ContentType, CategoryCacheEntry>,
     pub(super) rank: HashMap<ContentType, PagedWorks>,
     pub(super) search: HashMap<ContentType, SearchCacheEntry>,
@@ -304,12 +409,14 @@ pub(super) struct ContentCache {
 pub(super) static CONTENT_CACHE: LazyLock<Mutex<ContentCache>> =
     LazyLock::new(|| Mutex::new(ContentCache::default()));
 pub(super) static DISCOVER_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static CAT_OPTS_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static CAT_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static RANK_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static SEARCH_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static DETAIL_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static DETAIL_GROUP_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static READER_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static SCROLL_TOP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(super) static CHAPTER_PAGES_CACHE: LazyLock<Mutex<HashMap<(String, String), Vec<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -402,7 +509,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
     };
     match opened {
         Ok(arc) => {
-            let (loaded_settings, loc, shelf, shelf_covers, hist, dls) = {
+            let (loaded_settings, loc, shelf, shelf_covers, hist, dls, manga_modes) = {
                 let database = arc.lock();
                 let loaded_settings = operations::get_settings(&database).unwrap_or_default();
                 let loc = Locale::from_code(&loaded_settings.language);
@@ -417,7 +524,8 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                         let _ = operations::upsert_download(&database, t);
                     }
                 }
-                (loaded_settings, loc, shelf, shelf_covers, hist, dls)
+                let manga_modes = operations::get_manga_reading_modes(&database).unwrap_or_default();
+                (loaded_settings, loc, shelf, shelf_covers, hist, dls, manga_modes)
             };
             let init_cache = crate::cache::init_global(cache_root).ok();
             let init_stats = init_cache.as_ref().map(|c| c.stats()).unwrap_or_default();
@@ -426,6 +534,9 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                 global::<RouteState>().set(RouteState(Route::Bookshelf));
                 global::<RouteStackState>().set(RouteStackState(Vec::new()));
                 global::<SettingsState>().set(SettingsState(loaded_settings.clone()));
+                global::<ReaderReadingModeState>()
+                    .set(ReaderReadingModeState(loaded_settings.reading_mode));
+                global::<MangaReadingModesState>().set(MangaReadingModesState(manga_modes));
                 global::<LocaleState>().set(LocaleState(loc));
                 set_bento_locale(BentoLocale::from_code(loc.as_code()));
                 global::<BookshelfState>().set(BookshelfState(shelf));

@@ -75,7 +75,7 @@ fn write_file_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
 
 use mochi::image_cache::mime_from_bytes;
 
-use crate::db::models::{AppSettings, ContentType, DownloadTask};
+use crate::db::models::{AppSettings, ContentType, DownloadStatus, DownloadTask};
 use crate::image_loader::{self, CacheImageKind};
 use crate::novel::NovelBlock;
 use crate::source;
@@ -461,6 +461,161 @@ pub fn download_novel_volume(
     ))
 }
 
+/// Result summary returned by [`export_tasks_to_dir`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSummary {
+    pub exported_chapters: usize,
+    pub exported_files: usize,
+    pub dest_dir: PathBuf,
+}
+
+fn copy_work_cover_if_present(src_work_dir: &Path, dest_work_dir: &Path) -> usize {
+    for ext in ["jpg", "png", "webp", "gif"] {
+        let src = src_work_dir.join(format!("cover.{ext}"));
+        if src.is_file() {
+            let dest = dest_work_dir.join(format!("cover.{ext}"));
+            if !dest.exists() && std::fs::copy(&src, &dest).is_ok() {
+                return 1;
+            }
+            return 0;
+        }
+    }
+    0
+}
+
+fn copy_dir_files(src_dir: &Path, dest_dir: &Path) -> Result<usize, String> {
+    if !src_dir.is_dir() {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed to create export dir {}: {e}", dest_dir.display()))?;
+    let mut copied = 0usize;
+    let entries = std::fs::read_dir(src_dir)
+        .map_err(|e| format!("Failed to read dir {}: {e}", src_dir.display()))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let fname = entry.file_name();
+        let name_str = fname.to_string_lossy();
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let dest = dest_dir.join(&fname);
+        std::fs::copy(&p, &dest)
+            .map_err(|e| format!("Failed to copy {}: {e}", p.display()))?;
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+/// Exports completed offline download tasks into `dest_root` using Mango-compatible layout:
+/// - Manga: `<dest_root>/<work_title>/<chapter_name>/001.<ext>, ...` (+ `<work_title>/cover.<ext>`)
+/// - Novel: `<dest_root>/<work_title>/<volume_name>.txt` + `<volume_name>_assets/` (+ cover,
+///   skipping internal hidden `.matcha_blocks_*.json` files).
+pub fn export_tasks_to_dir(
+    tasks: &[DownloadTask],
+    dest_root: &Path,
+) -> Result<ExportSummary, String> {
+    std::fs::create_dir_all(dest_root)
+        .map_err(|e| format!("无法创建导出目录 {}: {e}", dest_root.display()))?;
+
+    let mut exported_chapters = 0usize;
+    let mut exported_files = 0usize;
+
+    for task in tasks {
+        if task.status != DownloadStatus::Completed {
+            continue;
+        }
+        let work_dest = dest_root.join(sanitize_name(&task.work_title));
+        std::fs::create_dir_all(&work_dest)
+            .map_err(|e| format!("无法创建作品导出目录 {}: {e}", work_dest.display()))?;
+
+        match task.content_type {
+            ContentType::Manga => {
+                if !task.local_dir.is_empty()
+                    && let Some(src_work_dir) = Path::new(&task.local_dir).parent()
+                {
+                    exported_files += copy_work_cover_if_present(src_work_dir, &work_dest);
+                }
+                let chapter_dest = work_dest.join(sanitize_name(&task.chapter_name));
+                std::fs::create_dir_all(&chapter_dest).map_err(|e| {
+                    format!("无法创建章节导出目录 {}: {e}", chapter_dest.display())
+                })?;
+
+                let mut ch_files = 0usize;
+                for src_str in &task.local_files {
+                    let src = Path::new(src_str);
+                    if src.is_file()
+                        && let Some(fname) = src.file_name()
+                    {
+                        let dest = chapter_dest.join(fname);
+                        std::fs::copy(src, &dest)
+                            .map_err(|e| format!("复制文件失败 {}: {e}", src.display()))?;
+                        ch_files += 1;
+                    }
+                }
+                if ch_files == 0 && !task.local_dir.is_empty() {
+                    ch_files += copy_dir_files(Path::new(&task.local_dir), &chapter_dest)?;
+                }
+                if ch_files > 0 {
+                    exported_chapters += 1;
+                    exported_files += ch_files;
+                }
+            }
+            ContentType::Novel => {
+                if !task.local_dir.is_empty() {
+                    exported_files +=
+                        copy_work_cover_if_present(Path::new(&task.local_dir), &work_dest);
+                }
+                let mut vol_files = 0usize;
+                for src_str in &task.local_files {
+                    let src = Path::new(src_str);
+                    if !src.is_file() {
+                        continue;
+                    }
+                    let Some(fname) = src.file_name() else {
+                        continue;
+                    };
+                    let name_str = fname.to_string_lossy();
+                    if name_str.starts_with(".matcha_blocks_") {
+                        continue;
+                    }
+                    let dest = work_dest.join(fname);
+                    std::fs::copy(src, &dest)
+                        .map_err(|e| format!("复制轻小说文件失败 {}: {e}", src.display()))?;
+                    vol_files += 1;
+
+                    if let Some(stem) = src.file_stem().and_then(|s| s.to_str())
+                        && let Some(parent) = src.parent()
+                    {
+                        let assets_src = parent.join(format!("{stem}_assets"));
+                        if assets_src.is_dir() {
+                            let assets_dest = work_dest.join(format!("{stem}_assets"));
+                            vol_files += copy_dir_files(&assets_src, &assets_dest)?;
+                        }
+                    }
+                }
+                if vol_files > 0 {
+                    exported_chapters += 1;
+                    exported_files += vol_files;
+                }
+            }
+        }
+    }
+
+    if exported_chapters == 0 {
+        return Err("本地源下载文件不存在，无法导出".to_owned());
+    }
+
+    Ok(ExportSummary {
+        exported_chapters,
+        exported_files,
+        dest_dir: dest_root.to_path_buf(),
+    })
+}
+
 /// Removes downloaded files on disk for a given task (best-effort).
 pub fn delete_task_files(task: &DownloadTask) {
     match task.content_type {
@@ -505,5 +660,87 @@ mod tests {
     fn sanitize_strips_illegal_path_chars() {
         assert_eq!(sanitize_name("第1话: 测试/标题?*"), "第1话_ 测试_标题__");
         assert_eq!(sanitize_name("   ...   "), "untitled");
+    }
+
+    #[test]
+    fn export_tasks_copies_manga_and_novel_preserving_mango_layout() {
+        let src_tmp = tempfile::tempdir().unwrap();
+        let dest_tmp = tempfile::tempdir().unwrap();
+
+        // Seed a downloaded manga chapter + cover
+        let manga_work = src_tmp.path().join("测试漫画");
+        let manga_ch = manga_work.join("第1话");
+        std::fs::create_dir_all(&manga_ch).unwrap();
+        std::fs::write(manga_work.join("cover.jpg"), b"cover-img").unwrap();
+        let p1 = manga_ch.join("001.jpg");
+        let p2 = manga_ch.join("002.webp");
+        std::fs::write(&p1, b"page-1").unwrap();
+        std::fs::write(&p2, b"page-2").unwrap();
+
+        let manga_task = DownloadTask {
+            id: DownloadTask::task_key(ContentType::Manga, "test-manga", "ch-1"),
+            content_type: ContentType::Manga,
+            path_word: "test-manga".to_owned(),
+            work_title: "测试漫画".to_owned(),
+            work_cover: String::new(),
+            chapter_id: "ch-1".to_owned(),
+            chapter_name: "第1话".to_owned(),
+            status: DownloadStatus::Completed,
+            progress: 2,
+            total: 2,
+            local_dir: manga_ch.to_string_lossy().into_owned(),
+            local_files: vec![
+                p1.to_string_lossy().into_owned(),
+                p2.to_string_lossy().into_owned(),
+            ],
+            novel_blocks_path: None,
+            total_bytes: 12,
+            error: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+
+        // Seed a downloaded novel volume + illustrations + hidden blocks json
+        let novel_work = src_tmp.path().join("测试轻小说");
+        let novel_assets = novel_work.join("第一卷_assets");
+        std::fs::create_dir_all(&novel_assets).unwrap();
+        std::fs::write(novel_work.join("cover.png"), b"novel-cover").unwrap();
+        let txt = novel_work.join("第一卷.txt");
+        let hidden = novel_work.join(".matcha_blocks_第一卷.json");
+        std::fs::write(&txt, "正文内容").unwrap();
+        std::fs::write(&hidden, "[]").unwrap();
+        std::fs::write(novel_assets.join("001.jpg"), b"illus-1").unwrap();
+
+        let novel_task = DownloadTask {
+            id: DownloadTask::task_key(ContentType::Novel, "test-novel", "vol-1"),
+            content_type: ContentType::Novel,
+            path_word: "test-novel".to_owned(),
+            work_title: "测试轻小说".to_owned(),
+            work_cover: String::new(),
+            chapter_id: "vol-1".to_owned(),
+            chapter_name: "第一卷".to_owned(),
+            status: DownloadStatus::Completed,
+            progress: 2,
+            total: 2,
+            local_dir: novel_work.to_string_lossy().into_owned(),
+            local_files: vec![txt.to_string_lossy().into_owned()],
+            novel_blocks_path: Some(hidden.to_string_lossy().into_owned()),
+            total_bytes: 20,
+            error: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+
+        let summary = export_tasks_to_dir(&[manga_task, novel_task], dest_tmp.path()).unwrap();
+        assert_eq!(summary.exported_chapters, 2);
+        assert_eq!(summary.exported_files, 6); // 2 manga pages + 1 manga cover + 1 novel txt + 1 novel illus + 1 novel cover
+
+        assert!(dest_tmp.path().join("测试漫画/cover.jpg").is_file());
+        assert!(dest_tmp.path().join("测试漫画/第1话/001.jpg").is_file());
+        assert!(dest_tmp.path().join("测试漫画/第1话/002.webp").is_file());
+        assert!(dest_tmp.path().join("测试轻小说/cover.png").is_file());
+        assert!(dest_tmp.path().join("测试轻小说/第一卷.txt").is_file());
+        assert!(dest_tmp.path().join("测试轻小说/第一卷_assets/001.jpg").is_file());
+        assert!(!dest_tmp.path().join("测试轻小说/.matcha_blocks_第一卷.json").exists());
     }
 }

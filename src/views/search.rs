@@ -62,6 +62,8 @@ pub fn search_screen() -> impl IntoElement {
             "search",
             store::search_works,
             store::search_loading,
+            store::search_error,
+            || store::run_search(untracked(store::search_query), false),
             Some("SearchEmpty"),
             false,
             card_w,

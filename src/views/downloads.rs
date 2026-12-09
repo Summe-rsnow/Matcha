@@ -15,8 +15,8 @@ use crate::db::models::{ContentType, DownloadStatus, DownloadTask};
 use crate::i18n::Locale;
 use crate::store::{self, DownloadFilter};
 use crate::ui::{
-    action_sm, bottom_scroll_clearance, card, content_type_badge_with_text, empty_state,
-    filter_chip, focus_ring, icons, metrics, page_horizontal_padding, progress_bar,
+    action_sm, action_sm_disabled, bottom_scroll_clearance, card, content_type_badge_with_text,
+    empty_state, filter_chip, focus_ring, icons, metrics, page_horizontal_padding, progress_bar,
     remote_cover_image, status_badge, t, ButtonKind, ValueTone, MOTION_INSTANT_MS,
 };
 
@@ -201,6 +201,12 @@ pub fn downloads_screen() -> impl IntoElement {
                     .iter()
                     .filter(|t| matches!(t.status, DownloadStatus::Queued | DownloadStatus::Downloading))
                     .count();
+                let completed_ids: Vec<String> = work_tasks
+                    .iter()
+                    .filter(|t| t.status == DownloadStatus::Completed)
+                    .map(|t| t.id.clone())
+                    .collect();
+                let has_completed = !completed_ids.is_empty();
                 let failed_ids: Vec<String> = work_tasks
                     .iter()
                     .filter(|t| matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled))
@@ -265,6 +271,24 @@ pub fn downloads_screen() -> impl IntoElement {
                                         )
                                         .into_element()
                                     }
+                                },
+                            ))
+                            .child(when(
+                                move || has_completed,
+                                move || {
+                                    let ids = completed_ids.clone();
+                                    action_sm_disabled(
+                                        ButtonKind::Secondary,
+                                        move || {
+                                            SharedString::from(if store::exporting_downloads() {
+                                                t("DownloadExporting")
+                                            } else {
+                                                t("DownloadSaveAllLocal")
+                                            })
+                                        },
+                                        store::exporting_downloads,
+                                        move || store::export_downloads_to_local(ids.clone()),
+                                    )
                                 },
                             ))
                             .child(when(
@@ -544,6 +568,15 @@ pub fn downloads_screen() -> impl IntoElement {
             let sel_count = cur_sel.iter().filter(|k| all_set.contains(*k)).count();
             let all_keys_for_all = all_set.clone();
             let all_keys_for_inv = all_set;
+            let tids_export: Vec<String> = selected_task_ids
+                .iter()
+                .filter(|id| {
+                    store::downloads()
+                        .iter()
+                        .any(|t| &t.id == *id && t.status == DownloadStatus::Completed)
+                })
+                .cloned()
+                .collect();
             let tids_retry = selected_task_ids.clone();
             let tids_cancel = selected_task_ids.clone();
             let tids_del = selected_task_ids;
@@ -599,6 +632,25 @@ pub fn downloads_screen() -> impl IntoElement {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_1p5()
+                                .child(action_sm_disabled(
+                                    ButtonKind::Secondary,
+                                    move || {
+                                        SharedString::from(if store::exporting_downloads() {
+                                            t("DownloadExporting")
+                                        } else {
+                                            t("DownloadSaveSelected")
+                                        })
+                                    },
+                                    {
+                                        let empty = tids_export.is_empty();
+                                        move || empty || store::exporting_downloads()
+                                    },
+                                    move || {
+                                        if !tids_export.is_empty() {
+                                            store::export_downloads_to_local(tids_export.clone());
+                                        }
+                                    },
+                                ))
                                 .child(bento::ui::action_sm_disabled(
                                     ButtonKind::Primary,
                                     move || SharedString::from(t("DownloadRetrySelected")),
@@ -906,7 +958,31 @@ fn render_grouped_work_list(
             row = row.child(select_check_badge(is_checked));
         }
 
+        let completed_task_ids: Vec<String> = g
+            .tasks
+            .iter()
+            .filter(|t| t.status == DownloadStatus::Completed)
+            .map(|t| t.id.clone())
+            .collect();
+        let has_completed = !completed_task_ids.is_empty();
+
         row = row.child(cover_btn).child(right_btn);
+        if !managing && has_completed {
+            row = row.child(
+                view().flex_shrink_0().child(action_sm_disabled(
+                    ButtonKind::Secondary,
+                    move || {
+                        SharedString::from(if store::exporting_downloads() {
+                            t("DownloadExporting")
+                        } else {
+                            t("DownloadSaveAllLocal")
+                        })
+                    },
+                    store::exporting_downloads,
+                    move || store::export_downloads_to_local(completed_task_ids.clone()),
+                )),
+            );
+        }
 
         col = col.child(row);
     }
@@ -1065,11 +1141,24 @@ fn render_work_download_detail(
                 ));
             }
             DownloadStatus::Completed => {
+                let id_export = task.id.clone();
                 actions = actions
                     .child(action_sm(
                         ButtonKind::Primary,
                         move || SharedString::from(t("DownloadReadOffline")),
                         move || store::open_downloaded_task(task_for_read.clone()),
+                    ))
+                    .child(action_sm_disabled(
+                        ButtonKind::Secondary,
+                        move || {
+                            SharedString::from(if store::exporting_downloads() {
+                                t("DownloadExporting")
+                            } else {
+                                t("DownloadSaveLocal")
+                            })
+                        },
+                        store::exporting_downloads,
+                        move || store::export_downloads_to_local(vec![id_export.clone()]),
                     ))
                     .child(when(
                         || !bento::shell::is_mobile_platform(),

@@ -19,8 +19,7 @@ use nsh_core::prelude::*;
 use crate::db::models::ContentType;
 use crate::store::{self, Route};
 use crate::ui::{
-    action_sheet, color, content_type_icon, focus_ring, icons, safe_insets, segmented_text_group,
-    t, MOTION_FAST_MS,
+    action_sheet, color, content_type_icon, focus_ring, icons, safe_insets, t, MOTION_FAST_MS,
 };
 use crate::views;
 
@@ -64,9 +63,21 @@ pub(super) fn content_type_tab(ct: ContentType, label_key: &'static str) -> impl
 }
 
 /// Concentric pill switcher housing Manga & Light Novel tabs (`rounded_full` outer + inner).
+///
+/// Built directly on `view().rounded_full()` instead of `segmented_text_group()` so Bento's
+/// reactive `.rounded(radius)` binding never overwrites the outer full-pill corner radius.
 pub(super) fn content_type_switcher() -> impl IntoElement {
-    segmented_text_group()
+    view()
+        .test_id("content-type-switcher")
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(2.0))
         .rounded_full()
+        .overflow_hidden()
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().muted)
         .child(content_type_tab(ContentType::Manga, "TypeManga"))
         .child(content_type_tab(ContentType::Novel, "TypeNovel"))
 }

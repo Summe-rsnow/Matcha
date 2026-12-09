@@ -213,21 +213,21 @@ fn sidebar() -> impl IntoElement {
             icons::COMPASS,
             move || SharedString::from(t("NavDiscover")),
             || None,
-            || store::navigate(Route::Discover),
+            || store::on_explore_tab_tap(Route::Discover),
         ))
         .child(sidebar_nav_item_reactive(
             || matches!(store::route(), Route::Category),
             icons::LAYOUT_GRID,
             move || SharedString::from(t("NavCategory")),
             || None,
-            || store::navigate(Route::Category),
+            || store::on_explore_tab_tap(Route::Category),
         ))
         .child(sidebar_nav_item_reactive(
             || matches!(store::route(), Route::Rank),
             icons::FLAME,
             move || SharedString::from(t("NavRank")),
             || None,
-            || store::navigate(Route::Rank),
+            || store::on_explore_tab_tap(Route::Rank),
         ))
         .child(sidebar_nav_item_reactive(
             || matches!(store::route(), Route::Downloads),

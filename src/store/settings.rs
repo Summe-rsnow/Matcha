@@ -113,6 +113,10 @@ pub fn set_content_type(ct: ContentType) {
         if let Some(feed) = global::<DiscoverFeedState>().get_untracked().0 {
             cache.discover.insert(prev_ct, feed);
         }
+        let prev_slots = global::<DiscoverSlotsState>().get_untracked().0;
+        if prev_slots.has_started_for(prev_ct) {
+            cache.discover_slots.insert(prev_ct, prev_slots);
+        }
         let prev_opts = global::<FilterOptsState>().get_untracked().0;
         let prev_cat_works = global::<CatWorksState>().get_untracked().0;
         if !prev_opts.themes.is_empty() || !prev_cat_works.items.is_empty() {
@@ -146,15 +150,17 @@ pub fn set_content_type(ct: ContentType) {
 
     // Invalidate any in-flight requests from the previous content type
     DISCOVER_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+    CAT_OPTS_SEQ.fetch_add(1, Ordering::Relaxed);
     CAT_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
     RANK_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
     SEARCH_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
 
     // Restore target content type's cached state immediately (or clear so loading shows right away)
     let cur_query = global::<SearchQueryState>().get_untracked().0;
-    let (cached_discover, cached_cat, cached_rank, cached_search) = {
+    let (cached_discover, cached_slots, cached_cat, cached_rank, cached_search) = {
         let cache = CONTENT_CACHE.lock();
         let d = cache.discover.get(&ct).cloned();
+        let ds = cache.discover_slots.get(&ct).cloned();
         let c = cache.category.get(&ct).cloned();
         let r = cache.rank.get(&ct).cloned();
         let s = cache
@@ -162,13 +168,18 @@ pub fn set_content_type(ct: ContentType) {
             .get(&ct)
             .filter(|entry| entry.query == cur_query)
             .map(|entry| entry.works.clone());
-        (d, c, r, s)
+        (d, ds, c, r, s)
     };
 
-    let has_discover = cached_discover.is_some();
-    let has_cat = cached_cat
+    let has_discover = cached_slots
+        .as_ref()
+        .is_some_and(|s| s.has_any_ready_for(ct));
+    let has_cat_opts = cached_cat
         .as_ref()
         .is_some_and(|c| !c.filter_options.themes.is_empty());
+    let has_cat_works = cached_cat
+        .as_ref()
+        .is_some_and(|c| !c.works.items.is_empty());
     let has_rank = cached_rank.as_ref().is_some_and(|r| !r.items.is_empty());
     let has_search = cached_search.as_ref().is_some_and(|s| !s.items.is_empty());
 
@@ -180,21 +191,27 @@ pub fn set_content_type(ct: ContentType) {
     batch(|| {
         global::<ContentTypeState>().set(ContentTypeState(ct));
         global::<DiscoverFeedState>().set(DiscoverFeedState(cached_discover));
+        global::<DiscoverSlotsState>().set(DiscoverSlotsState(cached_slots.unwrap_or_default()));
         global::<DiscoverErrorState>().set(DiscoverErrorState(None));
         global::<DiscoverLoadingState>().set(DiscoverLoadingState(false));
 
         global::<FilterOptsState>().set(FilterOptsState(cat_entry.filter_options));
+        global::<FilterOptsLoadingState>().set(FilterOptsLoadingState(false));
+        global::<FilterOptsErrorState>().set(FilterOptsErrorState(None));
         global::<CatThemeState>().set(CatThemeState(cat_entry.theme));
         global::<CatRegionState>().set(CatRegionState(cat_entry.region));
         global::<CatOrderingState>().set(CatOrderingState(cat_entry.ordering));
         global::<CatWorksState>().set(CatWorksState(cat_entry.works));
         global::<CatLoadingState>().set(CatLoadingState(false));
+        global::<CatErrorState>().set(CatErrorState(None));
 
         global::<RankWorksState>().set(RankWorksState(cached_rank.unwrap_or_default()));
         global::<RankLoadingState>().set(RankLoadingState(false));
+        global::<RankErrorState>().set(RankErrorState(None));
 
         global::<SearchWorksState>().set(SearchWorksState(cached_search.unwrap_or_default()));
         global::<SearchLoadingState>().set(SearchLoadingState(false));
+        global::<SearchErrorState>().set(SearchErrorState(None));
     });
 
     match global::<RouteState>().get_untracked().0 {
@@ -204,8 +221,12 @@ pub fn set_content_type(ct: ContentType) {
             }
         }
         Route::Category => {
-            if !has_cat {
+            if !has_cat_opts && !has_cat_works {
                 load_category_options_and_works();
+            } else if !has_cat_opts {
+                load_category_options(false);
+            } else if !has_cat_works {
+                load_category_works(false);
             }
         }
         Route::Rank => {
@@ -227,6 +248,53 @@ pub fn set_content_type(ct: ContentType) {
 
 pub fn set_reading_mode(m: ReadingMode) {
     update_settings(|s| s.reading_mode = m);
+    global::<ReaderReadingModeState>().set(ReaderReadingModeState(m));
+}
+
+/// Active reading mode for the currently open manga reader session.
+pub fn reader_reading_mode() -> ReadingMode {
+    global::<ReaderReadingModeState>().get().0
+}
+
+/// Changes the reading mode inside the active manga reader session.
+/// Never overwrites per-manga detail-page reading mode overrides; updates global
+/// default reading mode only when the active manga does not have an explicit override.
+pub fn set_reader_reading_mode(m: ReadingMode) {
+    global::<ReaderReadingModeState>().set(ReaderReadingModeState(m));
+    let pw = global::<ReaderPathWordState>().get_untracked().0;
+    let has_per_manga_override = !pw.is_empty() && manga_reading_mode_pref_untracked(&pw).is_some();
+    if !has_per_manga_override {
+        update_settings(|s| s.reading_mode = m);
+    }
+}
+
+/// Reads the saved per-manga reading mode override (subscribes reactively).
+pub fn manga_reading_mode_pref(path_word: &str) -> Option<ReadingMode> {
+    global::<MangaReadingModesState>().with(|m| m.0.get(path_word).copied())
+}
+
+/// Reads the saved per-manga reading mode override without reactive subscription.
+pub(super) fn manga_reading_mode_pref_untracked(path_word: &str) -> Option<ReadingMode> {
+    global::<MangaReadingModesState>().with_untracked(|m| m.0.get(path_word).copied())
+}
+
+/// Persists a per-manga reading mode override (`None` = follow global default).
+/// Only applies when opening this manga; in-reader changes will not alter this setting.
+pub fn set_manga_reading_mode_pref(path_word: String, mode: Option<ReadingMode>) {
+    if path_word.trim().is_empty() {
+        return;
+    }
+    global::<MangaReadingModesState>().update(|map| match mode {
+        Some(m) => {
+            map.0.insert(path_word.clone(), m);
+        }
+        None => {
+            map.0.remove(&path_word);
+        }
+    });
+    if let Some(db_arc) = current_db() {
+        let _ = operations::set_manga_reading_mode(&db_arc.lock(), &path_word, mode);
+    }
 }
 pub fn set_page_layout(l: PageLayout) {
     update_settings(|s| s.layout = l);
@@ -265,6 +333,7 @@ pub fn set_convert_t2s(v: bool) {
     if prev != v {
         let mut mem = CONTENT_CACHE.lock();
         mem.discover.clear();
+        mem.discover_slots.clear();
         mem.category.clear();
         mem.rank.clear();
         mem.search.clear();
@@ -342,17 +411,54 @@ pub fn cache_stats() -> crate::cache::CacheStats {
     global::<CacheStatsState>().get().0
 }
 
-pub fn cache_rebuild_busy() -> bool {
-    global::<CacheRebuildBusyState>().get().0
+pub fn cache_refresh_busy() -> bool {
+    global::<CacheRefreshBusyState>().get().0
 }
 
+/// Silently reconciles disk cache state (detecting external cache wipes such as Android
+/// system "Clear Cache") and refreshes reactive `CacheStatsState`.
 pub fn refresh_cache_stats() {
-    let Some(c) = crate::cache::global() else {
+    refresh_cache_stats_inner(false);
+}
+
+/// Explicitly refreshes & reconciles cache stats from disk with button busy state and toast feedback.
+pub fn refresh_cache_stats_manual() {
+    if global::<CacheRefreshBusyState>().get_untracked().0 {
         return;
-    };
+    }
+    refresh_cache_stats_inner(true);
+}
+
+fn refresh_cache_stats_inner(show_notice: bool) {
+    if crate::cache::global().is_none() {
+        return;
+    }
+    if show_notice {
+        global::<CacheRefreshBusyState>().set(CacheRefreshBusyState(true));
+    }
     spawn_root(async move {
-        if let Ok(stats) = blocking(move || c.stats()).await {
+        let res = blocking(crate::cache::reconcile_global).await;
+        if show_notice {
+            global::<CacheRefreshBusyState>().set(CacheRefreshBusyState(false));
+        }
+        if let Ok(Some((stats, externally_wiped))) = res {
+            if externally_wiped {
+                {
+                    let mut mem = CONTENT_CACHE.lock();
+                    mem.discover.clear();
+                    mem.discover_slots.clear();
+                    mem.category.clear();
+                    mem.rank.clear();
+                    mem.search.clear();
+                    CHAPTER_PAGES_CACHE.lock().clear();
+                }
+                image_loader::clear_memory_cache();
+                super::images::clear_ui_image_cache();
+            }
             global::<CacheStatsState>().set(CacheStatsState(stats));
+            if show_notice {
+                notices().notify_ok(i18n::t(locale(), "NoticeCacheRefreshed"));
+            }
         }
     });
 }
@@ -380,6 +486,7 @@ pub fn clear_api_cache() {
     {
         let mut mem = CONTENT_CACHE.lock();
         mem.discover.clear();
+        mem.discover_slots.clear();
         mem.category.clear();
         mem.rank.clear();
         mem.search.clear();
@@ -443,6 +550,7 @@ pub fn clear_all_caches() {
     {
         let mut mem = CONTENT_CACHE.lock();
         mem.discover.clear();
+        mem.discover_slots.clear();
         mem.category.clear();
         mem.rank.clear();
         mem.search.clear();
@@ -459,34 +567,6 @@ pub fn clear_all_caches() {
         {
             global::<CacheStatsState>().set(CacheStatsState(stats));
             notices().notify_ok(i18n::t(locale(), "NoticeCacheAllCleared"));
-        }
-    });
-}
-
-pub fn rebuild_pinned_covers() {
-    if global::<CacheRebuildBusyState>().get_untracked().0 {
-        return;
-    }
-    let cfg = global::<SettingsState>().get_untracked().0;
-    let urls: Vec<String> = global::<BookshelfState>()
-        .with_untracked(|s| s.0.iter().map(|it| it.cover.clone()).collect());
-    global::<CacheRebuildBusyState>().set(CacheRebuildBusyState(true));
-    spawn_root(async move {
-        let res = blocking(move || {
-            let count = image_loader::rebuild_pinned_covers(&cfg, &urls);
-            let stats = crate::cache::global().map(|c| c.stats()).unwrap_or_default();
-            (count, stats)
-        })
-        .await;
-        global::<CacheRebuildBusyState>().set(CacheRebuildBusyState(false));
-        if let Ok((count, stats)) = res {
-            global::<CacheStatsState>().set(CacheStatsState(stats));
-            let msg = if locale() == Locale::ZhCn {
-                format!("已重建 {count} 张书架封面缓存")
-            } else {
-                format!("Rebuilt {count} pinned bookshelf cover(s)")
-            };
-            notices().notify_ok(msg);
         }
     });
 }

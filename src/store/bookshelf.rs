@@ -287,9 +287,8 @@ pub fn check_bookshelf_updates() {
                     if cover_changed && !old_cover.is_empty() {
                         image_loader::remove_cached_cover(&old_cover);
                     }
-                    if let Ok(src) =
-                        image_loader::cache_cover_to_disk(&cfg, &item.cover, cover_changed)
-                    {
+                    // Checking bookshelf updates also refreshes pinned covers on disk.
+                    if let Ok(src) = image_loader::cache_cover_to_disk(&cfg, &item.cover, true) {
                         covers.push((item.cover.clone(), src));
                     }
 
@@ -304,6 +303,27 @@ pub fn check_bookshelf_updates() {
                     let _ = operations::upsert_shelf_meta(&g, &meta);
                 }
             }
+            // Prune any orphaned cover files in covers_pinned/ not matching current bookshelf items.
+            if let Some(cache) = crate::cache::global() {
+                let keep: HashSet<String> = operations::get_bookshelf(&db_arc.lock())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|it| !it.cover.trim().is_empty())
+                    .map(|it| format!("{}.img", crate::cache::policy::url_hash_64_hex(&it.cover)))
+                    .collect();
+                let pinned_dir = cache.pinned_covers_dir();
+                if let Ok(entries) = std::fs::read_dir(&pinned_dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            let fname = entry.file_name().to_string_lossy().into_owned();
+                            if !keep.contains(&fname) {
+                                let _ = std::fs::remove_file(p);
+                            }
+                        }
+                    }
+                }
+            }
             (found, covers)
         })
         .await
@@ -315,6 +335,7 @@ pub fn check_bookshelf_updates() {
             }
         }
         reload_shelf_and_history();
+        super::settings::refresh_cache_stats();
         global::<BookshelfCheckingState>().set(BookshelfCheckingState(false));
         let msg = if locale() == Locale::ZhCn {
             if updated_count > 0 {

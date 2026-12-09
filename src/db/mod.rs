@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use redb::Database;
 
 use crate::db::models::{
-    BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE, SETTINGS_TABLE, SHELF_META_TABLE,
+    BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE, MANGA_READING_MODES_TABLE, SETTINGS_TABLE,
+    SHELF_META_TABLE,
 };
 
 pub fn default_db_path() -> PathBuf {
@@ -34,6 +35,7 @@ pub fn open_at(path: &Path) -> Result<Database, String> {
         let _ = tx.open_table(DOWNLOADS_TABLE);
         let _ = tx.open_table(HISTORY_TABLE);
         let _ = tx.open_table(SETTINGS_TABLE);
+        let _ = tx.open_table(MANGA_READING_MODES_TABLE);
     }
     tx.commit()
         .map_err(|e| format!("Failed to commit init tx: {e}"))?;

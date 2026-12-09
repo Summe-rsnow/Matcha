@@ -5,8 +5,8 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    filter_chip, metrics, page_horizontal_padding, paged_work_scroll_container_with_header,
-    screen_toolbar, t,
+    action_sm, filter_chip, filter_chips_skeleton, metrics, page_horizontal_padding,
+    paged_work_scroll_container_with_header, screen_toolbar, t, ButtonKind,
 };
 
 const DEFAULT_VISIBLE_THEMES: usize = 16;
@@ -41,6 +41,36 @@ pub fn category_screen() -> impl IntoElement {
         .gap_2()
         .child(dynamic(move || {
             let opts = store::filter_options();
+            let opts_loading = store::filter_opts_loading();
+            let opts_err = store::filter_opts_error();
+            if opts.themes.is_empty() && opts_loading {
+                return filter_chips_skeleton().into_element();
+            }
+            if opts.themes.is_empty()
+                && let Some(err) = opts_err
+            {
+                return view()
+                    .test_id("category-options-error")
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        text(err)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .number_of_lines(1)
+                            .text_xs()
+                            .text_color(move || theme().destructive),
+                    )
+                    .child(action_sm(
+                        ButtonKind::Secondary,
+                        move || SharedString::from(t("Retry")),
+                        store::retry_category_options,
+                    ))
+                    .into_element();
+            }
             let cur = store::cat_theme();
             let expanded = store::cat_themes_expanded();
             let total_themes = opts.themes.len();
@@ -72,7 +102,7 @@ pub fn category_screen() -> impl IntoElement {
                     move || store::set_cat_themes_expanded(!store::cat_themes_expanded()),
                 ));
             }
-            row
+            row.into_element()
         }))
         .child(
             view()
@@ -119,6 +149,8 @@ pub fn category_screen() -> impl IntoElement {
         Some(filter_bars),
         store::cat_works,
         store::cat_loading,
+        store::cat_error,
+        store::retry_category_works,
         None,
         false,
         card_w,

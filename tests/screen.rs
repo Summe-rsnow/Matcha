@@ -7,10 +7,16 @@ use std::sync::{Mutex, MutexGuard};
 use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_app_matcha::db::{
     self,
-    models::{ChapterItem, ContentType, DownloadStatus, DownloadTask, HistoryItem, ReadingMode},
+    models::{
+        ChapterItem, ContentType, DownloadStatus, DownloadTask, HistoryItem, ReadingMode,
+        WorkSummary,
+    },
     operations,
 };
-use nsh_app_matcha::{shell, store};
+use nsh_app_matcha::{
+    shell,
+    store::{self, DiscoverSlot, DiscoverSlots},
+};
 use nsh_base::theme;
 use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
@@ -161,7 +167,9 @@ fn desktop_bookshelf_default_sidebar_and_segmented_settings() {
 
     app.press("存储与缓存").expect("switch to Storage tab");
     assert!(app.screen().shows("缓存管理"));
-    assert!(app.screen().shows("一键清空全部缓存"));
+    assert!(app.screen().shows("清空缓存"));
+    assert!(app.screen().shows("刷新缓存状态"));
+    assert!(!app.screen().shows("重建书架封面"));
 
     app.press("外观与通用").expect("switch to Appearance tab");
     assert!(app.screen().shows("界面与语言"));
@@ -189,13 +197,27 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     // Floating 4-Tab dock is mounted.
     assert!(app.screen().id("mobile-bottom-dock").is_ok());
 
-    // Switch to Discover via dock — shows Explore underline subtabs with single flowing indicator.
+    // Switch to Discover via dock — shows Explore underline subtabs, concentric switcher & refresh icon.
     app.press("发现").expect("press Discover dock item");
     assert!(app.screen().id("explore-flowing-indicator").is_ok());
+    assert!(app.screen().id("content-type-switcher").is_ok());
+    assert!(app.screen().id("mobile-discover-refresh").is_ok());
     assert!(app.screen().shows("分类"));
     assert!(app.screen().shows("排行"));
     assert!(app.screen().shows("漫画"));
     assert!(app.screen().shows("轻小说"));
+
+    // Switching to Category then tapping bottom dock Discover returns cleanly to Discover;
+    // switching to Rank then tapping the top Explore Discover subtab also returns to Discover.
+    app.press("分类").expect("switch to Category subtab");
+    app.press("id:mobile-bottom-dock >> 发现")
+        .expect("return to Discover via bottom dock");
+    assert!(app.screen().id("explore-flowing-indicator").is_ok());
+
+    app.press("排行").expect("switch to Rank subtab");
+    app.press("发现 >> nth=0")
+        .expect("return to Discover via Explore subtab");
+    assert!(app.screen().id("explore-flowing-indicator").is_ok());
 
     // Switch to Downloads via dock.
     app.press("下载").expect("press Downloads dock item");
@@ -408,6 +430,192 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     app.press("id:test-open-cp").expect("open chapter picker");
     assert!(app.screen().id("reader-chapter-picker-popup").is_ok());
     assert!(app.screen().shows("第 20 话"));
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+}
+
+#[test]
+fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export() {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-v132-test.redb");
+
+    let img_a = dir.path().join("001.png");
+    std::fs::write(&img_a, b"fake-png").unwrap();
+
+    {
+        let database = db::open_at(&db_path).expect("open v132 test db");
+        operations::upsert_download(
+            &database,
+            &DownloadTask {
+                id: DownloadTask::task_key(ContentType::Manga, "demo-work", "ch-1"),
+                content_type: ContentType::Manga,
+                path_word: "demo-work".to_owned(),
+                work_title: "渐进测试漫画".to_owned(),
+                work_cover: String::new(),
+                chapter_id: "ch-1".to_owned(),
+                chapter_name: "第 1 话".to_owned(),
+                status: DownloadStatus::Completed,
+                progress: 1,
+                total: 1,
+                local_dir: dir.path().to_string_lossy().into_owned(),
+                local_files: vec![img_a.to_string_lossy().into_owned()],
+                novel_blocks_path: None,
+                total_bytes: 64,
+                error: None,
+                created_at: "2026-12-09T00:00:00Z".to_owned(),
+                updated_at: "2026-12-09T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed completed download");
+    }
+
+    static MODE_OPEN_CHECK: Mutex<Option<ReadingMode>> = Mutex::new(None);
+    static MODE_AFTER_CHANGE: Mutex<Option<ReadingMode>> = Mutex::new(None);
+    static PREF_AFTER_CHANGE: Mutex<Option<Option<ReadingMode>>> = Mutex::new(None);
+    static GLOBAL_AFTER_CHANGE: Mutex<Option<ReadingMode>> = Mutex::new(None);
+
+    #[component]
+    fn V132HarnessApp() -> impl IntoElement {
+        let db_path = PENDING_DB
+            .lock()
+            .unwrap()
+            .take()
+            .expect("PENDING_DB must be set");
+        store::init_with_db_path(Some(db_path), false);
+        store::set_reading_mode(ReadingMode::Scroll);
+        store::seed_discover_slots(DiscoverSlots {
+            banners: DiscoverSlot::Ready(vec![WorkSummary {
+                content_type: ContentType::Manga,
+                path_word: "demo-work".to_owned(),
+                title: "渐进测试漫画".to_owned(),
+                cover: String::new(),
+                brief: "用于测试首屏渐进与单部阅读模式".to_owned(),
+                authors: vec!["测试作者".to_owned()],
+                status_display: "连载中".to_owned(),
+                ..Default::default()
+            }]),
+            recs: DiscoverSlot::Ready(vec![WorkSummary {
+                content_type: ContentType::Manga,
+                path_word: "demo-work".to_owned(),
+                title: "渐进测试漫画".to_owned(),
+                cover: String::new(),
+                authors: vec!["测试作者".to_owned()],
+                ..Default::default()
+            }]),
+            newest: DiscoverSlot::Loading,
+            popular: DiscoverSlot::Error("模拟区块加载失败".to_owned()),
+            ..Default::default()
+        });
+
+        bento::shell::desktop_window("Matcha", 960.0, 640.0, 48.0, || {
+            view()
+                .flex_1()
+                .relative()
+                .bg(move || theme().background)
+                .text_color(move || theme().foreground)
+                .child(shell::screen())
+                .child(
+                    view()
+                        .test_id("test-open-demo-reader")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(1.0))
+                        .h(px(1.0))
+                        .on_press(|| {
+                            let chs = vec![ChapterItem {
+                                id: "ch-1".to_owned(),
+                                name: "第 1 话".to_owned(),
+                                index: 1,
+                                size: 1,
+                                group_path_word: "default".to_owned(),
+                                prev_id: None,
+                                next_id: None,
+                                updated_at: String::new(),
+                            }];
+                            store::open_manga_reader(
+                                "demo-work".to_owned(),
+                                "渐进测试漫画".to_owned(),
+                                String::new(),
+                                chs,
+                                "ch-1".to_owned(),
+                                0,
+                            );
+                            *MODE_OPEN_CHECK.lock().unwrap() =
+                                Some(untracked(store::reader_reading_mode));
+                            // Changing reading mode inside reader must NOT alter per-manga pref or global default
+                            store::set_reader_reading_mode(ReadingMode::Scroll);
+                            *MODE_AFTER_CHANGE.lock().unwrap() =
+                                Some(untracked(store::reader_reading_mode));
+                            *PREF_AFTER_CHANGE.lock().unwrap() =
+                                Some(untracked(|| store::manga_reading_mode_pref("demo-work")));
+                            *GLOBAL_AFTER_CHANGE.lock().unwrap() =
+                                Some(untracked(store::settings).reading_mode);
+                            store::go_back_from_reader();
+                        }),
+                )
+        })
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<V132HarnessApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1120.0), Points(1000.0));
+    cfg.environment.os = Os::Windows;
+    cfg.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(cfg).expect("start v132 harness");
+    app.wait_for("本地书架").expect("initial shelf");
+
+    // 1. Discover renders ready slot + skeleton slot + isolated error retry simultaneously
+    app.press("label:发现").expect("open Discover");
+    assert!(app.screen().shows("渐进测试漫画"));
+    assert!(app.screen().id("work-grid-skeleton").is_ok());
+    assert!(app.screen().id("discover-section-error").is_ok());
+    assert!(app.screen().shows("模拟区块加载失败"));
+    assert!(app.screen().shows("重试此区块"));
+
+    // 2. Clicking work card opens Detail instantly with preview hero, chapter skeleton, and reading mode picker
+    app.press("渐进测试漫画 >> nth=0").expect("open Detail preview");
+    assert!(app.screen().id("detail-reading-mode-row").is_ok());
+    assert!(app.screen().shows("阅读模式"));
+    assert!(app.screen().shows("默认"));
+    assert!(app.screen().shows("条漫滚动"));
+    assert!(app.screen().shows("翻页"));
+    assert!(
+        app.screen().id("detail-chapters-skeleton").is_ok()
+            || app.screen().id("detail-chapters-error").is_ok(),
+        "Chapters section must show either loading skeleton or isolated chapter error fallback"
+    );
+
+    // Select per-manga reading mode = PageFlip
+    app.press("翻页").expect("set per-manga reading mode to PageFlip");
+
+    // Open reader -> verifies automatic PageFlip apply; switching inside reader preserves pref & global default
+    app.press("id:test-open-demo-reader")
+        .expect("exercise reader mode override");
+    assert_eq!(*MODE_OPEN_CHECK.lock().unwrap(), Some(ReadingMode::PageFlip));
+    assert_eq!(*MODE_AFTER_CHANGE.lock().unwrap(), Some(ReadingMode::Scroll));
+    assert_eq!(
+        *PREF_AFTER_CHANGE.lock().unwrap(),
+        Some(Some(ReadingMode::PageFlip))
+    );
+    assert_eq!(
+        *GLOBAL_AFTER_CHANGE.lock().unwrap(),
+        Some(ReadingMode::Scroll)
+    );
+
+    // 3. Downloads page exposes all 3 Save to Local actions
+    app.press("返回").expect("back from Detail");
+    app.press("label:下载").expect("open Downloads");
+    assert!(app.screen().shows("保存全部到本地"));
+    app.press("批量管理").expect("enter batch manage mode");
+    assert!(app.screen().shows("保存已选"));
+    app.press("完成").expect("exit batch manage mode");
+    app.press("渐进测试漫画").expect("drill into downloaded work");
+    assert!(app.screen().shows("保存到本地"));
 
     drop(app);
     drop(dir);

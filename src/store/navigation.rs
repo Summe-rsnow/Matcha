@@ -13,13 +13,14 @@ use parking_lot::Mutex;
 use crate::db::models::ContentType;
 
 use super::state::{
-    CatThemesExpandedState, ContentTypeState, DetailState, DiscoverBannerIdxState,
-    DiscoverFeedState, DownloadFilter, DownloadFilterState, FilterOptsState,
-    MobileActionSheetPayload, MobileActionSheetState, MobileBottomBarVisibleState,
-    PrevContentTypeState, PrevRouteState, RankWorksState, ReaderChapterIdState, ReaderCpOpenState,
-    ReaderErrorState, ReaderHudState, ReaderLoadingState, ReaderQsOpenState,
-    ReaderReturnRouteState, Route, RouteStackState, RouteState, SettingsSection,
-    SettingsSectionState, ShelfFilter, ShelfFilterState,
+    CatLoadingState, CatThemesExpandedState, CatWorksState, ContentTypeState, DetailState,
+    DiscoverBannerIdxState, DiscoverSlotsState, DownloadFilter, DownloadFilterState,
+    FilterOptsLoadingState, FilterOptsState, MobileActionSheetPayload, MobileActionSheetState,
+    MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState, RankLoadingState,
+    RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState, ReaderHudState,
+    ReaderLoadingState, ReaderQsOpenState, ReaderReturnRouteState, Route, RouteStackState,
+    RouteState, ScrollTopTickState, SettingsSection, SettingsSectionState, ShelfFilter,
+    ShelfFilterState, SCROLL_TOP_SEQ,
 };
 
 static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
@@ -77,6 +78,51 @@ pub fn settings_section() -> SettingsSection {
 }
 pub fn set_settings_section(sec: SettingsSection) {
     global::<SettingsSectionState>().set(SettingsSectionState(sec));
+    if sec == SettingsSection::Storage {
+        super::settings::refresh_cache_stats();
+    }
+}
+
+/// Reactive scroll-to-top counter for a specific scroll container key.
+pub fn scroll_top_tick(key: &str) -> u64 {
+    let (k, seq) = global::<ScrollTopTickState>().get().0;
+    if k == key { seq } else { 0 }
+}
+
+/// Triggers a smooth scroll-to-top on the scroll container registered under `key`.
+pub fn trigger_scroll_top(key: &str) {
+    let next = SCROLL_TOP_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    SCROLL_OFFSETS.lock().insert(key.to_owned(), 0.0);
+    set_mobile_bottom_bar_visible(true);
+    global::<ScrollTopTickState>().set(ScrollTopTickState((key.to_owned(), next)));
+}
+
+/// Handles tapping an Explore tab (`Discover`, `Category`, `Rank`):
+/// - If on another route, navigates directly to `target`.
+/// - If already on `target` and scrolled down, scrolls back to the top.
+/// - If already on `target` at the top, triggers an immediate refresh with visual feedback.
+pub fn on_explore_tab_tap(target: Route) {
+    let cur = global::<RouteState>().get_untracked().0;
+    if cur != target {
+        navigate(target);
+        return;
+    }
+    let key = match target {
+        Route::Discover => "discover",
+        Route::Category => "category",
+        Route::Rank => "rank",
+        _ => return,
+    };
+    if scroll_offset(key) > 4.0 {
+        trigger_scroll_top(key);
+        return;
+    }
+    match target {
+        Route::Discover => super::explore::refresh_discover(),
+        Route::Category => super::explore::load_category_options_and_works(),
+        Route::Rank => super::explore::load_ranks(false),
+        _ => {}
+    }
 }
 pub fn discover_banner_idx() -> usize {
     global::<DiscoverBannerIdxState>().get().0
@@ -139,21 +185,43 @@ pub fn active_tab_route() -> Route {
 }
 
 fn trigger_lazy_load_for_route(next: &Route) {
+    let ct = global::<ContentTypeState>().get_untracked().0;
     match next {
         Route::Discover => {
-            if global::<DiscoverFeedState>().get_untracked().0.is_none() {
+            if !global::<DiscoverSlotsState>()
+                .get_untracked()
+                .0
+                .has_started_for(ct)
+            {
                 super::explore::load_discover();
             }
         }
         Route::Category => {
-            if global::<FilterOptsState>().get_untracked().0.themes.is_empty() {
+            let need_opts = global::<FilterOptsState>()
+                .get_untracked()
+                .0
+                .themes
+                .is_empty()
+                && !global::<FilterOptsLoadingState>().get_untracked().0;
+            let need_works = global::<CatWorksState>().get_untracked().0.items.is_empty()
+                && !global::<CatLoadingState>().get_untracked().0;
+            if need_opts && need_works {
                 super::explore::load_category_options_and_works();
+            } else if need_opts {
+                super::explore::load_category_options(false);
+            } else if need_works {
+                super::explore::load_category_works(false);
             }
         }
         Route::Rank => {
-            if global::<RankWorksState>().get_untracked().0.items.is_empty() {
+            if global::<RankWorksState>().get_untracked().0.items.is_empty()
+                && !global::<RankLoadingState>().get_untracked().0
+            {
                 super::explore::load_ranks(false);
             }
+        }
+        Route::Settings => {
+            super::settings::refresh_cache_stats();
         }
         _ => {}
     }

@@ -17,7 +17,7 @@ fn step_page(delta: i32) {
         return;
     }
     let s = store::settings();
-    let dir = if s.rtl && s.reading_mode == ReadingMode::PageFlip {
+    let dir = if s.rtl && store::reader_reading_mode() == ReadingMode::PageFlip {
         -delta
     } else {
         delta
@@ -55,8 +55,8 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
         set_page: Rc::new(store::set_manga_page_index),
         prev_page: Rc::new(|| step_page(-1)),
         next_page: Rc::new(|| step_page(1)),
-        mode: Rc::new(|| store::settings().reading_mode),
-        set_mode: Rc::new(store::set_reading_mode),
+        mode: Rc::new(store::reader_reading_mode),
+        set_mode: Rc::new(store::set_reader_reading_mode),
         layout: Rc::new(|| store::settings().layout),
         set_layout: Rc::new(store::set_page_layout),
         fit_mode: Rc::new(|| store::settings().fit_mode),

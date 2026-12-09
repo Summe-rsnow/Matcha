@@ -8,13 +8,13 @@ use std::rc::Rc;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::{ChapterItem, ContentType, DownloadStatus, WorkDetail};
+use crate::db::models::{ChapterItem, ContentType, DownloadStatus, ReadingMode, WorkDetail};
 use crate::store;
 use crate::ui::{
-    action, action_busy, action_sm, action_sm_disabled, async_state_shell, card,
-    content_type_badge_with_text, filter_chip, focus_ring, icons, metrics,
-    page_horizontal_padding, radius, remote_cover_image, safe_insets, status_badge, t, ButtonKind,
-    ValueTone,
+    action, action_busy, action_sm, action_sm_disabled, card, chapter_tiles_skeleton,
+    content_type_badge_with_text, detail_hero_skeleton, filter_chip, focus_ring, icons, metrics,
+    page_horizontal_padding, radius, remote_cover_image, safe_insets, segmented_text_group,
+    segmented_text_item, skeleton_bar, skeleton_block, status_badge, t, ButtonKind, ValueTone,
 };
 
 const CHAPTER_BUCKET_SIZE: usize = 200;
@@ -73,11 +73,84 @@ fn detail_hero_card(
     let pw_dl = pw.clone();
     let title_dl = title.clone();
     let cover_dl = cover.clone();
+    let pw_mode_sig = signal(pw.clone());
+    let is_preview = store::detail_preview_only();
 
     let mut theme_pills = view().flex_row().flex_wrap().gap_1p5();
-    for th in d.themes.iter().take(8) {
-        theme_pills = theme_pills.child(status_badge(th.name.clone(), ValueTone::Neutral));
+    if d.themes.is_empty() && is_preview {
+        theme_pills = theme_pills
+            .child(skeleton_block(52.0, 20.0, 10.0))
+            .child(skeleton_block(60.0, 20.0, 10.0))
+            .child(skeleton_block(48.0, 20.0, 10.0));
+    } else {
+        for th in d.themes.iter().take(8) {
+            theme_pills = theme_pills.child(status_badge(th.name.clone(), ValueTone::Neutral));
+        }
     }
+
+    let reading_mode_row = when(
+        move || ct == ContentType::Manga,
+        move || {
+            view()
+                .test_id("detail-reading-mode-row")
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    text(move || t("DetailReadingMode"))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    segmented_text_group()
+                        .child(segmented_text_item(
+                            move || {
+                                pw_mode_sig
+                                    .with(|p| store::manga_reading_mode_pref(p).is_none())
+                            },
+                            move || SharedString::from(t("DetailReadingModeDefault")),
+                            move || {
+                                store::set_manga_reading_mode_pref(
+                                    pw_mode_sig.get_untracked(),
+                                    None,
+                                )
+                            },
+                        ))
+                        .child(segmented_text_item(
+                            move || {
+                                pw_mode_sig.with(|p| {
+                                    store::manga_reading_mode_pref(p)
+                                        == Some(ReadingMode::Scroll)
+                                })
+                            },
+                            move || SharedString::from(t("ReaderScroll")),
+                            move || {
+                                store::set_manga_reading_mode_pref(
+                                    pw_mode_sig.get_untracked(),
+                                    Some(ReadingMode::Scroll),
+                                )
+                            },
+                        ))
+                        .child(segmented_text_item(
+                            move || {
+                                pw_mode_sig.with(|p| {
+                                    store::manga_reading_mode_pref(p)
+                                        == Some(ReadingMode::PageFlip)
+                                })
+                            },
+                            move || SharedString::from(t("ReaderPageFlip")),
+                            move || {
+                                store::set_manga_reading_mode_pref(
+                                    pw_mode_sig.get_untracked(),
+                                    Some(ReadingMode::PageFlip),
+                                )
+                            },
+                        )),
+                )
+        },
+    );
 
     let action_buttons = view()
         .flex_row()
@@ -247,7 +320,7 @@ fn detail_hero_card(
                     move || !b.trim().is_empty()
                 },
                 {
-                    let b = d.brief;
+                    let b = d.brief.clone();
                     move || {
                         text(b.clone())
                             .text_xs()
@@ -255,6 +328,14 @@ fn detail_hero_card(
                     }
                 },
             ))
+            .child(when(
+                {
+                    let empty = d.brief.trim().is_empty();
+                    move || empty && is_preview
+                },
+                || view().gap_1p5().child(skeleton_bar(12.0, 4.0)).child(skeleton_block(180.0, 12.0, 4.0)),
+            ))
+            .child(reading_mode_row)
             .child(action_buttons)
     } else {
         card()
@@ -285,11 +366,25 @@ fn detail_hero_card(
                     )
                     .child(meta_row_el)
                     .child(theme_pills)
-                    .child(
-                        text(d.brief)
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
-                    )
+                    .child(when(
+                        {
+                            let empty = d.brief.trim().is_empty();
+                            move || !empty
+                        },
+                        {
+                            let b = d.brief;
+                            move || {
+                                text(b.clone())
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                            }
+                        },
+                    ))
+                    .child(when(
+                        move || is_preview,
+                        || view().gap_1p5().child(skeleton_bar(12.0, 4.0)).child(skeleton_block(240.0, 12.0, 4.0)),
+                    ))
+                    .child(reading_mode_row)
                     .child(action_buttons),
             )
     }
@@ -745,18 +840,47 @@ pub fn detail_screen() -> impl IntoElement {
                     store::refresh_detail,
                 )),
         )
-        .child(async_state_shell(
+        .child(when(
             || store::detail_loading() && store::detail().is_none(),
-            || {
-                if store::detail().is_none() {
-                    store::detail_error()
-                } else {
-                    None
-                }
-            },
-            store::refresh_detail,
             move || {
-                let scroll_ref_lay = scroll_ref.clone();
+                scroll().flex_1().w_full().child(
+                    view()
+                        .w_full()
+                        .pt(px(if is_mobile { 12.0 } else { 16.0 }))
+                        .pl(px(pad_l))
+                        .pr(px(pad_r))
+                        .pb(move || px(safe_insets().bottom + 24.0))
+                        .gap_5()
+                        .child(detail_hero_skeleton(is_mobile))
+                        .child(chapter_tiles_skeleton(ch_w.get(), 12)),
+                )
+            },
+        )
+        .otherwise(move || {
+            let scroll_ref_lay = scroll_ref.clone();
+            when(
+                || store::detail().is_none() && store::detail_error().is_some(),
+                || {
+                    view()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .px_6()
+                        .child(
+                            text(move || store::detail_error().unwrap_or_default())
+                                .text_sm()
+                                .text_color(move || theme().destructive),
+                        )
+                        .child(action(
+                            ButtonKind::Primary,
+                            move || SharedString::from(t("Retry")),
+                            store::refresh_detail,
+                        ))
+                },
+            )
+            .otherwise(move || {
+                let scroll_ref_lay = scroll_ref_lay.clone();
                 scroll()
                     .element_ref(&scroll_ref)
                     .flex_1()
@@ -840,7 +964,7 @@ pub fn detail_screen() -> impl IntoElement {
                                 }
                                 grp_row.into_element()
                             }))
-                            // 3) Chapters section — rebuilds ONLY on chapter list, sort, or bucket change
+                            // 3) Chapters section — decoupled loading skeleton & error retry
                             .child(dynamic(move || {
                                 let Some(d) = store::detail() else {
                                     return view().into_element();
@@ -850,6 +974,8 @@ pub fn detail_screen() -> impl IntoElement {
                                 let title = d.title;
                                 let cover = d.cover;
                                 let chapters = store::detail_chapters();
+                                let ch_loading = store::detail_chapters_loading();
+                                let ch_error = store::detail_chapters_error();
                                 let total_chs = chapters.len();
                                 let is_rev = reverse_order.get();
                                 let (bucket_count, cur_bucket, visible_slice) =
@@ -886,7 +1012,11 @@ pub fn detail_screen() -> impl IntoElement {
                                                     } else {
                                                         t("DetailChapters")
                                                     };
-                                                    format!("{lbl} ({total_chs})")
+                                                    if ch_loading && total_chs == 0 {
+                                                        lbl.to_owned()
+                                                    } else {
+                                                        format!("{lbl} ({total_chs})")
+                                                    }
                                                 })
                                                 .text_sm()
                                                 .font_weight(FontWeight::SEMIBOLD)
@@ -910,6 +1040,48 @@ pub fn detail_screen() -> impl IntoElement {
                                     ));
 
                                 let mut ch_section = view().w_full().gap_2p5().child(header_row);
+
+                                if ch_loading {
+                                    return ch_section
+                                        .child(chapter_tiles_skeleton(ch_w.get(), 12))
+                                        .into_element();
+                                }
+
+                                if chapters.is_empty() {
+                                    if let Some(err_msg) = ch_error {
+                                        return ch_section
+                                            .child(
+                                                card()
+                                                    .test_id("detail-chapters-error")
+                                                    .p_3()
+                                                    .flex_row()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .child(
+                                                        text(err_msg)
+                                                            .flex_1()
+                                                            .min_w(px(120.0))
+                                                            .text_xs()
+                                                            .text_color(move || theme().destructive),
+                                                    )
+                                                    .child(action_sm(
+                                                        ButtonKind::Primary,
+                                                        move || SharedString::from(t("Retry")),
+                                                        store::retry_detail_chapters,
+                                                    )),
+                                            )
+                                            .into_element();
+                                    }
+                                    return ch_section
+                                        .child(
+                                            text(move || t("DetailEmptyChapters"))
+                                                .text_xs()
+                                                .text_color(move || theme().muted_foreground),
+                                        )
+                                        .into_element();
+                                }
 
                                 if bucket_count > 1 {
                                     let is_exp = bucket_expanded.get();
@@ -1007,8 +1179,8 @@ pub fn detail_screen() -> impl IntoElement {
                                 ch_section.child(ch_grid).into_element()
                             })),
                     )
-            },
-        ))
+            })
+        }))
         .child(floating_select_bar(
             select_mode,
             selected_ids,

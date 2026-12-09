@@ -22,9 +22,17 @@ const MAX_UI_IMAGE_CACHE_ENTRIES: usize = 240;
 static IN_FLIGHT_IMAGES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
+/// Fine-grained loading state for a single remote image URL.
+#[derive(Clone, PartialEq)]
+pub enum ImageLoadState {
+    Loading,
+    Ready(ImageSrc),
+    Failed,
+}
+
 #[derive(Default)]
 struct PerUrlImageRegistry {
-    signals: HashMap<String, Signal<Option<ImageSrc>>>,
+    signals: HashMap<String, Signal<ImageLoadState>>,
     lru: VecDeque<String>,
 }
 
@@ -43,26 +51,26 @@ pub(super) fn reset_image_signals_for_new_owner() {
     IN_FLIGHT_IMAGES.lock().clear();
 }
 
-fn ensure_signal_for(url: &str) -> Signal<Option<ImageSrc>> {
+fn ensure_signal_for(url: &str) -> Signal<ImageLoadState> {
     IMAGE_SIGNALS.with(|cell| {
         let mut reg = cell.borrow_mut();
         if let Some(&sig) = reg.signals.get(url) {
             return sig;
         }
-        let sig = root_owner().run(|| signal(None::<ImageSrc>));
+        let sig = root_owner().run(|| signal(ImageLoadState::Loading));
         reg.signals.insert(url.to_owned(), sig);
         sig
     })
 }
 
 pub(super) fn insert_ui_image_cache(url: String, src: ImageSrc) {
-    let mut to_clear: Vec<Signal<Option<ImageSrc>>> = Vec::new();
+    let mut to_clear: Vec<Signal<ImageLoadState>> = Vec::new();
     let target_sig = IMAGE_SIGNALS.with(|cell| {
         let mut reg = cell.borrow_mut();
         let sig = if let Some(&s) = reg.signals.get(&url) {
             s
         } else {
-            let s = root_owner().run(|| signal(None::<ImageSrc>));
+            let s = root_owner().run(|| signal(ImageLoadState::Loading));
             reg.signals.insert(url.clone(), s);
             s
         };
@@ -84,33 +92,41 @@ pub(super) fn insert_ui_image_cache(url: String, src: ImageSrc) {
 
     batch(|| {
         for old_sig in to_clear {
-            old_sig.set(None);
+            old_sig.set(ImageLoadState::Loading);
         }
-        target_sig.set(Some(src));
+        target_sig.set(ImageLoadState::Ready(src));
     });
 }
 
 pub(super) fn clear_ui_image_cache() {
-    let all_sigs: Vec<Signal<Option<ImageSrc>>> = IMAGE_SIGNALS.with(|cell| {
+    let all_sigs: Vec<Signal<ImageLoadState>> = IMAGE_SIGNALS.with(|cell| {
         let mut reg = cell.borrow_mut();
         reg.lru.clear();
         reg.signals.values().copied().collect()
     });
     batch(|| {
         for sig in all_sigs {
-            if sig.get_untracked().is_some() {
-                sig.set(None);
+            if !matches!(sig.get_untracked(), ImageLoadState::Loading) {
+                sig.set(ImageLoadState::Loading);
             }
         }
     });
 }
 
-/// Subscribes only to the individual image signal for `url`.
-pub fn image_src_for(url: &str) -> Option<ImageSrc> {
+/// Subscribes only to the individual image signal for `url`, distinguishing Loading / Ready / Failed.
+pub fn image_state_for(url: &str) -> ImageLoadState {
     if url.trim().is_empty() {
-        return None;
+        return ImageLoadState::Failed;
     }
     ensure_signal_for(url).get()
+}
+
+/// Subscribes only to the individual image signal for `url`.
+pub fn image_src_for(url: &str) -> Option<ImageSrc> {
+    match image_state_for(url) {
+        ImageLoadState::Ready(src) => Some(src),
+        _ => None,
+    }
 }
 
 pub fn request_image(url: &str) {
@@ -125,7 +141,8 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind) {
     if url.trim().is_empty() {
         return;
     }
-    if ensure_signal_for(url).get_untracked().is_some() {
+    let sig = ensure_signal_for(url);
+    if matches!(sig.get_untracked(), ImageLoadState::Ready(_)) {
         return;
     }
     {
@@ -134,14 +151,23 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind) {
             return;
         }
     }
+    if matches!(sig.get_untracked(), ImageLoadState::Failed) {
+        sig.set(ImageLoadState::Loading);
+    }
     let u = url.to_owned();
     let cfg = global::<SettingsState>().get_untracked().0;
     spawn_root(async move {
         let u_bg = u.clone();
         let res = blocking(move || image_loader::fetch_image_src_with_kind(&cfg, &u_bg, kind)).await;
         IN_FLIGHT_IMAGES.lock().remove(&u);
-        if let Ok(Ok(src)) = res {
-            insert_ui_image_cache(u, src);
+        match res {
+            Ok(Ok(src)) => insert_ui_image_cache(u, src),
+            _ => {
+                let s = ensure_signal_for(&u);
+                if !matches!(s.get_untracked(), ImageLoadState::Ready(_)) {
+                    s.set(ImageLoadState::Failed);
+                }
+            }
         }
     });
 }

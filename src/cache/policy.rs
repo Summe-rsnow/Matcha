@@ -18,14 +18,18 @@ pub const CONTENT_MB_MAX: u64 = 5120;
 pub const CONTENT_MB_STEP: u64 = 128;
 pub const CONTENT_MB_DEFAULT: u64 = 1024;
 
-/// CopyManga API endpoint TTL tiers.
+/// CopyManga API endpoint TTL tiers (6 tiers: 5 cached + NoCache).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheCategory {
-    /// Rarely changing metadata (filter tags/themes): 6 hours.
+    /// Long-lived reference data (filter tag dictionaries, all-time rankings): 12 hours.
     Stable,
-    /// Work details & chapter image URL lists: 30 minutes.
+    /// Slowly changing published lists (chapter pages, monthly ranks, popular/completed filters, discover popular): 4 hours.
+    SemiStable,
+    /// Work details, weekly rankings, light-novel volume catalogs: 1 hour.
     Dynamic,
-    /// Frequently updated feeds, rankings, search, chapter lists: 15 minutes.
+    /// Everyday browsing & search (discover banners/recs, daily rankings, search results): 30 minutes.
+    MediumDynamic,
+    /// Real-time update tracking (manga chapter lists, latest filters, discover newest): 15 minutes.
     ShortDynamic,
     /// Never cached (node speed probes, etc.).
     NoCache,
@@ -34,17 +38,34 @@ pub enum CacheCategory {
 impl CacheCategory {
     pub fn from_method(method: &str) -> Self {
         match method {
-            "filter_options" => Self::Stable,
-            "work_detail" | "manga_chapter_pages" => Self::Dynamic,
-            "home" | "ranks" | "filter_works" | "search_works" | "chapters" => Self::ShortDynamic,
+            "filter_options" | "ranks_total" => Self::Stable,
+            "manga_chapter_pages"
+            | "ranks_month"
+            | "filter_works_popular"
+            | "discover_popular"
+            | "discover_novel_popular" => Self::SemiStable,
+            "work_detail" | "ranks_week" | "chapters_novel" => Self::Dynamic,
+            "discover_banners" | "discover_recs" | "ranks_day" | "search_works" => {
+                Self::MediumDynamic
+            }
+            "chapters_manga"
+            | "filter_works_latest"
+            | "discover_newest"
+            | "discover_novel_latest"
+            | "home"
+            | "ranks"
+            | "filter_works"
+            | "chapters" => Self::ShortDynamic,
             _ => Self::NoCache,
         }
     }
 
     pub fn ttl_ms(self) -> u64 {
         match self {
-            Self::Stable => 360 * 60 * 1000,
-            Self::Dynamic => 30 * 60 * 1000,
+            Self::Stable => 720 * 60 * 1000,
+            Self::SemiStable => 240 * 60 * 1000,
+            Self::Dynamic => 60 * 60 * 1000,
+            Self::MediumDynamic => 30 * 60 * 1000,
             Self::ShortDynamic => 15 * 60 * 1000,
             Self::NoCache => 0,
         }
@@ -105,4 +126,44 @@ pub fn novel_volume_cache_key(path_word: &str, volume_id: &str, convert_t2s: boo
 /// Deterministic content cache key for a remote manga page or novel illustration URL.
 pub fn content_image_cache_key(url: &str) -> String {
     format!("img:{}", hash_128_hex(url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn six_tier_cache_categories_and_ttls_match_spec() {
+        assert_eq!(CacheCategory::Stable.ttl_ms(), 12 * 60 * 60 * 1000);
+        assert_eq!(CacheCategory::SemiStable.ttl_ms(), 4 * 60 * 60 * 1000);
+        assert_eq!(CacheCategory::Dynamic.ttl_ms(), 60 * 60 * 1000);
+        assert_eq!(CacheCategory::MediumDynamic.ttl_ms(), 30 * 60 * 1000);
+        assert_eq!(CacheCategory::ShortDynamic.ttl_ms(), 15 * 60 * 1000);
+        assert_eq!(CacheCategory::NoCache.ttl_ms(), 0);
+
+        assert_eq!(CacheCategory::from_method("filter_options"), CacheCategory::Stable);
+        assert_eq!(CacheCategory::from_method("ranks_total"), CacheCategory::Stable);
+
+        assert_eq!(CacheCategory::from_method("manga_chapter_pages"), CacheCategory::SemiStable);
+        assert_eq!(CacheCategory::from_method("ranks_month"), CacheCategory::SemiStable);
+        assert_eq!(CacheCategory::from_method("filter_works_popular"), CacheCategory::SemiStable);
+        assert_eq!(CacheCategory::from_method("discover_popular"), CacheCategory::SemiStable);
+        assert_eq!(CacheCategory::from_method("discover_novel_popular"), CacheCategory::SemiStable);
+
+        assert_eq!(CacheCategory::from_method("work_detail"), CacheCategory::Dynamic);
+        assert_eq!(CacheCategory::from_method("ranks_week"), CacheCategory::Dynamic);
+        assert_eq!(CacheCategory::from_method("chapters_novel"), CacheCategory::Dynamic);
+
+        assert_eq!(CacheCategory::from_method("discover_banners"), CacheCategory::MediumDynamic);
+        assert_eq!(CacheCategory::from_method("discover_recs"), CacheCategory::MediumDynamic);
+        assert_eq!(CacheCategory::from_method("ranks_day"), CacheCategory::MediumDynamic);
+        assert_eq!(CacheCategory::from_method("search_works"), CacheCategory::MediumDynamic);
+
+        assert_eq!(CacheCategory::from_method("chapters_manga"), CacheCategory::ShortDynamic);
+        assert_eq!(CacheCategory::from_method("filter_works_latest"), CacheCategory::ShortDynamic);
+        assert_eq!(CacheCategory::from_method("discover_newest"), CacheCategory::ShortDynamic);
+        assert_eq!(CacheCategory::from_method("discover_novel_latest"), CacheCategory::ShortDynamic);
+
+        assert_eq!(CacheCategory::from_method("speed_probe"), CacheCategory::NoCache);
+    }
 }

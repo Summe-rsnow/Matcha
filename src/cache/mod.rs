@@ -47,9 +47,9 @@ const HEADER_LEN: usize = 24;
 /// Throttle `last_access` touch writes to at most once every 3 minutes per entry.
 const MIN_ACCESS_INTERVAL_MS: u64 = 3 * 60 * 1000;
 
-/// Retention window for expired API entries before startup maintenance purges them (24 hours),
-/// allowing Stale-If-Error fallback during transient CopyManga mirror outages.
-const STALE_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+/// Retention window for expired API entries before startup maintenance purges them (48 hours),
+/// allowing Stale-If-Error fallback during transient CopyManga mirror outages even for 12h Stable entries.
+pub const STALE_RETENTION_MS: u64 = 48 * 60 * 60 * 1000;
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
 
@@ -71,6 +71,41 @@ pub fn init_global(cache_root: PathBuf) -> Result<Arc<MatchaCache>, String> {
 /// Returns the active global cache instance if initialized.
 pub fn global() -> Option<Arc<MatchaCache>> {
     GLOBAL_CACHE.lock().clone()
+}
+
+/// Reconciles the global cache against the actual filesystem (recovering cleanly when
+/// external tools such as Android system "Clear Cache" wipe `cache.redb` or cache files
+/// while the process is running).
+///
+/// Returns `(updated_stats, externally_wiped)`.
+pub fn reconcile_global() -> Option<(CacheStats, bool)> {
+    let existing = { GLOBAL_CACHE.lock().clone() }?;
+    let root = existing.cache_root().to_path_buf();
+    let db_path = root.join("cache.redb");
+
+    if !db_path.is_file() {
+        // External cleaner deleted `cache.redb` while our FD remained open to an unlinked inode.
+        // Re-open a fresh database on disk preserving user-configured limits.
+        let prev_stats = existing.stats();
+        drop(existing);
+        let mut guard = GLOBAL_CACHE.lock();
+        *guard = None;
+        if let Ok(fresh) = MatchaCache::open(root) {
+            fresh.set_limits(
+                prev_stats.api_limit,
+                prev_stats.cover_limit_mb,
+                prev_stats.content_limit_mb,
+            );
+            let arc = Arc::new(fresh);
+            let stats = arc.stats();
+            *guard = Some(arc);
+            return Some((stats, true));
+        }
+        return Some((CacheStats::default(), true));
+    }
+
+    existing.reconcile_with_disk();
+    Some((existing.stats(), false))
 }
 
 pub fn now_ms() -> u64 {
@@ -706,6 +741,37 @@ impl MatchaCache {
         self.clear_content();
     }
 
+    /// Reconciles disk-backed cache tables and in-memory atomic counters against the actual
+    /// files on disk (used when refreshing cache stats after external cleanup).
+    pub fn reconcile_with_disk(&self) -> (usize, usize) {
+        let _ = std::fs::create_dir_all(paths::covers_pinned_dir(&self.cache_root));
+        let _ = std::fs::create_dir_all(paths::covers_lru_dir(&self.cache_root));
+        let _ = std::fs::create_dir_all(paths::content_cache_dir(&self.cache_root));
+
+        let (dead_c, orphan_c) = self.reconcile_disk_tier(
+            COVER_CACHE_TABLE,
+            &paths::covers_lru_dir(&self.cache_root),
+            &self.cover_epoch,
+        );
+        let (dead_r, orphan_r) = self.reconcile_disk_tier(
+            CONTENT_CACHE_TABLE,
+            &paths::content_cache_dir(&self.cache_root),
+            &self.content_epoch,
+        );
+
+        let (ac, ab) = scan_table_totals(&self.db, API_CACHE_TABLE);
+        self.api_count.store(ac, Ordering::Relaxed);
+        self.api_bytes.store(ab, Ordering::Relaxed);
+        let (cc, cb) = scan_table_totals(&self.db, COVER_CACHE_TABLE);
+        self.cover_count.store(cc, Ordering::Relaxed);
+        self.cover_bytes.store(cb, Ordering::Relaxed);
+        let (rc, rb) = scan_table_totals(&self.db, CONTENT_CACHE_TABLE);
+        self.content_count.store(rc, Ordering::Relaxed);
+        self.content_bytes.store(rb, Ordering::Relaxed);
+
+        (dead_c + dead_r, orphan_c + orphan_r)
+    }
+
     // ── Shared Disk-Backed Tier Internals ────────────────────────────────────
 
     fn get_disk_entry(
@@ -1290,5 +1356,61 @@ mod tests {
         // Attempt stale touch with old epoch
         cache.touch_record(API_CACHE_TABLE, "k-race", old_epoch, &cache.api_epoch, 0, now_ms());
         assert_eq!(cache.get_api("k-race"), ApiCacheLookup::Miss);
+    }
+
+    #[test]
+    fn stale_retention_48h_keeps_recent_expired_and_purges_old() {
+        let tmp = tempdir().unwrap();
+        let cache = MatchaCache::open(tmp.path().to_path_buf()).unwrap();
+        let now = now_ms();
+
+        // Expired 30 hours ago (within 48h retention window) -> must be preserved for Stale-If-Error
+        let recent_exp = now.saturating_sub(30 * 60 * 60 * 1000);
+        let rec_keep = encode_api_record(recent_exp, "ranks_total", recent_exp, recent_exp, b"keep");
+
+        // Expired 50 hours ago (past 48h retention window) -> must be purged
+        let old_exp = now.saturating_sub(50 * 60 * 60 * 1000);
+        let rec_purge = encode_api_record(old_exp, "ranks_total", old_exp, old_exp, b"purge");
+
+        {
+            let tx = cache.db.begin_write().unwrap();
+            {
+                let mut t = tx.open_table(API_CACHE_TABLE).unwrap();
+                t.insert("k-keep", rec_keep.as_slice()).unwrap();
+                t.insert("k-purge", rec_purge.as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        let report = cache.run_startup_maintenance(&[]);
+        assert_eq!(report.purged_expired_api, 1);
+        assert_eq!(cache.get_api("k-keep"), ApiCacheLookup::Stale(b"keep".to_vec()));
+        assert_eq!(cache.get_api("k-purge"), ApiCacheLookup::Miss);
+    }
+
+    #[test]
+    fn reconcile_with_disk_reflects_external_cache_file_deletion() {
+        let tmp = tempdir().unwrap();
+        let cache = MatchaCache::open(tmp.path().to_path_buf()).unwrap();
+        cache.put_cover("https://img.example.com/a.jpg", b"cover-bytes");
+        cache.put_content("page:1", "jpg", b"content-bytes");
+        assert_eq!(cache.stats().cover_count, 1);
+        assert_eq!(cache.stats().content_count, 1);
+
+        // Simulate Android system "Clear Cache" deleting files externally
+        let _ = std::fs::remove_dir_all(paths::covers_lru_dir(tmp.path()));
+        let _ = std::fs::remove_dir_all(paths::content_cache_dir(tmp.path()));
+
+        // Before reconcile, in-memory atomics are still stale
+        assert_eq!(cache.stats().cover_count, 1);
+        assert_eq!(cache.stats().content_count, 1);
+
+        let (dead, _orphans) = cache.reconcile_with_disk();
+        assert_eq!(dead, 2);
+        let st = cache.stats();
+        assert_eq!(st.cover_count, 0);
+        assert_eq!(st.cover_bytes, 0);
+        assert_eq!(st.content_count, 0);
+        assert_eq!(st.content_bytes, 0);
     }
 }
