@@ -157,23 +157,6 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bento"
-version = "1.11.0"
-source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v1.11.0#a92d12f0d1c95b5fc13fca89cef717f92666a219"
-dependencies = [
- "base64",
- "jni 0.21.1",
- "libc",
- "log",
- "ndk-context",
- "nsh-base",
- "nsh-core",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "bento"
 version = "1.12.0"
 source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v1.12.0#5af6c7b6730a8654157f6f83a5661a85260b11f7"
 dependencies = [
@@ -1902,11 +1885,11 @@ dependencies = [
 
 [[package]]
 name = "mochi"
-version = "1.3.0"
-source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v1.3.0#1d99070eadd0ca1418e39cfd07e123aec3b33f1c"
+version = "1.3.1"
+source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v1.3.1#eea7551e858a45b9d05dc52e09e82f9f23562430"
 dependencies = [
  "base64",
- "bento 1.11.0",
+ "bento",
  "imagesize",
  "nsh-base",
  "nsh-core",
@@ -1987,7 +1970,7 @@ name = "nsh-app-matcha"
 version = "1.5.0"
 dependencies = [
  "aes",
- "bento 1.12.0",
+ "bento",
  "cbc",
  "chrono",
  "dirs",

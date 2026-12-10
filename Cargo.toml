@@ -14,7 +14,7 @@ publish = false
 nsh-core = { version = "=0.8.0", features = ["svg"] }
 nsh-base = { version = "=0.8.0", default-features = false }
 bento = { git = "https://github.com/Summe-rsnow/Bento.git", tag = "v1.12.0" }
-mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v1.3.0" }
+mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v1.3.1" }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
