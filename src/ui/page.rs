@@ -24,22 +24,8 @@ pub fn safe_insets() -> SafeInsets {
     effective_safe_insets()
 }
 
-/// Bottom padding required for scrollable pages so trailing cards/controls
-/// always clear the floating bottom capsule dock on mobile.
-pub fn bottom_scroll_clearance() -> f32 {
-    if is_mobile_platform() {
-        safe_insets().floating_dock_scroll_clearance()
-    } else {
-        24.0
-    }
-}
-
-/// Horizontal page padding that respects both platform density and landscape
-/// display cutouts (`safe_area.left / right`).
-pub fn page_horizontal_padding() -> (f32, f32) {
-    let base = metrics().page_padding;
-    safe_insets().horizontal_safe_margin(base)
-}
+/// Bottom padding and horizontal page margins shared with `bento::shell`.
+pub use bento::shell::{bottom_scroll_clearance, page_horizontal_padding};
 
 /// Opens the mobile bottom action sheet for a [`WorkSummary`].
 pub fn open_work_summary_sheet(work: WorkSummary) {

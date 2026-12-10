@@ -9,7 +9,9 @@ mod desktop;
 mod mobile;
 mod workspace;
 
-use bento::shell::{confirm_close_dialog, is_mobile_platform, ViewportClass};
+use bento::shell::{
+    confirm_close_dialog, is_mobile_platform, mobile_aware_notice_overlay, ViewportClass,
+};
 use bento::updater::about_dialog_with_tagline;
 use nsh_base::{button as base_button, theme};
 use nsh_core::element::desktop::current_window;
@@ -19,7 +21,7 @@ use nsh_core::prelude::*;
 use crate::db::models::ContentType;
 use crate::store::{self, Route};
 use crate::ui::{
-    action_sheet, color, content_type_icon, focus_ring, icons, safe_insets, t, MOTION_FAST_MS,
+    action_sheet, color, content_type_icon, focus_ring, icons, t, MOTION_FAST_MS,
 };
 use crate::views;
 
@@ -214,25 +216,14 @@ pub fn screen() -> impl IntoElement {
             }
         }))
         // Floating notices overlay (lifts clear of mobile floating dock and gesture bar)
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .pb(move || {
-                    if is_mobile {
-                        px(safe_insets().floating_dock_scroll_clearance())
-                    } else {
-                        px(0.0)
-                    }
-                })
-                .z_index(60)
-                .pointer_events(PointerEvents::BoxNone)
-                .child(store::notices().overlay(move || {
-                    !close_confirm_open.get()
-                        && !store::about_open()
-                        && store::active_action_sheet().is_none()
-                })),
-        )
+        .child(mobile_aware_notice_overlay(
+            &store::notices(),
+            move || {
+                !close_confirm_open.get()
+                    && !store::about_open()
+                    && store::active_action_sheet().is_none()
+            },
+        ))
         // About & updater dialog
         .child(when(store::about_open, || {
             about_dialog_with_tagline(

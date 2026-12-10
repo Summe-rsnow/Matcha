@@ -38,3 +38,27 @@ jobs:
 
       - name: Run unit & headless screen tests
         run: cargo test
+
+  android-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard against local Cargo [patch]
+        shell: bash
+        run: |
+          if grep -Eq '^[[:space:]]*\[patch\.' Cargo.toml; then
+            echo "::error::Uncommented [patch] block found in Cargo.toml"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Check Android library target
+        run: cargo check --lib --target aarch64-linux-android

@@ -5,7 +5,10 @@
 //! - Explore underline subtabs (`Discover / Category / Rank`) with horizontal swipe gesture
 //! - Zero redundant hamburger drawer
 
-use bento::shell::about_icon_button;
+use bento::shell::{
+    about_icon_button, floating_dock, floating_dock_item, mobile_top_bar_with_below,
+    mobile_touch_icon,
+};
 use bento::updater::UpdateStatus;
 use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
@@ -13,39 +16,11 @@ use nsh_core::PanActivation;
 
 use crate::store::{self, Route};
 use crate::ui::{
-    color, focus_ring, icons, safe_insets, search_input_with_submit, t, view_mode_toggle_button,
+    focus_ring, icons, safe_insets, search_input_with_submit, t, view_mode_toggle_button,
     MOTION_FAST_MS,
 };
 
 use super::{content_type_switcher, workspace};
-
-fn mobile_touch_icon(
-    icon_svg: &'static str,
-    a11y_label: &'static str,
-    active: impl Fn() -> bool + Copy + 'static,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    base_button()
-        .on_press(on_press)
-        .accessibility_label(a11y_label)
-        .w(px(40.0))
-        .h(px(40.0))
-        .rounded_full()
-        .items_center()
-        .justify_center()
-        .style_when(active, |s| s.bg(move || theme().accent))
-        .active(|s| s.bg(move || theme().muted).scale(0.95))
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-        .focus_visible(focus_ring)
-        .child(icons::svg_icon(icon_svg, 19.0, move || {
-            if active() {
-                theme().primary
-            } else {
-                theme().foreground
-            }
-        }))
-}
 
 fn mobile_header_title() -> &'static str {
     match store::route() {
@@ -61,146 +36,117 @@ fn mobile_header_title() -> &'static str {
 
 /// Edge-to-Edge compact top bar whose surface flows behind the status bar/notch.
 pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
-    view()
-        .w_full()
-        .bg(move || theme().sidebar)
-        .border_b_1()
-        .border_color(move || color("sidebar-border"))
-        .pt(move || px(safe_insets().top + 4.0))
-        .pb_2()
-        .pl(move || px(safe_insets().horizontal_safe_margin(12.0).0))
-        .pr(move || px(safe_insets().horizontal_safe_margin(12.0).1))
-        .gap_2()
-        .child(
-            view()
-                .flex_row()
+    let left = when(|| store::route().is_explore(), content_type_switcher).otherwise(|| {
+        view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(icons::brand_mark(20.0))
+            .child(
+                text(mobile_header_title)
+                    .role(AccessibilityRole::Header)
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || theme().foreground),
+            )
+    });
+
+    let right = vec![
+        when(|| matches!(store::route(), Route::Discover), || {
+            base_button()
+                .test_id("mobile-discover-refresh")
+                .on_press(store::refresh_discover)
+                .disabled(store::discover_loading)
+                .accessibility_label(move || {
+                    Some(SharedString::from(if store::discover_loading() {
+                        t("Refreshing")
+                    } else {
+                        t("Refresh")
+                    }))
+                })
+                .w(px(40.0))
+                .h(px(40.0))
+                .rounded_full()
                 .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    when(
-                        || store::route().is_explore(),
-                        content_type_switcher,
-                    )
-                    .otherwise(|| {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(icons::brand_mark(20.0))
-                            .child(
-                                text(mobile_header_title)
-                                    .role(AccessibilityRole::Header)
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
-                            )
-                    }),
-                )
+                .justify_center()
+                .style_when(store::discover_loading, |s| s.bg(move || theme().accent))
+                .active(|s| {
+                    s.bg(move || theme().muted).scale(move || {
+                        if reduce_motion() {
+                            1.0_f32
+                        } else {
+                            0.95_f32
+                        }
+                    })
+                })
+                .transition_colors()
+                .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+                .focus_visible(focus_ring)
                 .child(
                     view()
-                        .flex_row()
+                        .size(px(20.0))
                         .items_center()
-                        .gap_0p5()
-                        .child(when(
-                            || matches!(store::route(), Route::Discover),
-                            || {
-                                base_button()
-                                    .test_id("mobile-discover-refresh")
-                                    .on_press(store::refresh_discover)
-                                    .disabled(store::discover_loading)
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(if store::discover_loading() {
-                                            t("Refreshing")
-                                        } else {
-                                            t("Refresh")
-                                        }))
-                                    })
-                                    .w(px(40.0))
-                                    .h(px(40.0))
-                                    .rounded_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .style_when(store::discover_loading, |s| {
-                                        s.bg(move || theme().accent)
-                                    })
-                                    .active(|s| {
-                                        s.bg(move || theme().muted).scale(move || {
-                                            if reduce_motion() { 1.0_f32 } else { 0.95_f32 }
-                                        })
-                                    })
-                                    .transition_colors()
-                                    .duration(move || {
-                                        if reduce_motion() { 0.0 } else { MOTION_FAST_MS }
-                                    })
-                                    .focus_visible(focus_ring)
-                                    .child(
-                                        view()
-                                            .size(px(20.0))
-                                            .items_center()
-                                            .justify_center()
-                                            .style_when(
-                                                || store::discover_loading() && !reduce_motion(),
-                                                |s| s.animate_spin(),
-                                            )
-                                            .child(icons::svg_icon(
-                                                icons::REFRESH,
-                                                19.0,
-                                                move || {
-                                                    if store::discover_loading() {
-                                                        theme().primary
-                                                    } else {
-                                                        theme().foreground
-                                                    }
-                                                },
-                                            )),
-                                    )
-                            },
-                        ))
-                        .child(view_mode_toggle_button())
-                        .child(mobile_touch_icon(
-                            icons::SEARCH,
-                            "Search",
-                            move || search_open.get() || matches!(store::route(), Route::Search),
-                            move || search_open.update(|v| *v = !*v),
-                        ))
-                        .child(mobile_touch_icon(
-                            icons::CLOCK,
-                            "History",
-                            || matches!(store::route(), Route::History),
-                            || store::navigate(Route::History),
-                        ))
-                        .child(when(
-                            || matches!(store::route(), Route::Settings),
-                            || {
-                                about_icon_button(
-                                    crate::APP_META,
-                                    || match store::update_status() {
-                                        UpdateStatus::Available(info) => Some(info.version),
-                                        _ => None,
-                                    },
-                                    || store::set_about_open(true),
-                                )
-                            },
-                        )),
-                ),
-        )
-        .child(when(
-            move || search_open.get() || matches!(store::route(), Route::Search),
-            move || {
-                search_input_with_submit(
-                    store::search_query,
-                    move || t("SearchPlaceholder").to_owned(),
-                    move || SharedString::from(t("SearchPlaceholder")),
-                    |v: &str| store::set_search_query(v),
-                    move |_: &str| {
-                        store::submit_search();
-                        search_open.set(false);
-                    },
-                    || store::set_search_query(""),
+                        .justify_center()
+                        .style_when(
+                            || store::discover_loading() && !reduce_motion(),
+                            |s| s.animate_spin(),
+                        )
+                        .child(icons::svg_icon(icons::REFRESH, 19.0, move || {
+                            if store::discover_loading() {
+                                theme().primary
+                            } else {
+                                theme().foreground
+                            }
+                        })),
                 )
-            },
-        ))
+        })
+        .into_element(),
+        view_mode_toggle_button().into_element(),
+        mobile_touch_icon(
+            icons::SEARCH,
+            "Search",
+            move || search_open.get() || matches!(store::route(), Route::Search),
+            move || search_open.update(|v| *v = !*v),
+        )
+        .into_element(),
+        mobile_touch_icon(
+            icons::CLOCK,
+            "History",
+            || matches!(store::route(), Route::History),
+            || store::navigate(Route::History),
+        )
+        .into_element(),
+        when(|| matches!(store::route(), Route::Settings), || {
+            about_icon_button(
+                crate::APP_META,
+                || match store::update_status() {
+                    UpdateStatus::Available(info) => Some(info.version),
+                    _ => None,
+                },
+                || store::set_about_open(true),
+            )
+        })
+        .into_element(),
+    ];
+
+    let below = when(
+        move || search_open.get() || matches!(store::route(), Route::Search),
+        move || {
+            search_input_with_submit(
+                store::search_query,
+                move || t("SearchPlaceholder").to_owned(),
+                move || SharedString::from(t("SearchPlaceholder")),
+                |v: &str| store::set_search_query(v),
+                move |_: &str| {
+                    store::submit_search();
+                    search_open.set(false);
+                },
+                || store::set_search_query(""),
+            )
+        },
+    );
+
+    mobile_top_bar_with_below(left, right, below)
 }
 
 const EXPLORE_TAB_W: f32 = 88.0;
@@ -313,150 +259,52 @@ fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
         )
 }
 
-fn floating_dock_item(
-    active: impl Fn() -> bool + Copy + 'static,
-    icon_svg: &'static str,
-    label_key: &'static str,
-    badge: impl Fn() -> Option<usize> + Copy + 'static,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    base_button()
-        .on_press(on_press)
-        .selected(active)
-        .min_w(px(62.0))
-        .min_h(px(48.0))
-        .px_3p5()
-        .py_1p5()
-        .rounded_full()
-        .items_center()
-        .justify_center()
-        .gap_0p5()
-        .style_when(active, |s| s.bg(move || theme().accent))
-        .active(|s| s.scale(0.96))
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-        .focus_visible(focus_ring)
-        .child(
-            view()
-                .relative()
-                .items_center()
-                .justify_center()
-                .child(icons::svg_icon(icon_svg, 19.0, move || {
-                    if active() {
-                        theme().primary
-                    } else {
-                        theme().muted_foreground
-                    }
-                }))
-                .child(when(
-                    move || badge().is_some(),
-                    move || {
-                        view()
-                            .absolute()
-                            .top(px(-4.0))
-                            .right(px(-10.0))
-                            .px_1()
-                            .rounded_full()
-                            .bg(move || theme().primary)
-                            .child(
-                                text(move || {
-                                    let n = badge().unwrap_or(0);
-                                    if n > 99 { "99+".to_owned() } else { n.to_string() }
-                                })
-                                .text_xs()
-                                .tabular_nums()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().primary_foreground),
-                            )
-                    },
-                )),
-        )
-        .child(
-            text(move || t(label_key))
-                .text_xs()
-                .style_with(move |s| {
-                    if active() {
-                        s.font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().primary)
-                    } else {
-                        s.text_color(move || theme().muted_foreground)
-                    }
-                }),
-        )
-}
-
 /// Floating capsule 4-Tab dock positioned above the system gesture bar and centered
 /// with generous horizontal inset to remain concentric with modern display R-corners.
 fn mobile_bottom_bar() -> impl IntoElement {
-    let vis = store::mobile_bottom_bar_visible;
-    view()
-        .test_id("mobile-bottom-dock")
-        .absolute()
-        .bottom(move || px(safe_insets().floating_dock_bottom_offset()))
-        .left_0()
-        .right_0()
-        .pl(move || px(safe_insets().bottom_corner_horizontal().0))
-        .pr(move || px(safe_insets().bottom_corner_horizontal().1))
-        .z_index(25)
-        .items_center()
-        .pointer_events(PointerEvents::BoxNone)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .p_1p5()
-                .rounded_full()
-                .bg(move || theme().card)
-                .border_1()
-                .border_color(move || theme().border)
-                .shadow_lg()
-                .pointer_events(move || {
-                    if vis() {
-                        PointerEvents::Auto
-                    } else {
-                        PointerEvents::None
-                    }
-                })
-                .translate_y(move || if vis() { px(0.0) } else { px(112.0) })
-                .opacity(move || if vis() { 1.0_f32 } else { 0.0_f32 })
-                .transition_all()
-                .duration(move || if reduce_motion() { 0.0_f32 } else { 200.0_f32 })
-                .child(floating_dock_item(
-                    || matches!(store::route(), Route::Bookshelf),
-                    icons::BOOKMARK,
-                    "NavBookshelf",
-                    || {
-                        let u = store::bookshelf_update_count();
-                        if u > 0 { Some(u) } else { None }
-                    },
-                    || store::navigate(Route::Bookshelf),
-                ))
-                .child(floating_dock_item(
-                    || store::route().is_explore(),
-                    icons::COMPASS,
-                    "NavDiscover",
-                    || None,
-                    || store::on_explore_tab_tap(Route::Discover),
-                ))
-                .child(floating_dock_item(
-                    || matches!(store::route(), Route::Downloads),
-                    icons::DOWNLOAD,
-                    "NavDownloads",
-                    || {
-                        let active = store::active_download_count();
-                        if active > 0 { Some(active) } else { None }
-                    },
-                    || store::navigate(Route::Downloads),
-                ))
-                .child(floating_dock_item(
-                    || matches!(store::route(), Route::Settings),
-                    icons::SETTINGS,
-                    "NavSettings",
-                    || None,
-                    || store::navigate(Route::Settings),
-                )),
-        )
+    floating_dock(
+        store::mobile_bottom_bar_visible,
+        vec![
+            floating_dock_item(
+                || matches!(store::route(), Route::Bookshelf),
+                icons::BOOKMARK,
+                move || SharedString::from(t("NavBookshelf")),
+                || {
+                    let u = store::bookshelf_update_count();
+                    if u > 0 { Some(u) } else { None }
+                },
+                || store::navigate(Route::Bookshelf),
+            )
+            .into_element(),
+            floating_dock_item(
+                || store::route().is_explore(),
+                icons::COMPASS,
+                move || SharedString::from(t("NavDiscover")),
+                || None,
+                || store::on_explore_tab_tap(Route::Discover),
+            )
+            .into_element(),
+            floating_dock_item(
+                || matches!(store::route(), Route::Downloads),
+                icons::DOWNLOAD,
+                move || SharedString::from(t("NavDownloads")),
+                || {
+                    let active = store::active_download_count();
+                    if active > 0 { Some(active) } else { None }
+                },
+                || store::navigate(Route::Downloads),
+            )
+            .into_element(),
+            floating_dock_item(
+                || matches!(store::route(), Route::Settings),
+                icons::SETTINGS,
+                move || SharedString::from(t("NavSettings")),
+                || None,
+                || store::navigate(Route::Settings),
+            )
+            .into_element(),
+        ],
+    )
 }
 
 pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElement {
