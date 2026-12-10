@@ -51,15 +51,16 @@ pub(super) fn reset_image_signals_for_new_owner() {
     IN_FLIGHT_IMAGES.lock().clear();
 }
 
-fn ensure_signal_for(url: &str) -> Signal<ImageLoadState> {
+fn ensure_signal_for(url: &str) -> Option<Signal<ImageLoadState>> {
     IMAGE_SIGNALS.with(|cell| {
         let mut reg = cell.borrow_mut();
         if let Some(&sig) = reg.signals.get(url) {
-            return sig;
+            return Some(sig);
         }
-        let sig = root_owner().run(|| signal(ImageLoadState::Loading));
+        let owner = root_owner()?;
+        let sig = owner.run(|| signal(ImageLoadState::Loading));
         reg.signals.insert(url.to_owned(), sig);
-        sig
+        Some(sig)
     })
 }
 
@@ -68,12 +69,14 @@ pub(super) fn insert_ui_image_cache(url: String, src: ImageSrc) {
     let target_sig = IMAGE_SIGNALS.with(|cell| {
         let mut reg = cell.borrow_mut();
         let sig = if let Some(&s) = reg.signals.get(&url) {
-            s
+            Some(s)
         } else {
-            let s = root_owner().run(|| signal(ImageLoadState::Loading));
+            let owner = root_owner()?;
+            let s = owner.run(|| signal(ImageLoadState::Loading));
             reg.signals.insert(url.clone(), s);
-            s
+            Some(s)
         };
+        let sig = sig?;
         if let Some(pos) = reg.lru.iter().position(|k| k == &url) {
             reg.lru.remove(pos);
         }
@@ -87,8 +90,12 @@ pub(super) fn insert_ui_image_cache(url: String, src: ImageSrc) {
                 }
             }
         }
-        sig
+        Some(sig)
     });
+
+    let Some(target_sig) = target_sig else {
+        return;
+    };
 
     batch(|| {
         for old_sig in to_clear {
@@ -118,7 +125,7 @@ pub fn image_state_for(url: &str) -> ImageLoadState {
     if url.trim().is_empty() {
         return ImageLoadState::Failed;
     }
-    ensure_signal_for(url).get()
+    ensure_signal_for(url).map_or(ImageLoadState::Loading, |s| s.get())
 }
 
 /// Subscribes only to the individual image signal for `url`.
@@ -141,7 +148,9 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind) {
     if url.trim().is_empty() {
         return;
     }
-    let sig = ensure_signal_for(url);
+    let Some(sig) = ensure_signal_for(url) else {
+        return;
+    };
     if matches!(sig.get_untracked(), ImageLoadState::Ready(_)) {
         return;
     }
@@ -163,8 +172,9 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind) {
         match res {
             Ok(Ok(src)) => insert_ui_image_cache(u, src),
             _ => {
-                let s = ensure_signal_for(&u);
-                if !matches!(s.get_untracked(), ImageLoadState::Ready(_)) {
+                if let Some(s) = ensure_signal_for(&u)
+                    && !matches!(s.get_untracked(), ImageLoadState::Ready(_))
+                {
                     s.set(ImageLoadState::Failed);
                 }
             }

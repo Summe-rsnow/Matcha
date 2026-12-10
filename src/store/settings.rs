@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use bento::shell::ThemeMode;
-use bento::updater::{check_latest_release, UpdateStatus};
+use bento::updater::{trigger_update_check, UpdateStatus};
 use bento::{set_bento_locale, AppMeta, BentoLocale};
 use nsh_core::prelude::*;
 
@@ -38,17 +38,10 @@ pub fn set_about_open(open: bool) {
     global::<AboutOpenState>().set(AboutOpenState(open));
 }
 pub fn update_status() -> UpdateStatus {
-    global::<UpdateState>().get().0
+    global::<UpdateStatus>().get()
 }
 pub fn check_for_updates(meta: AppMeta) {
-    if matches!(global::<UpdateState>().get_untracked().0, UpdateStatus::Checking) {
-        return;
-    }
-    global::<UpdateState>().set(UpdateState(UpdateStatus::Checking));
-    spawn_root(async move {
-        let res = check_latest_release(meta, None).await;
-        global::<UpdateState>().set(UpdateState(UpdateStatus::from(res)));
-    });
+    let _ = trigger_update_check(global::<UpdateStatus>(), meta, None);
 }
 
 pub fn set_theme_mode(mode: ThemeMode) {

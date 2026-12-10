@@ -7,8 +7,8 @@ use crate::db::models::ProxyMode;
 use crate::source::{PRESET_API_HOSTS, PRESET_WEB_HOSTS};
 use crate::store;
 use crate::ui::{
-    action_busy, action_sm, card, filter_chip, section_header, segmented_text_group,
-    segmented_text_item, status_badge, t, text_field, ButtonKind, ValueTone,
+    action_busy, action_sm, card, filter_chip, icons, section_title_with_icon,
+    segmented_text_group, segmented_text_item, status_badge, t, text_field, ButtonKind, ValueTone,
 };
 
 pub(super) fn network_section(
@@ -23,7 +23,9 @@ pub(super) fn network_section(
                 card()
                     .p_4()
                     .gap_3p5()
-                    .child(section_header(move || SharedString::from(t("SettingsToolbox"))))
+                    .child(section_title_with_icon(icons::GLOBE, move || {
+                        SharedString::from(t("SettingsToolbox"))
+                    }))
                     .child(
                         text(move || t("SettingsNetAutoDesc"))
                             .text_xs()

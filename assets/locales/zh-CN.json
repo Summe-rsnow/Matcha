@@ -207,5 +207,8 @@
   "CacheApiSummary": "{count} / {limit} 条（{size}）",
   "CacheApiLimitValue": "{value} 条",
   "CacheCoverSummary": "{size} / {limit}（{count} 张）",
-  "CacheContentSummary": "{size} / {limit}（{count} 项）"
+  "CacheContentSummary": "{size} / {limit}（{count} 项）",
+  "SettingsPinnedCovers": "书架封面已固定：{count} 张（{size}），检查追更时会自动刷新",
+  "SettingsLangDesc": "切换界面与系统通知显示语言",
+  "SettingsThemeDesc": "选择浅色、深色或跟随系统外观"
 }

@@ -633,12 +633,13 @@ pub fn save_manga_page_image(page_idx: usize) {
             }
         };
 
-        let ext = downloader::ext_from_bytes(&bytes);
-        let safe_work = downloader::sanitize_name(&work_title);
-        let safe_ch = downloader::sanitize_name(&ch_name);
-        let filename = format!("{safe_work}_{safe_ch}_p{:03}.{ext}", page_idx + 1);
-
         if bento::shell::is_mobile_platform() {
+            let filename = mochi::image_cache::suggested_page_filename(
+                &work_title,
+                &ch_name,
+                page_idx,
+                &bytes,
+            );
             let mut candidates: Vec<PathBuf> = Vec::new();
             #[cfg(target_os = "android")]
             {
@@ -650,50 +651,33 @@ pub fn save_manga_page_image(page_idx: usize) {
             }
             candidates.push(downloader::resolve_download_dir(&cfg).join("saved_images"));
 
-            let mut saved_path: Option<PathBuf> = None;
-            let mut last_err = String::new();
-            for dir in candidates {
-                if std::fs::create_dir_all(&dir).is_ok() {
-                    let dest = dir.join(&filename);
-                    match std::fs::write(&dest, &bytes) {
-                        Ok(()) => {
-                            saved_path = Some(dest);
-                            break;
-                        }
-                        Err(e) => last_err = e.to_string(),
-                    }
-                }
-            }
-            match saved_path {
-                Some(dest) => {
+            match mochi::image_cache::save_page_bytes_to_dirs(&filename, &bytes, &candidates) {
+                Ok(dest) => {
                     let path_s = dest.display().to_string();
                     notices().notify_ok(i18n::tf(loc, "NoticeSavedImage", &[("path", &path_s)]));
                 }
-                None => {
+                Err(last_err) => {
                     notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &last_err)]));
                 }
             }
         } else {
-            let dialog = nsh_core::file_dialog::SaveDialog::new()
-                .file_name(&filename)
-                .filter(nsh_core::file_dialog::FileFilter::new(
-                    "Image",
-                    [ext, "jpg", "png", "webp"],
-                ));
-            match nsh_core::element::pick_save_path(dialog).await {
-                Ok(Some(path)) => match std::fs::write(&path, &bytes) {
-                    Ok(()) => {
-                        let path_s = path.display().to_string();
-                        notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
-                    }
-                    Err(e) => {
-                        let err_s = e.to_string();
-                        notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &err_s)]));
-                    }
-                },
-                Ok(None) => {}
-                Err(e) => {
-                    let err_s = e.to_string();
+            match mochi::image_cache::save_page_bytes_dialog(
+                &work_title,
+                &ch_name,
+                page_idx,
+                &bytes,
+            )
+            .await
+            {
+                Ok(mochi::image_cache::SavePageOutcome::Saved(path)) => {
+                    let path_s = path.display().to_string();
+                    notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
+                }
+                Ok(mochi::image_cache::SavePageOutcome::Cancelled) => {}
+                Err(mochi::image_cache::SavePageError::WriteFailed(err_s)) => {
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &err_s)]));
+                }
+                Err(mochi::image_cache::SavePageError::DialogFailed(err_s)) => {
                     notices().notify_bad(i18n::tf(
                         loc,
                         "NoticeSaveDialogFailed",

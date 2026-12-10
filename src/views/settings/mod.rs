@@ -23,11 +23,6 @@ pub fn settings_screen() -> impl IntoElement {
     let proxy_mode = signal(init.proxy_mode);
     let proxy_host = signal(init.proxy_host);
     let proxy_port = signal(init.proxy_port.to_string());
-    let custom_hex = signal(if init.accent_color.starts_with('#') {
-        init.accent_color
-    } else {
-        String::new()
-    });
     let download_dir = signal(init.download_dir);
     let net_advanced_open = signal(false);
 
@@ -141,7 +136,7 @@ pub fn settings_screen() -> impl IntoElement {
                                     )
                                     .into_element(),
                                     SettingsSection::Appearance => {
-                                        appearance::appearance_section(custom_hex).into_element()
+                                        appearance::appearance_section().into_element()
                                     }
                                 })),
                         ),

@@ -9,14 +9,15 @@ pub use skeletons::*;
 pub use work_card::*;
 
 pub use bento::ui::{
-    action, action_busy, action_disabled, action_sheet, action_sm, action_sm_disabled,
-    action_with_icon, bottom_nav_item, button, card, checkbox, checkbox_labeled, color,
-    confirm_dialog, divider, empty_state, external_link, external_link_button, filter_chip,
-    focus_ring, hint_tooltip, icon_action, icon_action_disabled, icon_action_spinning_with_tip,
-    icon_action_with_tip, meta_row, modal_dialog, mono_font, notice_toast, progress_bar,
-    progress_modal_dialog, radio_option, radio_option_labeled, radius, search_input,
-    search_input_reactive, search_input_with_submit, section_header, segmented_icon,
-    segmented_icon_reactive, segmented_text_group, segmented_text_item, sidebar_nav_item,
+    accent_color_picker, action, action_busy, action_disabled, action_sheet, action_sm,
+    action_sm_disabled, action_with_icon, bottom_nav_item, button, card, checkbox,
+    checkbox_labeled, color, confirm_dialog, divider, empty_state, external_link,
+    external_link_button, filter_chip, focus_ring, hint_tooltip, icon_action,
+    icon_action_disabled, icon_action_spinning_with_tip, icon_action_with_tip, meta_row,
+    modal_dialog, mono_font, notice_toast, progress_bar, progress_modal_dialog, radio_option,
+    radio_option_labeled, radius, search_input, search_input_reactive, search_input_with_submit,
+    section_header, section_title_with_icon, segmented_icon, segmented_icon_reactive,
+    segmented_text_group, segmented_text_item, setting_row, sidebar_nav_item,
     sidebar_nav_item_reactive, slider, status_badge, styled_context_menu, styled_menu,
     styled_menu_item, styled_menu_item_checked, styled_menu_separator, styled_popover, tag_input,
     text_field, textarea, toggle_switch, toggle_switch_labeled, toolbar_separator,
@@ -92,6 +93,13 @@ pub fn content_type_badge_icon_only_sm(ct: ContentType) -> impl IntoElement {
 
 /// Compact icon + text pill badge for headers, details, and list rows.
 pub fn content_type_badge_with_text(ct: ContentType) -> impl IntoElement {
+    content_type_badge_with_text_reactive(move || ct)
+}
+
+/// Reactive icon + text pill badge safe for recycled `virtual_list` cells.
+pub fn content_type_badge_with_text_reactive(
+    ct: impl Fn() -> ContentType + Copy + 'static,
+) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -100,12 +108,15 @@ pub fn content_type_badge_with_text(ct: ContentType) -> impl IntoElement {
         .py_0p5()
         .rounded_full()
         .bg(move || theme().accent)
-        .child(icons::svg_icon(content_type_icon(ct), 12.0, move || {
-            theme().accent_foreground
+        .child(dynamic(move || {
+            icons::svg_icon(content_type_icon(ct()), 12.0, move || {
+                theme().accent_foreground
+            })
+            .into_element()
         }))
         .child(
             text(move || {
-                if ct == ContentType::Novel {
+                if ct() == ContentType::Novel {
                     t("TypeNovel")
                 } else {
                     t("TypeManga")
@@ -115,6 +126,35 @@ pub fn content_type_badge_with_text(ct: ContentType) -> impl IntoElement {
             .font_weight(FontWeight::MEDIUM)
             .text_color(move || theme().accent_foreground),
         )
+}
+
+/// Reactive icon-only badge safe for recycled `virtual_list` cells.
+pub fn content_type_badge_icon_only_reactive(
+    ct: impl Fn() -> ContentType + Copy + 'static,
+) -> impl IntoElement {
+    let tip = move || {
+        SharedString::from(if ct() == ContentType::Novel {
+            t("TypeNovel")
+        } else {
+            t("TypeManga")
+        })
+    };
+    view()
+        .w(px(22.0))
+        .h(px(22.0))
+        .rounded(px(6.0))
+        .items_center()
+        .justify_center()
+        .bg(move || color("reader-overlay"))
+        .border_1()
+        .border_color(move || color("reader-overlay-border"))
+        .tooltip(hint_tooltip(tip))
+        .child(dynamic(move || {
+            icons::svg_icon(content_type_icon(ct()), 12.0, move || {
+                color("reader-overlay-foreground")
+            })
+            .into_element()
+        }))
 }
 
 /// Formats an RFC3339 or ISO date string into a compact local `YYYY-MM-DD HH:MM` label.
@@ -155,46 +195,60 @@ pub fn remote_cover_image(url: String, fit: ResizeMode) -> impl IntoElement {
     if !url.is_empty() {
         store::request_image(&url);
     }
-    let u = url;
+    remote_cover_image_reactive(move || url.clone(), fit)
+}
+
+/// Reactive cover image safe for recycled `virtual_list` cells: subscribes to both
+/// `url()` and the per-URL image state without creating per-row local signals.
+pub fn remote_cover_image_reactive(
+    url: impl Fn() -> String + 'static,
+    fit: ResizeMode,
+) -> impl IntoElement {
     view()
         .w_full()
         .h_full()
         .bg(move || theme().muted)
-        .child(dynamic(move || match store::image_state_for(&u) {
-            store::ImageLoadState::Ready(src) => image(src)
-                .w_full()
-                .h_full()
-                .object_fit(fit)
-                .into_element(),
-            store::ImageLoadState::Loading => view()
-                .w_full()
-                .h_full()
-                .items_center()
-                .justify_center()
-                .bg(move || theme().muted)
-                .child(
-                    view()
-                        .w(px(28.0))
-                        .h(px(28.0))
-                        .rounded_full()
-                        .bg(move || theme().border.opacity(0.45))
-                        .items_center()
-                        .justify_center()
-                        .child(icons::svg_icon(icons::IMAGE, 14.0, move || {
-                            theme().muted_foreground.opacity(0.6)
-                        })),
-                )
-                .into_element(),
-            store::ImageLoadState::Failed => view()
-                .w_full()
-                .h_full()
-                .items_center()
-                .justify_center()
-                .bg(move || theme().muted)
-                .child(icons::svg_icon(icons::BOOK_OPEN, 22.0, move || {
-                    theme().muted_foreground.opacity(0.7)
-                }))
-                .into_element(),
+        .child(dynamic(move || {
+            let u = url();
+            if !u.is_empty() {
+                untracked(|| store::request_image(&u));
+            }
+            match store::image_state_for(&u) {
+                store::ImageLoadState::Ready(src) => image(src)
+                    .w_full()
+                    .h_full()
+                    .object_fit(fit)
+                    .into_element(),
+                store::ImageLoadState::Loading => view()
+                    .w_full()
+                    .h_full()
+                    .items_center()
+                    .justify_center()
+                    .bg(move || theme().muted)
+                    .child(
+                        view()
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded_full()
+                            .bg(move || theme().border.opacity(0.45))
+                            .items_center()
+                            .justify_center()
+                            .child(icons::svg_icon(icons::IMAGE, 14.0, move || {
+                                theme().muted_foreground.opacity(0.6)
+                            })),
+                    )
+                    .into_element(),
+                store::ImageLoadState::Failed => view()
+                    .w_full()
+                    .h_full()
+                    .items_center()
+                    .justify_center()
+                    .bg(move || theme().muted)
+                    .child(icons::svg_icon(icons::BOOK_OPEN, 22.0, move || {
+                        theme().muted_foreground.opacity(0.7)
+                    }))
+                    .into_element(),
+            }
         }))
 }
 

@@ -26,16 +26,16 @@ use detail::render_work_download_detail;
 use grouping::{compute_offline_download_bytes, group_downloads, matches_filter};
 use list::render_grouped_work_list;
 
-pub(super) fn select_check_badge(checked: bool) -> impl IntoElement {
+pub(super) fn select_check_badge(checked: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     view()
         .w(px(20.0))
         .h(px(20.0))
         .flex_shrink_0()
         .rounded(px(5.0))
         .border_1()
-        .border_color(move || if checked { theme().primary } else { theme().input })
+        .border_color(move || if checked() { theme().primary } else { theme().input })
         .bg(move || {
-            if checked {
+            if checked() {
                 theme().primary
             } else {
                 theme().background
@@ -43,7 +43,7 @@ pub(super) fn select_check_badge(checked: bool) -> impl IntoElement {
         })
         .items_center()
         .justify_center()
-        .child(when(move || checked, || {
+        .child(when(checked, || {
             text("✓")
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
@@ -596,29 +596,24 @@ pub fn downloads_screen() -> impl IntoElement {
                     }
                 })
                 .child(dynamic(move || {
-                    let f = store::download_filter();
-                    let managing = manage_mode.get();
-                    let cur_sel = selected_keys.get();
                     if let Some((sel_ct, sel_pw)) = selected_work.get() {
                         render_work_download_detail(
                             sel_ct,
-                            &sel_pw,
-                            f,
+                            sel_pw,
                             pad,
                             is_mobile,
-                            managing,
-                            &cur_sel,
+                            manage_mode,
                             selected_keys,
                         )
+                        .into_element()
                     } else {
                         render_grouped_work_list(
-                            f,
                             pad,
                             selected_work,
-                            managing,
-                            &cur_sel,
+                            manage_mode,
                             selected_keys,
                         )
+                        .into_element()
                     }
                 })),
         )

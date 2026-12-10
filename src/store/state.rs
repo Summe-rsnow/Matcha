@@ -7,7 +7,6 @@ use std::sync::{Arc, LazyLock};
 
 use bento::shell::NoticeCenter;
 use bento::ui::ActionSheetItem;
-use bento::updater::UpdateStatus;
 use bento::{set_bento_locale, BentoLocale};
 use nsh_core::prelude::*;
 use parking_lot::Mutex;
@@ -150,8 +149,6 @@ pub(super) struct SettingsState(pub(super) AppSettings);
 pub(super) struct LocaleState(pub(super) Locale);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct AboutOpenState(pub(super) bool);
-#[derive(Default, Clone, PartialEq)]
-pub(super) struct UpdateState(pub(super) UpdateStatus);
 
 /// Individual Discover block load state for progressive concurrent rendering.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -462,15 +459,16 @@ pub(super) static DOWNLOAD_PAUSED: AtomicBool = AtomicBool::new(false);
 pub(super) static DOWNLOAD_CANCEL_FLAGS: LazyLock<Mutex<HashMap<String, DownloadTaskControl>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(super) fn root_owner() -> Owner {
-    global::<RootOwnerState>()
-        .get_untracked()
-        .0
-        .expect("Matcha store not initialized")
+pub(super) fn root_owner() -> Option<Owner> {
+    global::<RootOwnerState>().get_untracked().0
 }
 
 pub(super) fn spawn_root<T: 'static>(fut: impl std::future::Future<Output = T> + 'static) {
-    let _ = root_owner().run(|| spawn(fut));
+    if let Some(owner) = root_owner() {
+        let _ = owner.run(|| spawn(fut));
+    } else {
+        log::warn!("spawn_root called before Matcha store root owner initialized");
+    }
 }
 
 static PROCESS_DEFAULT_DB: LazyLock<Mutex<Option<Arc<Mutex<Database>>>>> =

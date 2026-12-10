@@ -8,8 +8,8 @@ use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_app_matcha::db::{
     self,
     models::{
-        ChapterItem, ContentType, DownloadStatus, DownloadTask, HistoryItem, ReadingMode,
-        WorkSummary,
+        BookshelfItem, ChapterItem, ContentType, DownloadStatus, DownloadTask, HistoryItem,
+        ReadingMode, WorkSummary,
     },
     operations,
 };
@@ -176,8 +176,11 @@ fn desktop_bookshelf_default_sidebar_and_segmented_settings() {
 
     app.press("外观与通用").expect("switch to Appearance tab");
     assert!(app.screen().shows("界面与语言"));
+    assert!(app.screen().shows("樱花粉"));
+    app.press("樱花粉").expect("select Sakura accent preset");
 
     app.press("English").expect("switch to English");
+    assert!(app.screen().shows("Sakura"));
     assert!(app.screen().shows("Storage & Cache"));
     app.press("Network").expect("switch back to Network in English");
     assert!(app.screen().shows("Network Toolbox"));
@@ -668,6 +671,147 @@ fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export(
     app.press("完成").expect("exit batch manage mode");
     app.press("渐进测试漫画").expect("drill into downloaded work");
     assert!(app.screen().shows("保存到本地"));
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+}
+
+#[test]
+fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-virtual-test.redb");
+
+    {
+        let database = db::open_at(&db_path).expect("open virtual test db");
+        for i in 1..=30 {
+            operations::upsert_bookshelf(
+                &database,
+                &BookshelfItem {
+                    content_type: ContentType::Manga,
+                    path_word: format!("manga-{i:02}"),
+                    title: format!("书架漫画 {i:02}"),
+                    cover: String::new(),
+                    authors: vec![format!("漫画作者 {i:02}")],
+                    status_display: "连载中".to_owned(),
+                    last_known_chapter_id: Some(format!("ch-{i:02}")),
+                    last_known_chapter_name: Some(format!("第 {i:02} 话")),
+                    has_update: i == 1,
+                    added_at: format!("2026-12-09T00:{:02}:00Z", i % 60),
+                },
+            )
+            .expect("seed shelf manga");
+        }
+        for i in 1..=25 {
+            operations::upsert_bookshelf(
+                &database,
+                &BookshelfItem {
+                    content_type: ContentType::Novel,
+                    path_word: format!("novel-{i:02}"),
+                    title: format!("书架轻小说 {i:02}"),
+                    cover: String::new(),
+                    authors: vec![format!("小说作者 {i:02}")],
+                    status_display: "已完结".to_owned(),
+                    last_known_chapter_id: Some(format!("vol-{i:02}")),
+                    last_known_chapter_name: Some(format!("第 {i:02} 卷")),
+                    has_update: false,
+                    added_at: format!("2026-12-08T00:{:02}:00Z", i % 60),
+                },
+            )
+            .expect("seed shelf novel");
+        }
+
+        for (pw, title, ct, count) in [
+            ("dl-work-a", "测试下载漫画 A", ContentType::Manga, 25usize),
+            ("dl-work-b", "测试下载轻小说 B", ContentType::Novel, 20usize),
+            ("dl-work-c", "测试下载漫画 C", ContentType::Manga, 15usize),
+        ] {
+            for i in 1..=count {
+                let cid = format!("ch-{i:02}");
+                let status = if i % 5 == 0 {
+                    DownloadStatus::Failed
+                } else {
+                    DownloadStatus::Completed
+                };
+                operations::upsert_download(
+                    &database,
+                    &DownloadTask {
+                        id: DownloadTask::task_key(ct, pw, &cid),
+                        content_type: ct,
+                        path_word: pw.to_owned(),
+                        work_title: title.to_owned(),
+                        work_cover: String::new(),
+                        chapter_id: cid,
+                        chapter_name: format!("第 {i:02} 话"),
+                        status,
+                        progress: if status == DownloadStatus::Completed { 10 } else { 0 },
+                        total: 10,
+                        local_dir: dir.path().to_string_lossy().into_owned(),
+                        local_files: Vec::new(),
+                        novel_blocks_path: None,
+                        total_bytes: if status == DownloadStatus::Completed { 2048 } else { 0 },
+                        error: (status == DownloadStatus::Failed).then(|| "模拟下载失败".to_owned()),
+                        created_at: format!("2026-12-09T00:{i:02}:00Z"),
+                        updated_at: format!("2026-12-09T00:{i:02}:00Z"),
+                    },
+                )
+                .expect("seed download task");
+            }
+        }
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = false;
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1120.0), Points(960.0));
+    cfg.environment.os = Os::Windows;
+    cfg.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(cfg).expect("start virtualized harness");
+    app.wait_for("本地书架").expect("bookshelf ready");
+
+    // 1. Virtualized Bookshelf Grid renders seeded items & supports filtering + Grid/List toggling.
+    assert!(app.screen().shows("书架漫画 01"));
+    assert!(app.screen().shows("有更新"));
+
+    app.press("轻小说").expect("filter bookshelf to Novel");
+    assert!(app.screen().shows("书架轻小说 25"));
+    assert!(!app.screen().shows("书架漫画 01"));
+
+    app.press("漫画").expect("filter bookshelf to Manga");
+    assert!(app.screen().shows("书架漫画 01"));
+    assert!(!app.screen().shows("书架轻小说 01"));
+
+    app.press("全部").expect("reset bookshelf filter to All");
+    app.press("id:global-view-mode-toggle")
+        .expect("switch bookshelf to virtualized List mode");
+    assert!(app.screen().shows("书架漫画 01"));
+    assert!(app.screen().shows("开始阅读"));
+
+    app.press("id:global-view-mode-toggle")
+        .expect("switch bookshelf back to Grid mode");
+    assert!(app.screen().shows("书架漫画 01"));
+
+    // 2. Virtualized Downloads grouped list & per-work chapter detail list.
+    app.press("label:下载").expect("open Downloads");
+    assert!(app.screen().shows("测试下载漫画 A"));
+    assert!(app.screen().shows("测试下载轻小说 B"));
+
+    app.press("批量管理").expect("enter Downloads manage mode");
+    app.press("全选").expect("select all visible download groups");
+    assert!(app.screen().shows("3"));
+    app.press("取消全选").expect("clear selection");
+    app.press("完成").expect("exit manage mode");
+
+    app.press("测试下载漫画 A").expect("open work download detail");
+    assert!(app.screen().shows("第 01 话 · 10/10"));
+    assert!(app.screen().shows("离线阅读"));
+
+    app.press("失败/已取消").expect("filter detail tasks to Failed");
+    assert!(app.screen().shows("第 05 话 · 0/10"));
+    assert!(app.screen().shows("模拟下载失败"));
+    assert!(!app.screen().shows("第 01 话 · 10/10"));
 
     drop(app);
     drop(dir);

@@ -41,7 +41,7 @@ pub enum WorkViewMode {
     List,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum ProxyMode {
     #[default]
     None,

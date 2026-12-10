@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -98,27 +98,82 @@ fn ordered_candidates(primary: &str, presets: &[&str]) -> Vec<String> {
     healthy
 }
 
-fn build_agent(settings: &AppSettings, timeout_secs: u64) -> ureq::Agent {
-    let connect_secs = timeout_secs.clamp(5, 15);
-    let recv_resp_secs = timeout_secs.max(20);
-    let recv_body_secs = timeout_secs.max(45);
+const MAX_CACHED_AGENTS: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct AgentCacheKey {
+    proxy_mode: ProxyMode,
+    proxy_host: String,
+    proxy_port: u16,
+    timeout_secs: u64,
+}
+
+impl AgentCacheKey {
+    fn from_settings(settings: &AppSettings, timeout_secs: u64) -> Self {
+        let host = settings.proxy_host.trim();
+        if settings.proxy_mode == ProxyMode::None || host.is_empty() {
+            Self {
+                proxy_mode: ProxyMode::None,
+                proxy_host: String::new(),
+                proxy_port: 0,
+                timeout_secs,
+            }
+        } else {
+            Self {
+                proxy_mode: settings.proxy_mode,
+                proxy_host: host.to_owned(),
+                proxy_port: settings.proxy_port,
+                timeout_secs,
+            }
+        }
+    }
+}
+
+static AGENT_POOL: LazyLock<Mutex<HashMap<AgentCacheKey, Arc<ureq::Agent>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn build_agent_uncached(key: &AgentCacheKey) -> ureq::Agent {
+    let connect_secs = key.timeout_secs.clamp(5, 15);
+    let recv_resp_secs = key.timeout_secs.max(20);
+    let recv_body_secs = key.timeout_secs.max(45);
     let mut cfg = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(connect_secs)))
         .timeout_recv_response(Some(Duration::from_secs(recv_resp_secs)))
         .timeout_recv_body(Some(Duration::from_secs(recv_body_secs)))
         .http_status_as_error(false);
-    if settings.proxy_mode != ProxyMode::None && !settings.proxy_host.trim().is_empty() {
-        let scheme = match settings.proxy_mode {
+    if key.proxy_mode != ProxyMode::None && !key.proxy_host.is_empty() {
+        let scheme = match key.proxy_mode {
             ProxyMode::Http => "http",
             ProxyMode::Socks5 => "socks5",
             ProxyMode::None => "",
         };
-        let uri = format!("{scheme}://{}:{}", settings.proxy_host.trim(), settings.proxy_port);
+        let uri = format!("{scheme}://{}:{}", key.proxy_host, key.proxy_port);
         if let Ok(proxy) = ureq::Proxy::new(&uri) {
             cfg = cfg.proxy(Some(proxy));
         }
     }
     cfg.build().into()
+}
+
+fn get_or_build_agent_arc(settings: &AppSettings, timeout_secs: u64) -> Arc<ureq::Agent> {
+    let key = AgentCacheKey::from_settings(settings, timeout_secs);
+    if let Some(existing) = AGENT_POOL.lock().get(&key).cloned() {
+        return existing;
+    }
+    let built = Arc::new(build_agent_uncached(&key));
+    let mut pool = AGENT_POOL.lock();
+    if let Some(existing) = pool.get(&key).cloned() {
+        return existing;
+    }
+    if pool.len() >= MAX_CACHED_AGENTS {
+        pool.clear();
+    }
+    pool.insert(key, Arc::clone(&built));
+    built
+}
+
+fn get_agent(settings: &AppSettings, timeout_secs: u64) -> ureq::Agent {
+    (*get_or_build_agent_arc(settings, timeout_secs)).clone()
 }
 
 fn utc8_date_string() -> String {
@@ -180,7 +235,7 @@ pub(super) fn hot_get(
     path: &str,
     params: &[(&str, &str)],
 ) -> Result<Value, String> {
-    let agent = build_agent(settings, 12);
+    let agent = get_agent(settings, 12);
     let candidates = ordered_candidates(HOT_MANGA_HOSTS[0], HOT_MANGA_HOSTS);
     let mut last_err = String::from("所有热漫镜像节点不可达");
     for host in candidates.into_iter().take(3) {
@@ -229,7 +284,7 @@ pub(super) fn api_get(
     path: &str,
     params: &[(&str, &str)],
 ) -> Result<Value, String> {
-    let agent = build_agent(settings, 15);
+    let agent = get_agent(settings, 15);
     let candidates = ordered_candidates(&settings.api_host, PRESET_API_HOSTS);
     let dt = utc8_date_string();
     let region = settings.cdn_region.to_string();
@@ -289,7 +344,7 @@ pub(super) fn api_get(
 }
 
 pub fn fetch_bytes(settings: &AppSettings, url: &str) -> Result<Vec<u8>, String> {
-    let agent = build_agent(settings, 25);
+    let agent = get_agent(settings, 25);
     let ua = format!("COPY/{DEFAULT_APP_VERSION}");
     let mut resp = agent
         .get(url)
@@ -310,7 +365,7 @@ pub fn fetch_bytes(settings: &AppSettings, url: &str) -> Result<Vec<u8>, String>
 }
 
 pub(super) fn fetch_web_html(settings: &AppSettings, path: &str) -> Result<String, String> {
-    let agent = build_agent(settings, 15);
+    let agent = get_agent(settings, 15);
     let candidates = ordered_candidates(&settings.web_host, PRESET_WEB_HOSTS);
     for host in candidates {
         let url = format!("https://{host}{path}");
@@ -334,7 +389,7 @@ pub(super) fn fetch_web_html(settings: &AppSettings, path: &str) -> Result<Strin
 
 /// Tests latency of HOT manga mirrors and official API hosts concurrently for the Network Toolbox.
 pub fn test_all_nodes(settings: &AppSettings) -> Vec<NodeSpeedResult> {
-    let agent = build_agent(settings, 6);
+    let agent = get_agent(settings, 6);
     let mut targets: Vec<(&'static str, String, &'static str)> = Vec::new();
     for &h in HOT_MANGA_HOSTS {
         targets.push(("HOT 镜像", h.to_owned(), "/api/v3/comics?free_type=1&limit=1&offset=0"));
@@ -399,4 +454,51 @@ pub fn test_all_nodes(settings: &AppSettings) -> Vec<NodeSpeedResult> {
         .collect();
     results.sort_by_key(|r| r.latency_ms.unwrap_or(u64::MAX));
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_pool_reuses_by_normalized_proxy_and_timeout_with_bound() {
+        let mut s1 = AppSettings::default();
+        s1.proxy_mode = ProxyMode::None;
+        s1.proxy_host = "ignored.example".to_owned();
+        s1.proxy_port = 1080;
+
+        let mut s2 = AppSettings::default();
+        s2.proxy_mode = ProxyMode::None;
+        s2.proxy_host = String::new();
+        s2.proxy_port = 7890;
+
+        let a1 = get_or_build_agent_arc(&s1, 15);
+        let a2 = get_or_build_agent_arc(&s2, 15);
+        assert!(Arc::ptr_eq(&a1, &a2), "direct mode should normalize proxy fields");
+
+        let a_other_timeout = get_or_build_agent_arc(&s1, 25);
+        assert!(!Arc::ptr_eq(&a1, &a_other_timeout));
+
+        let mut s_http = AppSettings::default();
+        s_http.proxy_mode = ProxyMode::Http;
+        s_http.proxy_host = " 127.0.0.1 ".to_owned();
+        s_http.proxy_port = 7890;
+
+        let mut s_http_trimmed = s_http.clone();
+        s_http_trimmed.proxy_host = "127.0.0.1".to_owned();
+
+        let p1 = get_or_build_agent_arc(&s_http, 15);
+        let p2 = get_or_build_agent_arc(&s_http_trimmed, 15);
+        assert!(Arc::ptr_eq(&p1, &p2), "trimmed proxy host should share pooled agent");
+        assert!(!Arc::ptr_eq(&a1, &p1));
+
+        for idx in 0..=MAX_CACHED_AGENTS + 4 {
+            let mut s = AppSettings::default();
+            s.proxy_mode = ProxyMode::Socks5;
+            s.proxy_host = format!("127.0.0.{}", (idx % 200) + 1);
+            s.proxy_port = 10000 + idx as u16;
+            let _ = get_or_build_agent_arc(&s, 15);
+        }
+        assert!(AGENT_POOL.lock().len() <= MAX_CACHED_AGENTS);
+    }
 }

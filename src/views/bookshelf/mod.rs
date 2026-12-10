@@ -1,0 +1,203 @@
+//! Local Bookshelf screen with Comic/Novel filter, update checker,
+//! virtualized grid/list rendering (`virtual_list`), and platform-tuned quick actions.
+
+mod banner;
+mod cards;
+mod sheets;
+
+use nsh_base::theme;
+use nsh_core::prelude::*;
+
+use crate::db::models::{ContentType, WorkViewMode};
+use crate::store::{self, Route, ShelfFilter};
+use crate::ui::{
+    action, action_busy, empty_state, filter_chip, grid_gap, metrics, page_horizontal_padding,
+    screen_toolbar, status_badge, t, work_scroll_container, ButtonKind, ValueTone,
+};
+
+use banner::last_read_banner;
+use cards::{shelf_virtual_grid, shelf_virtual_list};
+
+fn bookshelf_empty() -> impl IntoElement {
+    view()
+        .py_12()
+        .items_center()
+        .gap_4()
+        .child(empty_state(
+            move || SharedString::from(t("BookshelfEmpty")),
+            move || SharedString::from(t("BookshelfEmptyDesc")),
+        ))
+        .child(action(
+            ButtonKind::Primary,
+            move || SharedString::from(t("BookshelfExploreCta")),
+            || store::navigate(Route::Discover),
+        ))
+}
+
+pub fn bookshelf_screen() -> impl IntoElement {
+    let m = metrics();
+    let is_mobile = m.is_mobile;
+    let card_w = signal(if is_mobile { 112.0_f32 } else { 168.0_f32 });
+    let container_w = signal(if is_mobile { 360.0_f32 } else { 900.0_f32 });
+    let (pad_l, pad_r) = page_horizontal_padding();
+
+    let shelf_items = computed(move || {
+        let f = store::shelf_filter();
+        store::bookshelf()
+            .into_iter()
+            .filter(|x| match f {
+                ShelfFilter::All => true,
+                ShelfFilter::Manga => x.content_type == ContentType::Manga,
+                ShelfFilter::Novel => x.content_type == ContentType::Novel,
+            })
+            .collect::<Vec<_>>()
+    });
+
+    let cols = computed(move || {
+        let w = container_w.get();
+        let gap = grid_gap();
+        let compact = is_mobile || w < 540.0;
+        if compact {
+            ((w + gap) / (112.0 + gap)).floor().max(3.0) as u32
+        } else {
+            ((w + gap) / (168.0 + gap)).floor().max(2.0) as u32
+        }
+    });
+
+    let check_updates_btn = || {
+        action_busy(
+            ButtonKind::Primary,
+            move || {
+                SharedString::from(if store::bookshelf_checking() {
+                    t("BookshelfChecking")
+                } else {
+                    t("BookshelfCheckUpdates")
+                })
+            },
+            store::bookshelf_checking,
+            store::check_bookshelf_updates,
+        )
+    };
+
+    let mut page = view()
+        .flex_1()
+        .h_full()
+        .pt(px(if is_mobile { 10.0 } else { m.page_padding }))
+        .gap_3();
+
+    if !is_mobile {
+        page = page.child(screen_toolbar(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text(move || t("BookshelfTitle"))
+                        .role(AccessibilityRole::Header)
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(when(
+                    || store::bookshelf_update_count() > 0,
+                    || {
+                        status_badge(
+                            || {
+                                SharedString::from(format!(
+                                    "{} {}",
+                                    store::bookshelf_update_count(),
+                                    t("BadgeNew")
+                                ))
+                            },
+                            ValueTone::Bad,
+                        )
+                    },
+                )),
+            check_updates_btn(),
+            true,
+        ));
+    }
+
+    page.child(
+        view()
+            .pl(px(pad_l))
+            .pr(px(pad_r))
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_1p5()
+                    .child(filter_chip(
+                        || store::shelf_filter() == ShelfFilter::All,
+                        move || SharedString::from(t("BookshelfAll")),
+                        || store::set_shelf_filter(ShelfFilter::All),
+                    ))
+                    .child(filter_chip(
+                        || store::shelf_filter() == ShelfFilter::Manga,
+                        move || SharedString::from(t("TypeManga")),
+                        || store::set_shelf_filter(ShelfFilter::Manga),
+                    ))
+                    .child(filter_chip(
+                        || store::shelf_filter() == ShelfFilter::Novel,
+                        move || SharedString::from(t("TypeNovel")),
+                        || store::set_shelf_filter(ShelfFilter::Novel),
+                    )),
+            )
+            .child(when(
+                move || is_mobile,
+                move || {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .child(when(
+                            || store::bookshelf_update_count() > 0,
+                            || {
+                                status_badge(
+                                    || {
+                                        SharedString::from(format!(
+                                            "{} {}",
+                                            store::bookshelf_update_count(),
+                                            t("BadgeNew")
+                                        ))
+                                    },
+                                    ValueTone::Bad,
+                                )
+                            },
+                        ))
+                        .child(check_updates_btn())
+                },
+            )),
+    )
+    .child(work_scroll_container(
+        "bookshelf",
+        card_w,
+        Some(container_w),
+        view()
+            .w_full()
+            .gap_3()
+            .child(last_read_banner(is_mobile))
+            .child(
+                when(move || shelf_items.with(Vec::is_empty), bookshelf_empty).otherwise(
+                    move || {
+                        dynamic(move || {
+                            let is_list = store::work_view_mode() == WorkViewMode::List;
+                            let c = if is_list { 1 } else { cols.get() };
+                            untracked(move || {
+                                if is_list {
+                                    shelf_virtual_list(shelf_items, is_mobile).into_element()
+                                } else {
+                                    shelf_virtual_grid(shelf_items, card_w, c, is_mobile)
+                                        .into_element()
+                                }
+                            })
+                        })
+                    },
+                ),
+            ),
+    ))
+}

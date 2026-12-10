@@ -207,5 +207,8 @@
   "CacheApiSummary": "{count} / {limit} items ({size})",
   "CacheApiLimitValue": "{value}",
   "CacheCoverSummary": "{size} / {limit} ({count} images)",
-  "CacheContentSummary": "{size} / {limit} ({count} items)"
+  "CacheContentSummary": "{size} / {limit} ({count} items)",
+  "SettingsPinnedCovers": "Pinned bookshelf covers: {count} ({size}), refreshed automatically when checking updates",
+  "SettingsLangDesc": "Choose the interface and notification language",
+  "SettingsThemeDesc": "Choose light, dark, or follow system appearance"
 }

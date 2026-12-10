@@ -93,22 +93,7 @@ pub fn resolve_download_dir(settings: &AppSettings) -> PathBuf {
     }
 }
 
-pub fn sanitize_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            c if c.is_control() => '_',
-            other => other,
-        })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.').trim();
-    if trimmed.is_empty() {
-        "untitled".to_owned()
-    } else {
-        trimmed.chars().take(96).collect()
-    }
-}
+use bento::sanitize_filename_segment;
 
 pub fn ensure_work_cover(settings: &AppSettings, work_dir: &Path, cover_url: &str) {
     if cover_url.trim().is_empty() {
@@ -133,8 +118,8 @@ pub fn prepare_manga_chapter_dir(
     chapter_name: &str,
 ) -> Result<PathBuf, String> {
     let root = resolve_download_dir(settings);
-    let work_dir = root.join(sanitize_name(work_title));
-    let chapter_dir = work_dir.join(sanitize_name(chapter_name));
+    let work_dir = root.join(sanitize_filename_segment(work_title));
+    let chapter_dir = work_dir.join(sanitize_filename_segment(chapter_name));
     std::fs::create_dir_all(&chapter_dir)
         .map_err(|e| format!("Failed to create chapter dir: {e}"))?;
     ensure_work_cover(settings, &work_dir, work_cover);
@@ -255,7 +240,7 @@ pub fn prepare_novel_work_dir(
     work_cover: &str,
 ) -> Result<PathBuf, String> {
     let root = resolve_download_dir(settings);
-    let work_dir = root.join(sanitize_name(work_title));
+    let work_dir = root.join(sanitize_filename_segment(work_title));
     std::fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create work dir: {e}"))?;
     ensure_work_cover(settings, &work_dir, work_cover);
     Ok(work_dir)
@@ -268,7 +253,7 @@ pub fn download_novel_illustration(
     illus_num: usize,
     url: &str,
 ) -> Result<String, String> {
-    let vol_safe = sanitize_name(volume_name);
+    let vol_safe = sanitize_filename_segment(volume_name);
     let assets_dir = work_dir.join(format!("{vol_safe}_assets"));
     std::fs::create_dir_all(&assets_dir)
         .map_err(|e| format!("Failed to create assets dir: {e}"))?;
@@ -285,7 +270,7 @@ pub fn save_novel_volume_files(
     volume_name: &str,
     local_blocks: &[NovelBlock],
 ) -> Result<(String, String), String> {
-    let vol_safe = sanitize_name(volume_name);
+    let vol_safe = sanitize_filename_segment(volume_name);
     let mut txt_out = String::new();
     for block in local_blocks {
         match block {
@@ -326,8 +311,8 @@ pub fn download_manga_chapter(
         return Err("Cancelled".to_owned());
     }
     let root = resolve_download_dir(settings);
-    let work_dir = root.join(sanitize_name(work_title));
-    let chapter_dir = work_dir.join(sanitize_name(chapter_name));
+    let work_dir = root.join(sanitize_filename_segment(work_title));
+    let chapter_dir = work_dir.join(sanitize_filename_segment(chapter_name));
     std::fs::create_dir_all(&chapter_dir)
         .map_err(|e| format!("Failed to create chapter dir: {e}"))?;
 
@@ -373,7 +358,7 @@ pub fn download_novel_volume(
         return Err("Cancelled".to_owned());
     }
     let root = resolve_download_dir(settings);
-    let work_dir = root.join(sanitize_name(work_title));
+    let work_dir = root.join(sanitize_filename_segment(work_title));
     std::fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create work dir: {e}"))?;
 
     ensure_work_cover(settings, &work_dir, work_cover);
@@ -386,7 +371,7 @@ pub fn download_novel_volume(
     let total = illus_count + 1;
     on_progress(0, total);
 
-    let vol_safe = sanitize_name(volume_name);
+    let vol_safe = sanitize_filename_segment(volume_name);
     let assets_dir = work_dir.join(format!("{vol_safe}_assets"));
     let mut txt_out = String::new();
     let mut local_blocks = Vec::with_capacity(blocks.len());
@@ -519,7 +504,7 @@ pub fn export_tasks_to_dir(
         if task.status != DownloadStatus::Completed {
             continue;
         }
-        let work_dest = dest_root.join(sanitize_name(&task.work_title));
+        let work_dest = dest_root.join(sanitize_filename_segment(&task.work_title));
         std::fs::create_dir_all(&work_dest)
             .map_err(|e| format!("无法创建作品导出目录 {}: {e}", work_dest.display()))?;
 
@@ -530,7 +515,7 @@ pub fn export_tasks_to_dir(
                 {
                     exported_files += copy_work_cover_if_present(src_work_dir, &work_dest);
                 }
-                let chapter_dest = work_dest.join(sanitize_name(&task.chapter_name));
+                let chapter_dest = work_dest.join(sanitize_filename_segment(&task.chapter_name));
                 std::fs::create_dir_all(&chapter_dest).map_err(|e| {
                     format!("无法创建章节导出目录 {}: {e}", chapter_dest.display())
                 })?;
@@ -649,8 +634,9 @@ mod tests {
 
     #[test]
     fn sanitize_strips_illegal_path_chars() {
-        assert_eq!(sanitize_name("第1话: 测试/标题?*"), "第1话_ 测试_标题__");
-        assert_eq!(sanitize_name("   ...   "), "untitled");
+        assert_eq!(sanitize_filename_segment("第1话: 测试/标题?*"), "第1话_ 测试_标题__");
+        assert_eq!(sanitize_filename_segment("   ...   "), "untitled");
+        assert_eq!(sanitize_filename_segment("CON"), "_CON");
     }
 
     #[test]

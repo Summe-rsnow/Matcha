@@ -8,11 +8,10 @@ use crate::cache::policy::{
     API_LIMIT_MAX, API_LIMIT_MIN, API_LIMIT_STEP, CONTENT_MB_MAX, CONTENT_MB_MIN, CONTENT_MB_STEP,
     COVER_MB_MAX, COVER_MB_MIN, COVER_MB_STEP,
 };
-use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
-    action, action_busy, action_sm, card, divider, section_header, slider, t, text_field,
-    toggle_switch, ButtonKind,
+    action, action_busy, action_sm, card, divider, icons, section_title_with_icon, setting_row,
+    slider, t, text_field, toggle_switch, ButtonKind,
 };
 
 fn format_mb_limit(mb: u64) -> String {
@@ -178,36 +177,19 @@ pub(super) fn storage_section(
                 card()
                     .p_4()
                     .gap_3p5()
-                    .child(section_header(move || SharedString::from(t("DownloadsTitle"))))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .gap_0p5()
-                                    .child(
-                                        text(move || t("SettingsDownloadNotify"))
-                                            .text_sm()
-                                            .text_color(move || theme().foreground),
-                                    )
-                                    .child(
-                                        text(move || t("SettingsDownloadNotifyDesc"))
-                                            .text_xs()
-                                            .text_color(move || theme().muted_foreground),
-                                    ),
-                            )
-                            .child(view().flex_shrink_0().child(toggle_switch(
-                                || store::settings().download_notifications,
-                                "Download notifications",
-                                None,
-                                store::set_download_notifications,
-                            ))),
-                    )
+                    .child(section_title_with_icon(icons::DOWNLOAD, move || {
+                        SharedString::from(t("DownloadsTitle"))
+                    }))
+                    .child(setting_row(
+                        move || SharedString::from(t("SettingsDownloadNotify")),
+                        move || SharedString::from(t("SettingsDownloadNotifyDesc")),
+                        toggle_switch(
+                            || store::settings().download_notifications,
+                            "Download notifications",
+                            None,
+                            store::set_download_notifications,
+                        ),
+                    ))
                     .child(
                         view()
                             .flex_row()
@@ -310,7 +292,9 @@ pub(super) fn storage_section(
                     card()
                         .p_4()
                         .gap_3()
-                        .child(section_header(move || SharedString::from(t("SettingsDownload"))))
+                        .child(section_title_with_icon(icons::FOLDER, move || {
+                            SharedString::from(t("SettingsDownload"))
+                        }))
                         .child(
                             text(move || {
                                 format!("{}: {}", t("SettingsDownloadEffective"), store::download_dir_display())
@@ -354,7 +338,9 @@ pub(super) fn storage_section(
                 card()
                     .p_4()
                     .gap_3()
-                    .child(section_header(move || SharedString::from(t("SettingsCache"))))
+                    .child(section_title_with_icon(icons::DATABASE, move || {
+                        SharedString::from(t("SettingsCache"))
+                    }))
                     .child(
                         text(move || t("SettingsCacheDesc"))
                             .text_xs()
@@ -432,17 +418,11 @@ pub(super) fn storage_section(
                         text(move || {
                             let st = store::cache_stats();
                             let sz = format_bytes(st.pinned_cover_bytes);
-                            if store::locale() == Locale::ZhCn {
-                                format!(
-                                    "书架封面已固定：{} 张（{}），检查追更时会自动刷新",
-                                    st.pinned_cover_count, sz
-                                )
-                            } else {
-                                format!(
-                                    "Pinned bookshelf covers: {} ({}), refreshed automatically when checking updates",
-                                    st.pinned_cover_count, sz
-                                )
-                            }
+                            let count_s = st.pinned_cover_count.to_string();
+                            crate::ui::tf(
+                                "SettingsPinnedCovers",
+                                &[("count", &count_s), ("size", &sz)],
+                            )
                         })
                         .text_xs()
                         .text_color(move || theme().muted_foreground),

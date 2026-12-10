@@ -1,16 +1,15 @@
 //! Desktop shell: hidden 48px title bar, 208px Bookshelf-first sidebar, system tray,
 //! window placement persistence, and frameless reader window chrome.
 
+use bento::hotkey::toggle_window_visibility;
 use bento::shell::{
     about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
     remember_window_placement, restore_and_focus_window, title_bar_brand_clickable,
     title_bar_right_with_theme, title_bar_shell,
 };
 use bento::updater::UpdateStatus;
+use mochi::hud::bind_frameless_reader_chrome;
 use nsh_base::theme;
-use nsh_core::desktop::{
-    TitleBarOptions, TitleBarStyle, WindowAttributes, WindowFrame, WindowFrameStyle, WindowMode,
-};
 use nsh_core::element::desktop::{quit, set_tray, tray, MenuItem, WindowRef};
 use nsh_core::prelude::*;
 
@@ -21,16 +20,6 @@ use crate::ui::{
 };
 
 use super::{content_type_switcher, mobile, workspace};
-
-fn toggle_window_visibility(win: &WindowRef) {
-    let visible_unminimized =
-        untracked(|| win.state()).is_some_and(|st| st.visible && !st.minimized);
-    if visible_unminimized {
-        win.hide();
-    } else {
-        restore_and_focus_window(win);
-    }
-}
 
 pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<bool>) {
     remember_window_placement(win.clone(), 960.0, 640.0);
@@ -102,41 +91,7 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
     cleanup(|| set_tray(None));
 
     // Frameless window chrome while inside Manga/Novel reader
-    let win_chrome = win;
-    let reader_chrome_active = stored(false);
-    effect(move || {
-        let in_reader = store::route().is_reader();
-        if in_reader == reader_chrome_active.get() {
-            return;
-        }
-        reader_chrome_active.replace(in_reader);
-        let prev_bounds = untracked(|| win_chrome.state())
-            .filter(|st| st.mode == WindowMode::Normal && !st.minimized)
-            .map(|st| st.bounds);
-
-        let mut tb = TitleBarOptions::default();
-        let mut attrs = WindowAttributes::default();
-        if in_reader {
-            tb.style = TitleBarStyle::Default;
-            tb.height = None;
-            attrs.frame = Some(WindowFrameStyle::None);
-        } else {
-            tb.style = TitleBarStyle::Hidden;
-            tb.height = Some(px(48.0));
-            attrs.frame = Some(WindowFrameStyle::Default);
-        }
-        attrs.title_bar = Some(tb);
-        win_chrome.set(attrs);
-        if let Some(b) = prev_bounds {
-            win_chrome.set_bounds(WindowFrame {
-                x: Some(b.origin.x),
-                y: Some(b.origin.y),
-                width: Some(b.size.width),
-                height: Some(b.size.height),
-                animated: None,
-            });
-        }
-    });
+    bind_frameless_reader_chrome(win, || store::route().is_reader());
 }
 
 fn title_bar() -> impl IntoElement {

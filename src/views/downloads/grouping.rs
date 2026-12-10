@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::db::models::{ContentType, DownloadStatus, DownloadTask};
 use crate::store::{self, DownloadFilter};
 
+#[derive(Clone, PartialEq)]
 pub(super) struct WorkDownloadGroup {
     pub(super) key: String,
     pub(super) content_type: ContentType,
