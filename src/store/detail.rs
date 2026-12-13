@@ -468,6 +468,11 @@ pub fn detail_transition_kind() -> DetailTransitionKind {
     global::<DetailTransitionState>().with(|s| s.0.kind)
 }
 
+/// `true` while the `X` cover handoff is still flying (310ms window).
+pub fn detail_transition_in_flight() -> bool {
+    global::<DetailTransitionState>().with(|s| s.0.in_flight)
+}
+
 pub fn detail_transition_telemetry() -> DetailTransitionTelemetry {
     LAST_DETAIL_TELEMETRY.lock().clone()
 }

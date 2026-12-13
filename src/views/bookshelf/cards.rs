@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use crate::db::models::{BookshelfItem, ContentType};
 use crate::store;
 use crate::ui::{
-    action_sm, border_color, card_region_button, card_touch_action_button, color,
+    action_sm, border_color, card_long_press_region, color,
     concentric_radius, content_type_badge_icon_only_reactive,
     content_type_badge_with_text_reactive, control_color, effective_duration_for,
     format_short_datetime, grid_gap, page_horizontal_padding, radius_tier,
@@ -79,11 +79,9 @@ pub(super) fn shelf_virtual_list(
                     store::card_shared_element_key(BOOKSHELF_SCOPE, ct, &pw, &cover, dup)
                 };
 
-                let left_area = card_region_button(
+                let left_area = card_long_press_region(
                     move || {
-                        Some(SharedString::from(
-                            item.with(|s| s.as_ref().map(|x| x.title.clone()).unwrap_or_default()),
-                        ))
+                        item.with(|s| s.as_ref().map(|x| x.title.clone()).unwrap_or_default())
                     },
                     move || {
                         if let Some(it) = item.get_untracked() {
@@ -96,6 +94,12 @@ pub(super) fn shelf_virtual_list(
                             );
                         }
                     },
+                    move || {
+                        if let Some(it) = item.get_untracked() {
+                            open_bookshelf_sheet(it);
+                        }
+                    },
+                    is_mobile,
                 )
                 .flex_1()
                 .min_w(px(0.0))
@@ -327,19 +331,6 @@ pub(super) fn shelf_virtual_list(
                                         );
                                     }
                                 },
-                            ))
-                            .child(when(
-                                move || is_mobile,
-                                move || {
-                                    card_touch_action_button(
-                                        move || SharedString::from(t("MoreActions")),
-                                        move || {
-                                            if let Some(it) = item.get_untracked() {
-                                                open_bookshelf_sheet(it);
-                                            }
-                                        },
-                                    )
-                                },
                             )),
                     )
             },
@@ -407,11 +398,9 @@ pub(super) fn shelf_virtual_grid(
                     .transition_colors()
                     .duration(move || effective_duration_for(MotionToken::Hover))
                     .child(
-                        card_region_button(
+                        card_long_press_region(
                             move || {
-                                Some(SharedString::from(item.with(|s| {
-                                    s.as_ref().map(|x| x.title.clone()).unwrap_or_default()
-                                })))
+                                item.with(|s| s.as_ref().map(|x| x.title.clone()).unwrap_or_default())
                             },
                             move || {
                                 if let Some(it) = item.get_untracked() {
@@ -425,6 +414,12 @@ pub(super) fn shelf_virtual_grid(
                                     );
                                 }
                             },
+                            move || {
+                                if let Some(it) = item.get_untracked() {
+                                    open_bookshelf_sheet(it);
+                                }
+                            },
+                            is_mobile,
                         )
                         .w_full()
                         .child(
@@ -529,20 +524,7 @@ pub(super) fn shelf_virtual_grid(
                                         .text_xs()
                                         .text_color(move || text_color_role(TextRole::Secondary)),
                                     ),
-                            )
-                            .child(when(
-                                move || is_mobile,
-                                move || {
-                                    card_touch_action_button(
-                                        move || SharedString::from(t("MoreActions")),
-                                        move || {
-                                            if let Some(it) = item.get_untracked() {
-                                                open_bookshelf_sheet(it);
-                                            }
-                                        },
-                                    )
-                                },
-                            )),
+                            ),
                     );
 
                 if is_mobile {

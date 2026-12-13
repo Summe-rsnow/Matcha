@@ -10,7 +10,7 @@ use crate::db::models::{WorkSummary, WorkViewMode};
 use crate::store;
 
 use super::{
-    border_color, card_region_button, card_touch_action_button, color, concentric_radius,
+    border_color, card_long_press_region, color, concentric_radius,
     content_type_badge_icon_only, content_type_badge_with_text, control_color,
     effective_duration_for, format_short_datetime, hint_tooltip, icons, open_work_summary_sheet,
     radius_tier, remote_cover_image, shared_element_transition, status_badge, styled_context_menu,
@@ -187,17 +187,7 @@ pub fn work_card_sized_scoped(
                         .text_xs()
                         .text_color(move || text_color_role(TextRole::Secondary)),
                 ),
-        )
-        .child(when(
-            move || is_mobile,
-            move || {
-                let w_sheet = work_for_sheet.clone();
-                card_touch_action_button(
-                    move || SharedString::from(t("MoreActions")),
-                    move || open_work_summary_sheet(w_sheet.clone()),
-                )
-            },
-        ));
+        );
 
     let card_body = view()
         .w(move || px(card_w()))
@@ -214,13 +204,18 @@ pub fn work_card_sized_scoped(
         .transition_colors()
         .duration(move || effective_duration_for(MotionToken::Hover))
         .child(
-            card_region_button(Some(SharedString::from(a11y_title)), move || {
-                if let Some((scope, idx, dup)) = shared_scope {
-                    store::open_detail_from_card(work_for_open.clone(), scope, idx, dup);
-                } else {
-                    store::open_detail_with_preview(work_for_open.clone());
-                }
-            })
+            card_long_press_region(
+                move || a11y_title.clone(),
+                move || {
+                    if let Some((scope, idx, dup)) = shared_scope {
+                        store::open_detail_from_card(work_for_open.clone(), scope, idx, dup);
+                    } else {
+                        store::open_detail_with_preview(work_for_open.clone());
+                    }
+                },
+                move || open_work_summary_sheet(work_for_sheet.clone()),
+                is_mobile,
+            )
             .w_full()
             .child(cover_inner),
         )
@@ -295,13 +290,18 @@ pub fn work_list_card_scoped(
         store::card_shared_element_key(scope, ct, &pw_shared, &cover_shared, dup_count)
     });
 
-    let row_main = card_region_button(Some(SharedString::from(a11y_title)), move || {
-        if let Some((scope, idx, dup)) = shared_scope {
-            store::open_detail_from_card(work_for_open.clone(), scope, idx, dup);
-        } else {
-            store::open_detail_with_preview(work_for_open.clone());
-        }
-    })
+    let row_main = card_long_press_region(
+        move || a11y_title.clone(),
+        move || {
+            if let Some((scope, idx, dup)) = shared_scope {
+                store::open_detail_from_card(work_for_open.clone(), scope, idx, dup);
+            } else {
+                store::open_detail_with_preview(work_for_open.clone());
+            }
+        },
+        move || open_work_summary_sheet(work_for_sheet.clone()),
+        is_mobile,
+    )
     .flex_1()
     .min_w(px(0.0))
     .flex_row()
@@ -493,17 +493,7 @@ pub fn work_list_card_scoped(
         })
         .transition_colors()
         .duration(move || effective_duration_for(MotionToken::Hover))
-        .child(row_main)
-        .child(when(
-            move || is_mobile,
-            move || {
-                let w_sheet = work_for_sheet.clone();
-                view().pr_1().child(card_touch_action_button(
-                    move || SharedString::from(t("MoreActions")),
-                    move || open_work_summary_sheet(w_sheet.clone()),
-                ))
-            },
-        ));
+        .child(row_main);
 
     if is_mobile {
         row_body.into_element()

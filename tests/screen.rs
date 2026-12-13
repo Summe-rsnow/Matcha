@@ -1261,7 +1261,7 @@ fn mochi_reader_image_hooks_chapter_cancel_priority_and_background_trim() -> Res
     app.press_key("n")?;
     app.wait_for("2 / 4")?;
     let s1 = store::reader_hook_stats();
-    assert!(s1.chapter_change_count >= 1);
+    // Reading the mount notification is not a chapter switch; count stays unchanged.
     assert!(s1.prioritize_calls >= 1);
     assert!(!s1.last_prioritized_indices.is_empty());
     assert!(!s1.prefetch_paused);
@@ -1507,4 +1507,82 @@ fn android_orientation_soft_keyboard_runtime_reduce_motion_and_long_copy() -> Re
     drop(dir);
     drop(guard);
     Ok(())
+}
+
+#[test]
+fn mobile_cards_use_long_press_instead_of_more_button() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-long-press.redb");
+    let cover = dir.path().join("lp-cover.png");
+    std::fs::write(&cover, make_valid_png([30, 120, 200])).unwrap();
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        operations::upsert_bookshelf(
+            &database,
+            &BookshelfItem {
+                content_type: ContentType::Manga,
+                path_word: "long-press-manga".to_owned(),
+                title: "长按测试漫画".to_owned(),
+                cover: cover.to_string_lossy().into_owned(),
+                authors: vec!["测试作者".to_owned()],
+                status_display: "连载中".to_owned(),
+                last_known_chapter_id: Some("ch-1".to_owned()),
+                last_known_chapter_name: Some("第 01 话".to_owned()),
+                has_update: false,
+                added_at: "2026-12-09T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed bookshelf item");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = true;
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(390.0), Points(844.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Phone;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("长按测试漫画")?;
+
+    // The `...` trigger is gone, so the title column owns the full card width.
+    assert!(app.screen().id("card-touch-action-btn").is_err());
+
+    // Long press opens the action sheet without entering Detail.
+    app.long_press("id:card-press-region")?;
+    app.wait_for("移出书架")?;
+    assert!(app.screen().id("detail-screen").is_err());
+
+    app.press("取消")?;
+    app.wait_for_gone("移出书架", Duration::from_secs(2))?;
+
+    // Short press still opens Detail.
+    app.press("id:card-press-region")?;
+    app.wait_for("id:detail-hero-cover")?;
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}
+
+#[test]
+fn reader_mount_notification_does_not_invalidate_in_flight_chapter_pages() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let hooks = store::reader_image_hooks();
+    let notify = hooks.on_chapter_change.as_ref().expect("chapter hook");
+    let before = store::reader_hook_stats();
+
+    // First notification is Mochi's mount effect, not a chapter switch.
+    notify(0);
+    let after_mount = store::reader_hook_stats();
+    assert_eq!(after_mount.chapter_gate_epoch, before.chapter_gate_epoch);
+    assert_eq!(after_mount.chapter_change_count, before.chapter_change_count);
+
+    // A real chapter switch still cancels stale image decodes.
+    notify(1);
+    let after_switch = store::reader_hook_stats();
+    assert!(after_switch.chapter_gate_epoch > after_mount.chapter_gate_epoch);
+    assert!(after_switch.chapter_change_count > after_mount.chapter_change_count);
 }

@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Dual-Platform Targets
 
-**Matcha** (`nsh-app-matcha` `v1.6.0`) is a lightweight, ad-free native online manga & light novel reader built on **Native Shell (NSH 0.9.0)**, **`Bento` (`v2.0.0`)**, and **`Mochi` (`v2.0.0`)**. Both Desktop and Android are treated as first-class targets sharing 100% of business state, storage, caching, and source protocol layers while exposing platform-native shells and interactions.
+**Matcha** (`nsh-app-matcha` `v1.6.1`) is a lightweight, ad-free native online manga & light novel reader built on **Native Shell (NSH 0.9.0)**, **`Bento` (`v2.0.0`)**, and **`Mochi` (`v2.0.0`)**. Both Desktop and Android are treated as first-class targets sharing 100% of business state, storage, caching, and source protocol layers while exposing platform-native shells and interactions.
 
 - **Primary targets**:
   - **Desktop** (Windows / macOS / Linux): `minSize: 960x640`, hidden `48px` native title bar, `208px` **Bookshelf-first** sidebar (`Bookshelf / Discover / Category / Rank / Downloads / History / Settings`), pointer + keyboard-first workflow, right-click context menus (`styled_context_menu`), system tray, and bilingual `zh-CN` / `en-US`.

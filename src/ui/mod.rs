@@ -518,44 +518,32 @@ pub fn explore_subtab_button(
         )
 }
 
-/// `48dp` touch action trigger button (`⋯`) on mobile cards & rows.
-pub fn card_touch_action_button(
-    a11y_label: impl Fn() -> SharedString + Copy + 'static,
+/// Mobile card press region: tap opens the detail, long press opens the action sheet.
+/// Replaces the old `⋯` button so titles get the full card width on phones.
+/// NSH cancels the trailing `Press` of a `LongPress`, so no guard flag is needed
+/// (a lingering flag would swallow the user's next tap).
+pub fn card_long_press_region(
+    a11y_label: impl Fn() -> String + 'static,
     on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    base_button()
-        .test_id("card-touch-action-btn")
-        .on_press(on_press)
-        .accessibility_label(move || Some(a11y_label()))
-        .w(px(48.0))
-        .h(px(48.0))
-        .flex_shrink_0()
-        .rounded(move || radius_tier(RadiusTier::Full))
-        .items_center()
-        .justify_center()
-        .hover(|s| s.bg(move || control_color(ControlRole::Hover).opacity(0.65)))
-        .active(|s| {
-            s.bg(move || control_color(ControlRole::Pressed))
-                .scale(move || effective_scale(PRESS_ICON_SCALE))
+    on_long_press: impl Fn() + 'static,
+    long_press_enabled: bool,
+) -> nsh_core::element::View {
+    view()
+        .test_id("card-press-region")
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .label(move || SharedString::from(a11y_label()))
+        .on_long_press(move || {
+            if long_press_enabled {
+                on_long_press();
+            }
         })
-        .transition()
-        .ease_out()
-        .duration(move || effective_duration_for(MotionToken::Press))
+        .on_press(on_press)
+        .hover(|s| s.bg(move || control_color(ControlRole::Hover).opacity(0.22)))
+        .active(|s| s.bg(move || control_color(ControlRole::Pressed).opacity(0.5)))
+        .transition_colors()
+        .duration(move || effective_duration_for(MotionToken::Hover))
         .focus_visible(focus_ring)
-        .child(
-            view()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(move || radius_tier(RadiusTier::Full))
-                .border_1()
-                .border_color(move || border_color(BorderRole::Subtle))
-                .bg(move || surface_color(SurfaceRole::Raised).opacity(0.92))
-                .items_center()
-                .justify_center()
-                .child(icons::svg_icon(icons::MORE_HORIZONTAL, 15.0, move || {
-                    text_color_role(TextRole::Primary)
-                })),
-        )
 }
 
 /// Interactive card button with Bento 2.0 `SurfaceRole::Raised`, `BorderRole`, `H` hover wash,

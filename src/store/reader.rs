@@ -1,5 +1,6 @@
 //! Manga & light-novel reader session state, chapter switching, prefetch, and §06 Mochi hooks.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -445,17 +446,12 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
     }
 
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let gate_epoch = CHAPTER_GATE.current();
     let cfg = global::<SettingsState>().get_untracked().0;
     let cid_check = chapter_id.clone();
     spawn_root(async move {
         let res = blocking(move || source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id)).await;
         if let Ok(Ok(ref pages)) = res {
             CHAPTER_PAGES_CACHE.lock().insert(key, pages.clone());
-        }
-        if !CHAPTER_GATE.is_current(gate_epoch) {
-            HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
-            return;
         }
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
             || !matches!(global::<RouteState>().get_untracked().0, Route::MangaReader { .. })
@@ -603,15 +599,10 @@ fn load_novel_volume_async(path_word: String, volume_id: String) {
     }
 
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let gate_epoch = CHAPTER_GATE.current();
     let cfg = global::<SettingsState>().get_untracked().0;
     let vid_check = volume_id.clone();
     spawn_root(async move {
         let res = blocking(move || source::get_novel_volume_content(&cfg, &path_word, &volume_id)).await;
-        if !CHAPTER_GATE.is_current(gate_epoch) {
-            HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
-            return;
-        }
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
             || !matches!(global::<RouteState>().get_untracked().0, Route::NovelReader { .. })
             || global::<ReaderChapterIdState>().get_untracked().0 != vid_check
@@ -830,8 +821,16 @@ pub fn reader_hook_stats() -> ReaderHookStats {
 /// Builds Matcha's [`mochi::ReaderImageHooks`] connecting chapter-switch cancellation,
 /// visible-first request priority, and `Lifecycle::Background` prefetch pause & cache trim.
 pub fn reader_image_hooks() -> ReaderImageHooks {
+    // Mochi's `on_chapter_change` effect runs once on mount with the initial
+    // chapter index. That notification is not a chapter switch: advancing the
+    // gate there would invalidate the in-flight chapter-page request started
+    // by `open_manga_reader` and leave `ReaderLoadingState(true)` forever.
+    let mounted = Rc::new(Cell::new(false));
     ReaderImageHooks {
-        on_chapter_change: Some(Rc::new(|_chapter_idx| {
+        on_chapter_change: Some(Rc::new(move |_chapter_idx| {
+            if !mounted.replace(true) {
+                return;
+            }
             CHAPTER_GATE.advance();
             READER_VISIBLE_PATHS.lock().clear();
             HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);

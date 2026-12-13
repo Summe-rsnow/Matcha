@@ -421,28 +421,51 @@ pub fn test_all_nodes(settings: &AppSettings) -> Vec<NodeSpeedResult> {
                     .header("platform", "3")
                     .call();
                 match res {
-                    Ok(r) if r.status().as_u16() < 500 => {
-                        let ms = start.elapsed().as_millis() as u64;
-                        mark_host_healthy(&host, ms);
+                    Ok(mut r) if r.status().as_u16() < 400 => {
+                        let status = r.status().as_u16();
+                        let body = r.body_mut().read_to_string().unwrap_or_default();
+                        // A low-latency TLS + headers round-trip is not a healthy node:
+                        // require a real 200 payload (`code == 200`, non-empty `results`).
+                        match unwrap_results(&body) {
+                            Ok(_) => {
+                                let ms = start.elapsed().as_millis() as u64;
+                                mark_host_healthy(&host, ms);
+                                NodeSpeedResult {
+                                    host,
+                                    channel,
+                                    latency_ms: Some(ms),
+                                    error: None,
+                                }
+                            }
+                            Err(e) => {
+                                mark_host_failed(&host);
+                                NodeSpeedResult {
+                                    host,
+                                    channel,
+                                    latency_ms: None,
+                                    error: Some(format!("HTTP {status}: {e}")),
+                                }
+                            }
+                        }
+                    }
+                    Ok(r) => {
+                        mark_host_failed(&host);
                         NodeSpeedResult {
                             host,
                             channel,
-                            latency_ms: Some(ms),
-                            error: None,
+                            latency_ms: None,
+                            error: Some(format!("HTTP {}", r.status().as_u16())),
                         }
                     }
-                    Ok(r) => NodeSpeedResult {
-                        host,
-                        channel,
-                        latency_ms: None,
-                        error: Some(format!("HTTP {}", r.status().as_u16())),
-                    },
-                    Err(e) => NodeSpeedResult {
-                        host,
-                        channel,
-                        latency_ms: None,
-                        error: Some(e.to_string()),
-                    },
+                    Err(e) => {
+                        mark_host_failed(&host);
+                        NodeSpeedResult {
+                            host,
+                            channel,
+                            latency_ms: None,
+                            error: Some(e.to_string()),
+                        }
+                    }
                 }
             })
         })

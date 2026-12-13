@@ -9,9 +9,9 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, WorkSummary, WorkViewMode};
 use crate::store::{self, DiscoverSlot, DiscoverSlotKind};
 use crate::ui::{
-    action_busy, action_sm, banner_skeleton, border_color, card, card_region_button,
-    card_touch_action_button, carousel_arrow_button, carousel_dot_button,
-    content_type_badge_with_text, control_color, effective_duration_for, grid_gap, hint_tooltip,
+    action_busy, action_sm, banner_skeleton, border_color, card, card_long_press_region,
+    carousel_arrow_button, carousel_dot_button, content_type_badge_with_text, control_color,
+    effective_duration_for, grid_gap, hint_tooltip,
     icons, metrics, open_work_summary_sheet, page_horizontal_padding, radius_tier,
     remote_cover_image, screen_toolbar, shared_element_transition, status_badge,
     styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
@@ -62,6 +62,7 @@ fn render_spotlight_carousel(
             let b_open = b.clone();
             let b_menu_open = b.clone();
             let b_menu = b.clone();
+            let b_sheet = b.clone();
             let title = b.title.clone();
             let a11y_title = b.title.clone();
             let brief = b.brief.clone();
@@ -101,14 +102,19 @@ fn render_spotlight_carousel(
                 .transition_colors()
                 .duration(move || effective_duration_for(MotionToken::Hover))
                 .child(
-                    card_region_button(Some(SharedString::from(a11y_title)), move || {
-                        store::open_detail_from_card(
-                            b_open.clone(),
-                            DISCOVER_SCOPE,
-                            banner_idx,
-                            dup_count,
-                        )
-                    })
+                    card_long_press_region(
+                        move || a11y_title.clone(),
+                        move || {
+                            store::open_detail_from_card(
+                                b_open.clone(),
+                                DISCOVER_SCOPE,
+                                banner_idx,
+                                dup_count,
+                            )
+                        },
+                        move || open_work_summary_sheet(b_sheet.clone()),
+                        is_mobile,
+                    )
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
@@ -231,21 +237,7 @@ fn render_spotlight_carousel(
                 );
 
             slides_row = slides_row.child(if is_mobile {
-                let b_sheet = b_menu.clone();
-                view()
-                    .relative()
-                    .child(banner_card)
-                    .child(
-                        view()
-                            .absolute()
-                            .top(px(0.0))
-                            .right(px(0.0))
-                            .child(card_touch_action_button(
-                                move || SharedString::from(t("MoreActions")),
-                                move || open_work_summary_sheet(b_sheet.clone()),
-                            )),
-                    )
-                    .into_element()
+                banner_card.into_element()
             } else {
                 styled_context_menu()
                     .trigger(banner_card)

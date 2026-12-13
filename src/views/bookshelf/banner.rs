@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action_sm, border_color, card_region_button, card_touch_action_button,
+    action_sm, border_color, card_long_press_region,
     content_type_badge_with_text, control_color, effective_duration_for, format_short_datetime,
     icons, page_horizontal_padding, radius_tier, remote_cover_image, styled_context_menu,
     styled_menu_item, surface_color, t, text_color_role, BorderRole, ButtonKind, ControlRole,
@@ -54,14 +54,19 @@ pub(super) fn last_read_banner(is_mobile: bool) -> impl IntoElement {
             .transition_colors()
             .duration(move || effective_duration_for(MotionToken::Hover))
             .child(
-                card_region_button(Some(SharedString::from(a11y_title)), move || {
-                    store::quick_continue_reading(
-                        ct,
-                        pw_card.clone(),
-                        title_card.clone(),
-                        cover_card.clone(),
-                    )
-                })
+                card_long_press_region(
+                    move || a11y_title.clone(),
+                    move || {
+                        store::quick_continue_reading(
+                            ct,
+                            pw_card.clone(),
+                            title_card.clone(),
+                            cover_card.clone(),
+                        )
+                    },
+                    move || open_last_read_sheet(sheet_item.clone()),
+                    is_mobile,
+                )
                 .flex_1()
                 .min_w(px(0.0))
                 .flex_row()
@@ -148,16 +153,6 @@ pub(super) fn last_read_banner(is_mobile: bool) -> impl IntoElement {
                                 pw_btn.clone(),
                                 title_btn.clone(),
                                 cover_btn.clone(),
-                            )
-                        },
-                    ))
-                    .child(when(
-                        move || is_mobile,
-                        move || {
-                            let it = sheet_item.clone();
-                            card_touch_action_button(
-                                move || SharedString::from(t("MoreActions")),
-                                move || open_last_read_sheet(it.clone()),
                             )
                         },
                     )),
