@@ -1,9 +1,9 @@
 //! Tab-preserving workspace container and full-screen Detail overlay.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
+use crate::ui::{surface_color, SurfaceRole};
 use crate::views;
 
 pub(super) fn workspace() -> impl IntoElement {
@@ -95,7 +95,7 @@ pub(super) fn workspace() -> impl IntoElement {
                 .absolute()
                 .inset_0()
                 .z_index(10)
-                .bg(move || theme().background)
+                .bg(move || surface_color(SurfaceRole::Base))
                 .child(views::detail_screen())
         }))
 }

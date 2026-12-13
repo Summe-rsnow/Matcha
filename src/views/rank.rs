@@ -1,13 +1,12 @@
 //! Rankings screen with Day/Week/Month/Total and Male/Female filters.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{AudienceType, ContentType, RankDateType};
 use crate::store;
 use crate::ui::{
     metrics, paged_work_scroll_container, screen_toolbar, segmented_text_group,
-    segmented_text_item, t,
+    segmented_text_item, t, text_color_role, TextRole,
 };
 
 pub fn rank_screen() -> impl IntoElement {
@@ -73,7 +72,7 @@ pub fn rank_screen() -> impl IntoElement {
                 .role(AccessibilityRole::Header)
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
+                .text_color(move || text_color_role(TextRole::Primary)),
             controls,
             true,
         )

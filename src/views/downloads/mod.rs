@@ -14,8 +14,9 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, DownloadStatus};
 use crate::store::{self, DownloadFilter};
 use crate::ui::{
-    action_sm, action_sm_disabled, card, filter_chip, metrics, page_horizontal_padding,
-    status_badge, t, ButtonKind, ValueTone,
+    action_sm, action_sm_disabled, border_color, card, filter_chip, metrics,
+    page_horizontal_padding, status_badge, surface_color, t, text_color_role, BorderRole,
+    ButtonKind, SurfaceRole, TextRole, ValueTone,
 };
 
 mod detail;
@@ -33,12 +34,18 @@ pub(super) fn select_check_badge(checked: impl Fn() -> bool + Copy + 'static) ->
         .flex_shrink_0()
         .rounded(px(5.0))
         .border_1()
-        .border_color(move || if checked() { theme().primary } else { theme().input })
+        .border_color(move || {
+            if checked() {
+                theme().primary
+            } else {
+                border_color(BorderRole::Strong)
+            }
+        })
         .bg(move || {
             if checked() {
                 theme().primary
             } else {
-                theme().background
+                surface_color(SurfaceRole::Base)
             }
         })
         .items_center()
@@ -127,7 +134,7 @@ pub fn downloads_screen() -> impl IntoElement {
                                     .number_of_lines(1)
                                     .text_base()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             ),
                     )
                     .child(
@@ -249,7 +256,7 @@ pub fn downloads_screen() -> impl IntoElement {
                                         .role(AccessibilityRole::Header)
                                         .text_lg()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground)
+                                        .text_color(move || text_color_role(TextRole::Primary))
                                 },
                             ))
                             .child(when(

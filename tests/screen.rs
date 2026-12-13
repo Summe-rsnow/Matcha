@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_app_matcha::db::{
@@ -14,8 +15,11 @@ use nsh_app_matcha::db::{
     operations,
 };
 use nsh_app_matcha::{
+    i18n::Locale,
     shell,
-    store::{self, DiscoverSlot, DiscoverSlots},
+    store::{
+        self, DetailTransitionFallback, DetailTransitionKind, DiscoverSlot, DiscoverSlots,
+    },
 };
 use nsh_base::theme;
 use nsh_core::platform::{Idiom, Os};
@@ -26,8 +30,76 @@ use nsh_testing::Headless;
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 static PENDING_DB: Mutex<Option<PathBuf>> = Mutex::new(None);
 static PENDING_MOBILE: Mutex<bool> = Mutex::new(false);
+static PENDING_ALPHA_COVER: Mutex<Option<String>> = Mutex::new(None);
+static PENDING_READER_CHAPTERS: Mutex<Vec<ChapterItem>> = Mutex::new(Vec::new());
 static LAST_BACK_HANDLED: AtomicBool = AtomicBool::new(false);
 static SHEET_ITEM_TRIGGERED: AtomicBool = AtomicBool::new(false);
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn adler32(bytes: &[u8]) -> u32 {
+    const MOD_ADLER: u32 = 65521;
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in bytes {
+        a = (a + byte as u32) % MOD_ADLER;
+        b = (b + a) % MOD_ADLER;
+    }
+    (b << 16) | a
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, chunk_type: [u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(&chunk_type);
+    out.extend_from_slice(data);
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(&chunk_type);
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+}
+
+fn make_valid_png(rgb: [u8; 3]) -> Vec<u8> {
+    let width = 2u32;
+    let height = 2u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    push_png_chunk(&mut out, *b"IHDR", &ihdr);
+
+    let mut raw = Vec::new();
+    for _ in 0..height {
+        raw.push(0);
+        for _ in 0..width {
+            raw.extend_from_slice(&rgb);
+        }
+    }
+
+    let len = raw.len() as u16;
+    let mut zlib = Vec::with_capacity(raw.len() + 11);
+    zlib.extend_from_slice(&[0x78, 0x01, 0x01]);
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    push_png_chunk(&mut out, *b"IDAT", &zlib);
+
+    push_png_chunk(&mut out, *b"IEND", &[]);
+    out
+}
 
 #[component]
 fn IsolatedMatchaApp() -> impl IntoElement {
@@ -37,8 +109,22 @@ fn IsolatedMatchaApp() -> impl IntoElement {
         .take()
         .expect("PENDING_DB must be set");
     let mobile = *PENDING_MOBILE.lock().unwrap();
+    let alpha_cover = PENDING_ALPHA_COVER.lock().unwrap().take().unwrap_or_default();
+    let reader_chapters = std::mem::take(&mut *PENDING_READER_CHAPTERS.lock().unwrap());
+    let alpha_cover_fail = alpha_cover.clone();
+    let alpha_cover_clear = alpha_cover.clone();
+    let alpha_cover_offscreen = alpha_cover.clone();
+    let alpha_cover_dup = alpha_cover.clone();
+    let alpha_cover_reader = alpha_cover;
+
     store::init_with_db_path(Some(db_path), false);
-    let content = || {
+    let content = move || {
+        let cf = alpha_cover_fail.clone();
+        let cc = alpha_cover_clear.clone();
+        let co = alpha_cover_offscreen.clone();
+        let cd = alpha_cover_dup.clone();
+        let cr = alpha_cover_reader.clone();
+        let chs = reader_chapters.clone();
         view()
             .flex_1()
             .relative()
@@ -79,6 +165,151 @@ fn IsolatedMatchaApp() -> impl IntoElement {
                         let handled = store::handle_mobile_back();
                         LAST_BACK_HANDLED.store(handled, Ordering::SeqCst);
                     }),
+            )
+            .child(
+                view()
+                    .test_id("test-open-about")
+                    .absolute()
+                    .top_0()
+                    .left(px(4.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::set_about_open(true)),
+            )
+            .child(
+                view()
+                    .test_id("test-fail-alpha-cover")
+                    .absolute()
+                    .top_0()
+                    .left(px(5.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(move || store::mark_image_failed(&cf)),
+            )
+            .child(
+                view()
+                    .test_id("test-clear-alpha-cover")
+                    .absolute()
+                    .top_0()
+                    .left(px(6.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(move || {
+                        store::clear_image_failed(&cc);
+                        store::set_grid_viewport_metrics("bookshelf", 0.0, 900.0, 4, 240.0, 12.0, 0.0);
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-open-offscreen-alpha")
+                    .absolute()
+                    .top_0()
+                    .left(px(7.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(move || {
+                        store::set_grid_viewport_metrics(
+                            "bookshelf",
+                            4800.0,
+                            600.0,
+                            4,
+                            240.0,
+                            12.0,
+                            0.0,
+                        );
+                        store::open_detail_from_card(
+                            WorkSummary {
+                                content_type: ContentType::Manga,
+                                path_word: "alpha-manga".to_owned(),
+                                title: "Alpha Test Manga".to_owned(),
+                                cover: co.clone(),
+                                authors: vec!["测试作者".to_owned()],
+                                popular: 100,
+                                status_display: "连载中".to_owned(),
+                                last_chapter_name: Some("第 01 话".to_owned()),
+                                ..Default::default()
+                            },
+                            "bookshelf",
+                            0,
+                            1,
+                        );
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-open-dup-card")
+                    .absolute()
+                    .top_0()
+                    .left(px(8.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(move || {
+                        store::open_detail_from_card(
+                            WorkSummary {
+                                content_type: ContentType::Manga,
+                                path_word: "alpha-manga".to_owned(),
+                                title: "Alpha Test Manga".to_owned(),
+                                cover: cd.clone(),
+                                authors: vec!["测试作者".to_owned()],
+                                popular: 100,
+                                status_display: "连载中".to_owned(),
+                                last_chapter_name: Some("第 01 话".to_owned()),
+                                ..Default::default()
+                            },
+                            "discover",
+                            0,
+                            2,
+                        );
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-open-manga-reader")
+                    .absolute()
+                    .top_0()
+                    .left(px(9.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(move || {
+                        store::open_manga_reader(
+                            "offline-manga".to_owned(),
+                            "Offline Reader Manga".to_owned(),
+                            cr.clone(),
+                            chs.clone(),
+                            "ch-1".to_owned(),
+                            0,
+                        );
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-next-chapter")
+                    .absolute()
+                    .top_0()
+                    .left(px(10.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::manga_next_chapter()),
+            )
+            .child(
+                view()
+                    .test_id("test-set-en-us")
+                    .absolute()
+                    .top_0()
+                    .left(px(11.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::set_locale(Locale::EnUs)),
+            )
+            .child(
+                view()
+                    .test_id("test-set-zh-cn")
+                    .absolute()
+                    .top_0()
+                    .left(px(12.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .on_press(|| store::set_locale(Locale::ZhCn)),
             )
     };
     if mobile {
@@ -251,9 +482,8 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     assert!(app.screen().shows("示例作品"));
     assert!(app.screen().shows("加入书架"));
 
-    // Back press closes the action sheet first without leaving History.
-    app.press("id:test-mobile-back").expect("back press to close sheet");
-    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    // Back press closes the action sheet dialog first without leaving History.
+    app.back().expect("back press to close sheet");
     assert!(!app.screen().shows("示例作品"));
     assert!(app.screen().shows("最近阅读测试漫画"));
 
@@ -384,19 +614,6 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
             )
             .child(
                 view()
-                    .test_id("test-toggle-gap")
-                    .absolute()
-                    .top_0()
-                    .left(px(2.0))
-                    .w(px(1.0))
-                    .h(px(1.0))
-                    .on_press(|| {
-                        let cur = store::settings().manga_scroll_gap;
-                        store::set_manga_scroll_gap(!cur);
-                    }),
-            )
-            .child(
-                view()
                     .test_id("test-open-cp")
                     .absolute()
                     .top_0()
@@ -459,7 +676,8 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     // 1. Scroll gap setting defaults to enabled and is exposed in Quick Settings
     app.press("id:test-open-qs").expect("open quick settings");
     assert!(app.screen().shows("图片间隔"));
-    app.press("id:test-toggle-gap").expect("toggle scroll gap off");
+    app.press("label:图片间隔").expect("toggle scroll gap off");
+    app.press_key("escape").expect("close quick settings");
 
     // 2. Switching to cached Chapter 20 in Scroll mode resets page indicator to 1 / 4
     app.press("id:test-switch-ch20").expect("switch to ch-20");
@@ -470,6 +688,7 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     app.press("id:test-open-cp").expect("open chapter picker");
     assert!(app.screen().id("reader-chapter-picker-popup").is_ok());
     assert!(app.screen().shows("第 20 话"));
+    app.press_key("escape").expect("close chapter picker");
 
     // 4. Scrolling/stepping back to previous chapter lands on its last page (6 / 6),
     //    while top HUD previous-chapter button lands on page 1 (1 / 6)
@@ -816,4 +1035,476 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
     drop(app);
     drop(dir);
     drop(guard);
+}
+
+#[test]
+fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-shared-x.redb");
+    let cover_alpha = dir.path().join("alpha-cover.png");
+    std::fs::write(&cover_alpha, make_valid_png([220, 40, 40])).unwrap();
+    let cover_alpha_str = cover_alpha.to_string_lossy().into_owned();
+
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        operations::upsert_bookshelf(
+            &database,
+            &BookshelfItem {
+                content_type: ContentType::Manga,
+                path_word: "alpha-manga".to_owned(),
+                title: "Alpha Test Manga".to_owned(),
+                cover: cover_alpha_str.clone(),
+                authors: vec!["测试作者".to_owned()],
+                status_display: "连载中".to_owned(),
+                last_known_chapter_id: Some("ch-1".to_owned()),
+                last_known_chapter_name: Some("第 01 话".to_owned()),
+                has_update: false,
+                added_at: "2026-12-09T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed bookshelf item");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = false;
+    *PENDING_ALPHA_COVER.lock().unwrap() = Some(cover_alpha_str);
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1120.0), Points(860.0));
+    cfg.environment.os = Os::Windows;
+    cfg.environment.idiom = Idiom::Desktop;
+    cfg.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("Alpha Test Manga")?;
+
+    // 1. Happy path: cover -> detail -> back SharedElement (`X`)
+    app.pause_clock()?;
+    app.press("label:Alpha Test Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    app.fast_forward(Duration::from_millis(360))?;
+    app.resume_clock()?;
+
+    let enter_tel = store::detail_transition_telemetry();
+    assert_eq!(enter_tel.kind, DetailTransitionKind::SharedElement);
+    assert_eq!(enter_tel.fallback, DetailTransitionFallback::None);
+    assert!(!enter_tel.in_flight);
+    assert_eq!(
+        enter_tel.shared_key.as_deref(),
+        Some("matcha:cover:bookshelf:manga:alpha-manga")
+    );
+
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    let back_tel = store::detail_transition_telemetry();
+    assert_eq!(back_tel.back_kind, DetailTransitionKind::SharedElement);
+    assert_eq!(back_tel.back_fallback, DetailTransitionFallback::None);
+
+    // 2. Mid-flight back interruption (<300ms) falls back to `N`
+    app.pause_clock()?;
+    app.press("label:Alpha Test Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    app.fast_forward(Duration::from_millis(100))?;
+    assert!(store::detail_transition_telemetry().in_flight);
+    app.press("返回")?;
+    app.fast_forward(Duration::from_millis(450))?;
+    app.resume_clock()?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    let intr_tel = store::detail_transition_telemetry();
+    assert_eq!(intr_tel.back_kind, DetailTransitionKind::Navigation);
+    assert_eq!(
+        intr_tel.back_fallback,
+        DetailTransitionFallback::Interrupted
+    );
+    assert!(app.screen().shows("Alpha Test Manga"));
+
+    // 3. Runtime `reduce_motion` -> Instant (`I`), restoring false re-enables `X`
+    app.set_environment("enable reduce motion", |env| {
+        env.reduce_motion = true;
+    })?;
+    app.press("label:Alpha Test Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let rm_tel = store::detail_transition_telemetry();
+    assert_eq!(rm_tel.kind, DetailTransitionKind::Instant);
+    assert_eq!(rm_tel.fallback, DetailTransitionFallback::ReducedMotion);
+    assert_eq!(rm_tel.shared_key, None);
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    assert_eq!(
+        store::detail_transition_telemetry().back_kind,
+        DetailTransitionKind::Instant
+    );
+    app.set_environment("disable reduce motion", |env| {
+        env.reduce_motion = false;
+    })?;
+
+    // 4. Image failure -> Navigation (`N`)
+    app.press("id:test-fail-alpha-cover")?;
+    app.press("label:Alpha Test Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let fail_tel = store::detail_transition_telemetry();
+    assert_eq!(fail_tel.kind, DetailTransitionKind::Navigation);
+    assert_eq!(fail_tel.fallback, DetailTransitionFallback::ImageFailed);
+    assert_eq!(fail_tel.shared_key, None);
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    app.press("id:test-clear-alpha-cover")?;
+
+    // 5. Duplicate IDs -> Navigation (`N`)
+    app.press("id:test-open-dup-card")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let dup_tel = store::detail_transition_telemetry();
+    assert_eq!(dup_tel.kind, DetailTransitionKind::Navigation);
+    assert_eq!(dup_tel.fallback, DetailTransitionFallback::DuplicateId);
+    assert_eq!(dup_tel.shared_key, None);
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+
+    // 6. Offscreen source -> Navigation (`N`)
+    app.press("id:test-open-offscreen-alpha")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let off_tel = store::detail_transition_telemetry();
+    assert_eq!(off_tel.kind, DetailTransitionKind::Navigation);
+    assert_eq!(off_tel.fallback, DetailTransitionFallback::SourceOffscreen);
+    assert_eq!(off_tel.shared_key, None);
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}
+
+#[test]
+fn mochi_reader_image_hooks_chapter_cancel_priority_and_background_trim() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-mochi-hooks.redb");
+
+    let mut ch1_files = Vec::new();
+    for p in 1..=4 {
+        let path = dir.path().join(format!("ch1-{p}.png"));
+        std::fs::write(&path, make_valid_png([40 * p as u8, 120, 200])).unwrap();
+        ch1_files.push(path.to_string_lossy().into_owned());
+    }
+    let mut ch2_files = Vec::new();
+    for p in 1..=2 {
+        let path = dir.path().join(format!("ch2-{p}.png"));
+        std::fs::write(&path, make_valid_png([200, 40 * p as u8, 100])).unwrap();
+        ch2_files.push(path.to_string_lossy().into_owned());
+    }
+
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        let mut s = operations::get_settings(&database).expect("get settings");
+        s.reading_mode = ReadingMode::Scroll;
+        operations::save_settings(&database, &s).expect("save settings");
+
+        for (cid, cname, files) in [
+            ("ch-1", "第 01 话", ch1_files),
+            ("ch-2", "第 02 话", ch2_files),
+        ] {
+            let total = files.len();
+            operations::upsert_download(
+                &database,
+                &DownloadTask {
+                    id: DownloadTask::task_key(ContentType::Manga, "offline-manga", cid),
+                    content_type: ContentType::Manga,
+                    path_word: "offline-manga".to_owned(),
+                    work_title: "Offline Reader Manga".to_owned(),
+                    work_cover: String::new(),
+                    chapter_id: cid.to_owned(),
+                    chapter_name: cname.to_owned(),
+                    status: DownloadStatus::Completed,
+                    progress: total,
+                    total,
+                    local_dir: dir.path().to_string_lossy().into_owned(),
+                    local_files: files,
+                    novel_blocks_path: None,
+                    total_bytes: 2048,
+                    error: None,
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                },
+            )
+            .expect("seed download chapter");
+        }
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = false;
+    *PENDING_READER_CHAPTERS.lock().unwrap() = vec![
+        ChapterItem {
+            id: "ch-1".to_owned(),
+            name: "第 01 话".to_owned(),
+            index: 0,
+            size: 4,
+            ..Default::default()
+        },
+        ChapterItem {
+            id: "ch-2".to_owned(),
+            name: "第 02 话".to_owned(),
+            index: 1,
+            size: 2,
+            ..Default::default()
+        },
+    ];
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1024.0), Points(768.0));
+    cfg.environment.os = Os::Windows;
+    cfg.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("本地书架")?;
+
+    app.press("id:test-open-manga-reader")?;
+    app.wait_for("1 / 4")?;
+    app.press_key("n")?;
+    app.wait_for("2 / 4")?;
+    let s1 = store::reader_hook_stats();
+    assert!(s1.chapter_change_count >= 1);
+    assert!(s1.prioritize_calls >= 1);
+    assert!(!s1.last_prioritized_indices.is_empty());
+    assert!(!s1.prefetch_paused);
+
+    // Chapter switch advances ChapterRequestGate epoch
+    app.press("id:test-next-chapter")?;
+    app.wait_for("1 / 2")?;
+    let s2 = store::reader_hook_stats();
+    assert!(s2.chapter_gate_epoch > s1.chapter_gate_epoch);
+    assert!(s2.chapter_change_count > s1.chapter_change_count);
+
+    // Lifecycle::Background pauses prefetch and trims image cache
+    app.set_environment("lifecycle background", |env| {
+        env.lifecycle = nsh_core::platform::Lifecycle::Background;
+    })?;
+    let s3 = store::reader_hook_stats();
+    assert!(s3.prefetch_paused);
+    assert!(s3.prefetch_pause_events >= 1);
+    assert!(s3.background_trims >= 1);
+
+    // Returning to Active resumes prefetch
+    app.set_environment("lifecycle active", |env| {
+        env.lifecycle = nsh_core::platform::Lifecycle::Active;
+    })?;
+    assert!(!store::reader_hook_stats().prefetch_paused);
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}
+
+#[test]
+fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
+) -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-keymap.redb");
+
+    let mut ch1_files = Vec::new();
+    for p in 1..=4 {
+        let path = dir.path().join(format!("km-ch1-{p}.png"));
+        std::fs::write(&path, make_valid_png([20 * p as u8, 180, 90])).unwrap();
+        ch1_files.push(path.to_string_lossy().into_owned());
+    }
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        let mut s = operations::get_settings(&database).expect("get settings");
+        s.reading_mode = ReadingMode::Scroll;
+        operations::save_settings(&database, &s).expect("save settings");
+        operations::upsert_download(
+            &database,
+            &DownloadTask {
+                id: DownloadTask::task_key(ContentType::Manga, "offline-manga", "ch-1"),
+                content_type: ContentType::Manga,
+                path_word: "offline-manga".to_owned(),
+                work_title: "Offline Reader Manga".to_owned(),
+                work_cover: String::new(),
+                chapter_id: "ch-1".to_owned(),
+                chapter_name: "第 01 话".to_owned(),
+                status: DownloadStatus::Completed,
+                progress: 4,
+                total: 4,
+                local_dir: dir.path().to_string_lossy().into_owned(),
+                local_files: ch1_files,
+                novel_blocks_path: None,
+                total_bytes: 2048,
+                error: None,
+                created_at: "2026-12-09T00:00:00Z".to_owned(),
+                updated_at: "2026-12-09T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed download");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = false;
+    *PENDING_READER_CHAPTERS.lock().unwrap() = vec![ChapterItem {
+        id: "ch-1".to_owned(),
+        name: "第 01 话".to_owned(),
+        index: 0,
+        size: 4,
+        ..Default::default()
+    }];
+
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1120.0), Points(900.0));
+    cfg.environment.os = Os::Windows;
+    cfg.environment.idiom = Idiom::Desktop;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("本地书架")?;
+
+    // 1. Modal isolation: About modal blocks `ctrl+,`
+    app.press("id:test-open-about")?;
+    app.wait_for("版本更新")?;
+    app.press_key("ctrl+,")?;
+    assert!(!app.screen().shows("设置与网络工具箱"));
+    app.press_key("escape")?;
+    app.wait_for_gone("版本更新", Duration::from_secs(2))?;
+
+    // 2. `ctrl+,` opens Settings -> switch to Appearance & Keymap -> verify Alt+Enter and NO F11
+    app.press_key("ctrl+,")?;
+    app.wait_for("设置与网络工具箱")?;
+    app.press("外观与通用")?;
+    app.wait_for("应用内快捷键 (Keymap)")?;
+    assert!(app.screen().shows("Alt+Enter"));
+
+    // Escape while recording cancels recording first without leaving Settings
+    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
+    app.wait_for("label:改绑 切换全屏")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("label:改绑 切换全屏", Duration::from_secs(2))?;
+    assert!(app.screen().shows("应用内快捷键 (Keymap)"));
+
+    // Reserved F11 rejected cleanly
+    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
+    app.clear("label:改绑 切换全屏")?;
+    app.type_text("label:改绑 切换全屏", "f11")?;
+    app.press("id:keymap-row-window.fullscreen >> 应用")?;
+    app.wait_for("无效或系统保留快捷键：reserved OS shortcut `f11` (it toggles full screen)")?;
+    app.press("id:keymap-row-window.fullscreen >> 取消")?;
+
+    // Conflict detect + Replace Conflict on same Global scope (`app.refresh` -> `ctrl+,`)
+    app.press("id:keymap-row-app.refresh >> 改绑")?;
+    app.clear("label:改绑 刷新当前数据")?;
+    app.type_text("label:改绑 刷新当前数据", "ctrl+,")?;
+    app.press("id:keymap-row-app.refresh >> 应用")?;
+    app.wait_for("替换冲突")?;
+    app.press("替换冲突")?;
+    app.wait_for_gone("替换冲突", Duration::from_secs(2))?;
+    assert!(app.screen().shows("未绑定"));
+
+    // Reset all restores defaults
+    app.press("恢复全部默认")?;
+    app.wait_for_gone("未绑定", Duration::from_secs(2))?;
+
+    // 3. IME safety on search input (`ctrl+f` focuses search, `compose` & typing stay in input)
+    app.press_key("ctrl+f")?;
+    app.wait_for("id:desktop-search-input")?;
+    app.compose("id:desktop-search-input", "漫")?;
+    app.type_text("id:desktop-search-input", "Test")?;
+    assert!(app.screen().shows("应用内快捷键 (Keymap)"));
+    app.press_key("escape")?;
+    app.press("label:书架")?;
+    app.wait_for("本地书架")?;
+
+    // 4. Reader scoped shortcuts (`n`, `p`, `h`)
+    app.press("id:test-open-manga-reader")?;
+    app.wait_for("1 / 4")?;
+    app.press_key("n")?;
+    app.wait_for("2 / 4")?;
+    app.press_key("p")?;
+    app.wait_for("1 / 4")?;
+    app.press_key("h")?;
+    app.wait_for_gone("返回", Duration::from_secs(2))?;
+    app.press_key("h")?;
+    app.wait_for("返回")?;
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}
+
+#[test]
+fn android_orientation_soft_keyboard_runtime_reduce_motion_and_long_copy() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-android-edge.redb");
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        operations::upsert_bookshelf(
+            &database,
+            &BookshelfItem {
+                content_type: ContentType::Manga,
+                path_word: "long-copy".to_owned(),
+                title: "A Very Long Manga Title Designed To Stress Ellipsis And Multi Line Wrapping Across Compact Android Portrait And Landscape Viewports 1234567890".to_owned(),
+                cover: String::new(),
+                authors: vec!["VeryLongAuthorNameWithoutBreaks_ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_owned()],
+                status_display: "连载中".to_owned(),
+                last_known_chapter_id: Some("ch-999".to_owned()),
+                last_known_chapter_name: Some("第 999 话 超长副标题测试内容不会溢出或遮挡按钮".to_owned()),
+                has_update: true,
+                added_at: "2026-12-09T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed long copy item");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = true;
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(390.0), Points(844.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Phone;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("书架")?;
+
+    const LONG_TITLE: &str = "A Very Long Manga Title Designed To Stress Ellipsis And Multi Line Wrapping Across Compact Android Portrait And Landscape Viewports 1234567890";
+    // Soft keyboard / IME search interaction + toggle close + back stack
+    app.press("label:Search")?;
+    app.wait_for("label:搜索漫画或轻小说...")?;
+    app.compose("label:搜索漫画或轻小说...", "轻小说")?;
+    app.type_text("label:搜索漫画或轻小说...", "ZzSearchToken")?;
+    app.wait_for(LONG_TITLE)?;
+    app.press("label:清空搜索")?;
+    app.press_key("escape")?;
+    app.press("label:Search")?;
+    assert!(!app.screen().shows("ZzSearchToken"));
+
+    app.press("id:mobile-bottom-dock >> 下载")?;
+    app.wait_for("暂无下载任务")?;
+    app.press("id:test-mobile-back")?;
+    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    app.wait_for(LONG_TITLE)?;
+
+    // Portrait (compact) -> Landscape (expanded adaptive sidebar) -> Portrait (compact dock restored)
+    assert!(app.screen().id("mobile-bottom-dock").is_ok());
+    app.set_viewport(Size::new(Points(844.0), Points(390.0)))?;
+    app.wait_for("分类")?;
+    assert!(app.screen().shows("排行"));
+    app.set_viewport(Size::new(Points(390.0), Points(844.0)))?;
+    app.wait_for("书架")?;
+    assert!(app.screen().id("mobile-bottom-dock").is_ok());
+
+    // Runtime reduce_motion toggle while navigating & switching locales for long copy
+    app.set_environment("mobile reduce_motion on", |env| {
+        env.reduce_motion = true;
+    })?;
+    app.press("id:test-set-en-us")?;
+    app.wait_for("Bookshelf")?;
+    assert!(app.screen().shows(LONG_TITLE));
+
+    app.set_environment("mobile reduce_motion off", |env| {
+        env.reduce_motion = false;
+    })?;
+    app.press("id:test-set-zh-cn")?;
+    app.wait_for("书架")?;
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
 }

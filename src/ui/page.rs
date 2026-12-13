@@ -11,7 +11,9 @@ use crate::db::models::{PagedWorks, WorkSummary, WorkViewMode};
 use crate::store;
 
 use super::{
-    action, empty_state, grid_gap, icons, t, work_grid_skeleton, work_item_view, ButtonKind,
+    action, border_color, empty_state, grid_gap, icons, is_reduced_motion, radius_tier, t,
+    text_color_role, work_grid_skeleton, work_item_view_scoped, BorderRole, ButtonKind, RadiusTier,
+    TextRole,
 };
 
 /// Current platform layout metrics (delegated to `bento::shell::LayoutMetrics`).
@@ -127,15 +129,25 @@ pub fn work_scroll_container(
         let tick = store::scroll_top_tick(scroll_key);
         if tick > 0 && tick != last_top_tick.get() {
             last_top_tick.replace(tick);
-            scroll_ref_top.scroll_to(point(px(0.0), px(0.0)), !reduce_motion());
+            scroll_ref_top.scroll_to(point(px(0.0), px(0.0)), !is_reduced_motion());
         }
     });
 
+    let last_metrics = stored((0.0_f32, 0.0_f32, 168.0_f32));
     scroll()
         .element_ref(&scroll_ref)
         .flex_1()
         .w_full()
-        .on_scroll(move |e: &ScrollEvent| store::set_scroll_offset(scroll_key, e.offset.y.0))
+        .on_scroll(move |e: &ScrollEvent| {
+            let y = e.offset.y.0;
+            store::set_scroll_offset(scroll_key, y);
+            let (vw, cw, card_h) = last_metrics.get();
+            if vw > 100.0 {
+                let g = grid_gap();
+                let cols = ((vw + g) / (cw + g)).floor().max(1.0) as usize;
+                store::set_grid_viewport_metrics(scroll_key, y, vw, cols, card_h, g, 0.0);
+            }
+        })
         .on_layout(move |b: &Bounds<Points>| {
             let (pad_l, pad_r) = page_horizontal_padding();
             let inner_w = (b.size.width.0 - pad_l - pad_r).max(0.0);
@@ -149,6 +161,19 @@ pub fn work_scroll_container(
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
+                let g = grid_gap();
+                let cols = ((inner_w + g) / (next + g)).floor().max(1.0) as usize;
+                let card_h = (next * 1.32).round() + 54.0;
+                last_metrics.replace((b.size.height.0, next, card_h));
+                store::set_grid_viewport_metrics(
+                    scroll_key,
+                    store::scroll_offset(scroll_key),
+                    b.size.height.0,
+                    cols,
+                    card_h,
+                    g,
+                    0.0,
+                );
             }
             if !restored.get() {
                 restored.replace(true);
@@ -224,7 +249,7 @@ pub fn paged_work_scroll_container_with_header(
         let tick = store::scroll_top_tick(scroll_key);
         if tick > 0 && tick != last_top_tick.get() {
             last_top_tick.replace(tick);
-            scroll_ref_top.scroll_to(point(px(0.0), px(0.0)), !reduce_motion());
+            scroll_ref_top.scroll_to(point(px(0.0), px(0.0)), !is_reduced_motion());
         }
     });
 
@@ -233,6 +258,12 @@ pub fn paged_work_scroll_container_with_header(
         &[-300.0, -160.0, -80.0, 0.0, 40.0],
         &[-76.0, -56.0, -34.0, 0.0, 0.0],
     );
+    let pull_reduced = raw_pull_y.clone();
+    effect(move || {
+        if is_reduced_motion() {
+            pull_reduced.set(0.0);
+        }
+    });
 
     let has_more_tracked = move || {
         let p = paged();
@@ -315,9 +346,25 @@ pub fn paged_work_scroll_container_with_header(
                 .flex_wrap()
                 .gap(px(grid_gap()))
         };
+        let mut counts: std::collections::HashMap<(crate::db::models::ContentType, String), usize> =
+            std::collections::HashMap::new();
+        for item in &data.items {
+            *counts
+                .entry((item.content_type, item.path_word.clone()))
+                .or_insert(0) += 1;
+        }
         for (idx, item) in data.items.into_iter().enumerate() {
             let badge = if ranked { Some(idx + 1) } else { None };
-            grid = grid.child(work_item_view(item, badge, move || card_w.get()));
+            let dup = counts
+                .get(&(item.content_type, item.path_word.clone()))
+                .copied()
+                .unwrap_or(1);
+            grid = grid.child(work_item_view_scoped(
+                item,
+                badge,
+                move || card_w.get(),
+                Some((scroll_key, idx, dup)),
+            ));
         }
 
         let footer = if is_mobile {
@@ -337,13 +384,13 @@ pub fn paged_work_scroll_container_with_header(
                                 view()
                                     .w(px(32.0))
                                     .h(px(3.0))
-                                    .rounded_full()
-                                    .bg(move || theme().border),
+                                    .rounded(move || radius_tier(RadiusTier::Full))
+                                    .bg(move || border_color(BorderRole::Subtle)),
                             )
                             .child(
                                 text(move || t("PullUpToLoadMore"))
                                     .text_xs()
-                                    .text_color(move || theme().muted_foreground),
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
                             )
                     },
                 ))
@@ -360,7 +407,7 @@ pub fn paged_work_scroll_container_with_header(
                     || {
                         text(move || t("AllLoaded"))
                             .text_xs()
-                            .text_color(move || theme().muted_foreground)
+                            .text_color(move || text_color_role(TextRole::Secondary))
                     },
                 ))
                 .into_element()
@@ -382,7 +429,7 @@ pub fn paged_work_scroll_container_with_header(
                 .child(
                     text(move || t("AllLoaded"))
                         .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                        .text_color(move || text_color_role(TextRole::Secondary)),
                 )
                 .into_element()
         };
@@ -404,12 +451,28 @@ pub fn paged_work_scroll_container_with_header(
     }
     scroll_body = scroll_body.child(inner_content);
 
+    let last_paged_metrics = stored((0.0_f32, 168.0_f32, 1.0_f32));
     let scroll_el = scroll()
         .element_ref(&scroll_ref)
         .flex_1()
         .w_full()
         .on_scroll(move |e: &ScrollEvent| {
-            store::set_scroll_offset(scroll_key, e.offset.y.0);
+            let y = e.offset.y.0;
+            store::set_scroll_offset(scroll_key, y);
+            let (vh, cw, cols) = last_paged_metrics.get();
+            if vh > 10.0 {
+                let g = grid_gap();
+                let card_h = (cw * 1.32).round() + 54.0;
+                store::set_grid_viewport_metrics(
+                    scroll_key,
+                    y,
+                    vh,
+                    cols.max(1.0) as usize,
+                    card_h,
+                    g,
+                    0.0,
+                );
+            }
         })
         .on_layout(move |b: &Bounds<Points>| {
             let (pad_l, pad_r) = page_horizontal_padding();
@@ -419,6 +482,19 @@ pub fn paged_work_scroll_container_with_header(
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
+                let g = grid_gap();
+                let cols = ((inner_w + g) / (next + g)).floor().max(1.0);
+                let card_h = (next * 1.32).round() + 54.0;
+                last_paged_metrics.replace((b.size.height.0, next, cols));
+                store::set_grid_viewport_metrics(
+                    scroll_key,
+                    store::scroll_offset(scroll_key),
+                    b.size.height.0,
+                    cols as usize,
+                    card_h,
+                    g,
+                    0.0,
+                );
             }
             if !restored.get() {
                 restored.replace(true);
@@ -434,12 +510,12 @@ pub fn paged_work_scroll_container_with_header(
         return scroll_el.into_element();
     }
 
-    let inner_wrap = view().flex_1().w_full().h_full().child(scroll_el);
-    let inner_wrap = if reduce_motion() {
-        inner_wrap
-    } else {
-        inner_wrap.bind_translate_y(&damped_pull_y)
-    };
+    let inner_wrap = view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .bind_translate_y(&damped_pull_y)
+        .child(scroll_el);
 
     view()
         .flex_1()
@@ -450,10 +526,10 @@ pub fn paged_work_scroll_container_with_header(
         .pan_activation(PanActivation::vertical(px(8.0), px(22.0)).direction(PanDirection::Up))
         .pan_values(None, Some(&raw_pull_y))
         .on_pan_end(move |e: &PanEvent| {
-            if reduce_motion() {
+            if is_reduced_motion() {
                 py_end.set(0.0);
             } else {
-                py_end.spring(0.0, Spring::new(260.0).damping_ratio(0.88));
+                py_end.spring(0.0, bento::motion::drag_release_spring());
             }
             if !e.cancelled
                 && (e.translation.y.0 <= -64.0 || e.velocity_y <= -320.0)

@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::Ordering;
 use std::sync::LazyLock;
 
 use nsh_core::element::ImageSrc;
@@ -15,7 +16,10 @@ use parking_lot::Mutex;
 
 use crate::image_loader;
 
-use super::state::{root_owner, spawn_root, SettingsState};
+use super::state::{
+    root_owner, spawn_root, FailedImagesVersionState, SettingsState, CHAPTER_GATE, FAILED_IMAGES,
+    HOOK_STALE_CANCELS, READER_PREFETCH_PAUSED,
+};
 
 const MAX_UI_IMAGE_CACHE_ENTRIES: usize = 240;
 
@@ -120,6 +124,79 @@ pub(super) fn clear_ui_image_cache() {
     });
 }
 
+/// Trims non-retained entries from the per-URL UI image signal cache while keeping
+/// active covers and visible reader pages (`§06` background memory pressure trim).
+pub(super) fn trim_ui_image_cache_keeping(keep_urls: &HashSet<String>) {
+    let to_reset: Vec<Signal<ImageLoadState>> = IMAGE_SIGNALS.with(|cell| {
+        let mut reg = cell.borrow_mut();
+        if reg.lru.len() <= 24 {
+            return Vec::new();
+        }
+        let target_keep = (reg.lru.len() / 3).max(8);
+        let mut kept = VecDeque::new();
+        let mut reset = Vec::new();
+        while let Some(url) = reg.lru.pop_front() {
+            if keep_urls.contains(&url) || reg.lru.len() < target_keep {
+                kept.push_back(url);
+            } else if let Some(&sig) = reg.signals.get(&url) {
+                reset.push(sig);
+            }
+        }
+        reg.lru = kept;
+        reset
+    });
+    if !to_reset.is_empty() {
+        batch(|| {
+            for sig in to_reset {
+                if !matches!(sig.get_untracked(), ImageLoadState::Loading) {
+                    sig.set(ImageLoadState::Loading);
+                }
+            }
+        });
+    }
+}
+
+pub fn mark_image_failed(url: &str) {
+    if url.trim().is_empty() {
+        return;
+    }
+    let inserted = FAILED_IMAGES.lock().insert(url.to_owned());
+    if inserted {
+        global::<FailedImagesVersionState>().update(|s| s.0 = s.0.wrapping_add(1));
+    }
+    if let Some(sig) = ensure_signal_for(url)
+        && !matches!(sig.get_untracked(), ImageLoadState::Ready(_))
+    {
+        sig.set(ImageLoadState::Failed);
+    }
+}
+
+pub fn clear_image_failed(url: &str) {
+    if url.trim().is_empty() {
+        return;
+    }
+    let removed = FAILED_IMAGES.lock().remove(url);
+    if removed {
+        global::<FailedImagesVersionState>().update(|s| s.0 = s.0.wrapping_add(1));
+    }
+}
+
+pub fn is_image_failed(url: &str) -> bool {
+    let _ = global::<FailedImagesVersionState>().get().0;
+    if url.trim().is_empty() {
+        return true;
+    }
+    if FAILED_IMAGES.lock().contains(url) {
+        return true;
+    }
+    IMAGE_SIGNALS.with(|cell| {
+        cell.borrow()
+            .signals
+            .get(url)
+            .is_some_and(|s| matches!(s.get(), ImageLoadState::Failed))
+    })
+}
+
 /// Subscribes only to the individual image signal for `url`, distinguishing Loading / Ready / Failed.
 pub fn image_state_for(url: &str) -> ImageLoadState {
     if url.trim().is_empty() {
@@ -137,15 +214,25 @@ pub fn image_src_for(url: &str) -> Option<ImageSrc> {
 }
 
 pub fn request_image(url: &str) {
-    request_image_with_kind(url, image_loader::CacheImageKind::Cover);
+    request_image_with_kind(url, image_loader::CacheImageKind::Cover, true);
 }
 
 pub fn request_content_image(url: &str) {
-    request_image_with_kind(url, image_loader::CacheImageKind::Content);
+    request_image_with_kind(url, image_loader::CacheImageKind::Content, false);
 }
 
-fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind) {
+pub fn request_content_image_visible(url: &str) {
+    request_image_with_kind(url, image_loader::CacheImageKind::Content, true);
+}
+
+fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind, is_visible: bool) {
     if url.trim().is_empty() {
+        return;
+    }
+    if kind == image_loader::CacheImageKind::Content
+        && !is_visible
+        && READER_PREFETCH_PAUSED.load(Ordering::Acquire)
+    {
         return;
     }
     let Some(sig) = ensure_signal_for(url) else {
@@ -165,18 +252,24 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind) {
     }
     let u = url.to_owned();
     let cfg = global::<SettingsState>().get_untracked().0;
+    let gate_epoch = (kind == image_loader::CacheImageKind::Content).then(|| CHAPTER_GATE.current());
     spawn_root(async move {
         let u_bg = u.clone();
         let res = blocking(move || image_loader::fetch_image_src_with_kind(&cfg, &u_bg, kind)).await;
         IN_FLIGHT_IMAGES.lock().remove(&u);
+        if let Some(epoch) = gate_epoch
+            && !CHAPTER_GATE.is_current(epoch)
+        {
+            HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
+            return;
+        }
         match res {
-            Ok(Ok(src)) => insert_ui_image_cache(u, src),
+            Ok(Ok(src)) => {
+                clear_image_failed(&u);
+                insert_ui_image_cache(u, src);
+            }
             _ => {
-                if let Some(s) = ensure_signal_for(&u)
-                    && !matches!(s.get_untracked(), ImageLoadState::Ready(_))
-                {
-                    s.set(ImageLoadState::Failed);
-                }
+                mark_image_failed(&u);
             }
         }
     });

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use mochi::image_cache::{cached_image_from_bytes, ImageLruCache};
+pub use mochi::ImageCacheStats;
 use nsh_core::element::ImageSrc;
 use parking_lot::Mutex;
 
@@ -15,11 +16,17 @@ use crate::db::models::AppSettings;
 use crate::paths;
 use crate::source;
 
-const CACHE_MAX_ENTRIES: usize = 160;
-const CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+const CACHE_MAX_ENTRIES: usize = 96;
+const CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_MAX_DECODED_BYTES: usize = 256 * 1024 * 1024;
 
-static CACHE: LazyLock<Mutex<ImageLruCache>> =
-    LazyLock::new(|| Mutex::new(ImageLruCache::new(CACHE_MAX_ENTRIES, CACHE_MAX_BYTES)));
+static CACHE: LazyLock<Mutex<ImageLruCache>> = LazyLock::new(|| {
+    Mutex::new(ImageLruCache::with_decoded_budget(
+        CACHE_MAX_ENTRIES,
+        CACHE_MAX_BYTES,
+        CACHE_MAX_DECODED_BYTES,
+    ))
+});
 
 /// Classifies which disk cache tier an image belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +51,36 @@ fn pinned_cover_path(url: &str) -> PathBuf {
 
 /// Clears the L1 in-memory decoded image LRU cache (e.g. when user clears disk cache).
 pub fn clear_memory_cache() {
-    *CACHE.lock() = ImageLruCache::new(CACHE_MAX_ENTRIES, CACHE_MAX_BYTES);
+    *CACHE.lock() = ImageLruCache::with_decoded_budget(
+        CACHE_MAX_ENTRIES,
+        CACHE_MAX_BYTES,
+        CACHE_MAX_DECODED_BYTES,
+    );
+}
+
+/// Trims the L1 in-memory image cache down to one-third of its current footprint on backgrounding.
+pub fn trim_on_background() {
+    CACHE.lock().trim_fraction(1, 3);
+}
+
+/// Returns a snapshot of current L1 image cache entries, encoded bytes, and estimated decoded RGBA bytes.
+pub fn cache_stats() -> ImageCacheStats {
+    CACHE.lock().stats()
+}
+
+/// Returns the number of cached entries in the L1 image cache.
+pub fn cache_len() -> usize {
+    CACHE.lock().len()
+}
+
+#[cfg(test)]
+pub(crate) fn seed_test_cache_entry(key: &str, width: f32, height: f32, payload_bytes: usize) {
+    let cached = mochi::image_cache::CachedImage {
+        data_url: format!("data:image/png;base64,{}", "A".repeat(payload_bytes)),
+        width,
+        height,
+    };
+    CACHE.lock().insert(key.to_owned(), cached);
 }
 
 /// Fetches raw image bytes using the unified cache hierarchy:
@@ -191,4 +227,25 @@ pub fn rebuild_pinned_covers(settings: &AppSettings, urls: &[String]) -> usize {
         }
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_lru_decoded_budget_and_background_trim() {
+        clear_memory_cache();
+        for idx in 0..6 {
+            seed_test_cache_entry(&format!("https://example.test/page-{idx}.png"), 100.0, 200.0, 64);
+        }
+        let before = cache_stats();
+        assert_eq!(before.entries, 6);
+        assert_eq!(before.estimated_decoded_bytes, 6 * 100 * 200 * 4);
+        trim_on_background();
+        let after = cache_stats();
+        assert_eq!(after.entries, 2);
+        assert!(after.estimated_decoded_bytes <= 2 * 100 * 200 * 4);
+        clear_memory_cache();
+    }
 }

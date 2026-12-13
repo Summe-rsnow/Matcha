@@ -3,15 +3,17 @@
 use std::collections::HashSet;
 
 use bento::format::format_bytes;
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, DownloadStatus};
 use crate::store;
 use crate::ui::{
-    action_sm_disabled, bottom_scroll_clearance, content_type_badge_with_text_reactive,
-    empty_state, focus_ring, icons, page_horizontal_padding, progress_bar,
-    remote_cover_image_reactive, status_badge, t, ButtonKind, ValueTone, MOTION_INSTANT_MS,
+    action_sm_disabled, border_color, bottom_scroll_clearance, card_region_button,
+    content_type_badge_with_text_reactive, control_color, effective_duration_for, empty_state,
+    icons, page_horizontal_padding, progress_bar, radius_tier, remote_cover_image_reactive,
+    status_badge, surface_color, t, text_color_role, BorderRole, ButtonKind, ControlRole,
+    MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 use super::grouping::{group_downloads, matches_filter, WorkDownloadGroup};
@@ -116,7 +118,7 @@ pub(super) fn render_grouped_work_list(
             .pr(px(pad_r))
             .pb(move || px(bottom_scroll_clearance()))
             .child(
-                virtual_list(
+                list(
                     move || groups.with(Vec::len),
                     move |at| {
                         // Zero per-row local signals: derive everything from `groups` at `at.index()`.
@@ -168,7 +170,7 @@ pub(super) fn render_grouped_work_list(
                                         .number_of_lines(1)
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
                                     .child(content_type_badge_with_text_reactive(move || {
                                         group.with(|opt| {
@@ -203,7 +205,8 @@ pub(super) fn render_grouped_work_list(
                                 })
                                 .number_of_lines(1)
                                 .text_xs()
-                                .text_color(move || theme().muted_foreground),
+                                .tabular_nums()
+                                .text_color(move || text_color_role(TextRole::Secondary)),
                             )
                             .child(when(show_progress, move || {
                                 progress_bar(
@@ -216,8 +219,9 @@ pub(super) fn render_grouped_work_list(
                                 )
                             }));
 
-                        let cover_btn = base_button()
-                            .on_press(move || {
+                        let cover_btn = card_region_button(
+                            move || Some(SharedString::from(t("ContextOpenDetail"))),
+                            move || {
                                 if let Some(g) = group.get_untracked() {
                                     if manage_mode.get_untracked() {
                                         selected_keys.update(|set| {
@@ -229,32 +233,36 @@ pub(super) fn render_grouped_work_list(
                                         store::open_detail(g.content_type, g.path_word);
                                     }
                                 }
-                            })
-                            .accessibility_label(move || {
-                                SharedString::from(t("ContextOpenDetail"))
-                            })
-                            .w(px(56.0))
-                            .h(px(76.0))
-                            .flex_shrink_0()
-                            .rounded_md()
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .hover(|s| s.border_color(move || theme().primary))
-                            .focus_visible(focus_ring)
-                            .child(remote_cover_image_reactive(
-                                move || {
-                                    group.with(|opt| {
-                                        opt.as_ref()
-                                            .map(|g| g.work_cover.clone())
-                                            .unwrap_or_default()
-                                    })
-                                },
-                                ResizeMode::Cover,
-                            ));
+                            },
+                        )
+                        .w(px(56.0))
+                        .h(px(76.0))
+                        .flex_shrink_0()
+                        .rounded(move || radius_tier(RadiusTier::Md))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(move || border_color(BorderRole::Subtle))
+                        .hover(|s| s.border_color(move || border_color(BorderRole::Focus)))
+                        .child(remote_cover_image_reactive(
+                            move || {
+                                group.with(|opt| {
+                                    opt.as_ref()
+                                        .map(|g| g.work_cover.clone())
+                                        .unwrap_or_default()
+                                })
+                            },
+                            ResizeMode::Cover,
+                        ));
 
-                        let right_btn = base_button()
-                            .on_press(move || {
+                        let right_btn = card_region_button(
+                            move || {
+                                Some(SharedString::from(group.with(|opt| {
+                                    opt.as_ref()
+                                        .map(|g| g.work_title.clone())
+                                        .unwrap_or_default()
+                                })))
+                            },
+                            move || {
                                 if let Some(g) = group.get_untracked() {
                                     if manage_mode.get_untracked() {
                                         selected_keys.update(|set| {
@@ -267,31 +275,25 @@ pub(super) fn render_grouped_work_list(
                                         selected_work.set(Some((g.content_type, g.path_word)));
                                     }
                                 }
-                            })
-                            .accessibility_label(move || {
-                                SharedString::from(group.with(|opt| {
-                                    opt.as_ref()
-                                        .map(|g| g.work_title.clone())
-                                        .unwrap_or_default()
-                                }))
-                            })
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .focus_visible(focus_ring)
-                            .child(info)
-                            .child(when(
-                                move || !manage_mode.get(),
-                                || {
-                                    view().flex_shrink_0().child(icons::svg_icon(
-                                        icons::CHEVRON_RIGHT,
-                                        16.0,
-                                        move || theme().muted_foreground,
-                                    ))
-                                },
-                            ));
+                            },
+                        )
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .rounded(move || radius_tier(RadiusTier::Md))
+                        .child(info)
+                        .child(when(
+                            move || !manage_mode.get(),
+                            || {
+                                view().flex_shrink_0().child(icons::svg_icon(
+                                    icons::CHEVRON_RIGHT,
+                                    16.0,
+                                    move || text_color_role(TextRole::Secondary),
+                                ))
+                            },
+                        ));
 
                         view()
                             .w_full()
@@ -299,25 +301,28 @@ pub(super) fn render_grouped_work_list(
                             .flex_row()
                             .items_center()
                             .gap_3()
-                            .rounded_xl()
+                            .rounded(move || radius_tier(RadiusTier::Lg))
                             .border_1()
                             .border_color(move || {
                                 if is_checked() {
                                     theme().primary
                                 } else {
-                                    theme().border
+                                    border_color(BorderRole::Subtle)
                                 }
                             })
                             .bg(move || {
                                 if is_checked() {
-                                    theme().accent
+                                    control_color(ControlRole::Selected)
                                 } else {
-                                    theme().card
+                                    surface_color(SurfaceRole::Raised)
                                 }
                             })
-                            .hover(|s| s.border_color(move || theme().primary))
+                            .hover(|s| {
+                                s.bg(move || control_color(ControlRole::Hover).opacity(0.24))
+                                    .border_color(move || border_color(BorderRole::Focus))
+                            })
                             .transition_colors()
-                            .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
+                            .duration(move || effective_duration_for(MotionToken::Hover))
                             .child(when(
                                 move || manage_mode.get(),
                                 move || select_check_badge(is_checked),
@@ -350,9 +355,13 @@ pub(super) fn render_grouped_work_list(
                             }))
                     },
                 )
-                .key("downloads-work-list")
+                .key("downloads-group-list")
                 .keys(move || {
-                    groups.with(|list| list.iter().map(|g| g.key.clone()).collect::<Vec<_>>())
+                    groups.with(|list| {
+                        list.iter()
+                            .map(|g| g.key.clone())
+                            .collect::<Vec<String>>()
+                    })
                 })
                 .row_gap(px(10.0))
                 .estimated_item_size(px(104.0))

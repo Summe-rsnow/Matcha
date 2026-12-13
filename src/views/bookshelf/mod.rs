@@ -5,14 +5,14 @@ mod banner;
 mod cards;
 mod sheets;
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, WorkViewMode};
 use crate::store::{self, Route, ShelfFilter};
 use crate::ui::{
     action, action_busy, empty_state, filter_chip, grid_gap, metrics, page_horizontal_padding,
-    screen_toolbar, status_badge, t, work_scroll_container, ButtonKind, ValueTone,
+    screen_toolbar, status_badge, t, text_color_role, work_scroll_container, ButtonKind,
+    TextRole, ValueTone,
 };
 
 use banner::last_read_banner;
@@ -96,7 +96,7 @@ pub fn bookshelf_screen() -> impl IntoElement {
                         .role(AccessibilityRole::Header)
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
+                        .text_color(move || text_color_role(TextRole::Primary)),
                 )
                 .child(when(
                     || store::bookshelf_update_count() > 0,

@@ -1,7 +1,6 @@
 ﻿//! Settings — Storage, Downloads & 3-tier Disk Cache subsection.
 
 use bento::format::format_bytes;
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::cache::policy::{
@@ -10,8 +9,8 @@ use crate::cache::policy::{
 };
 use crate::store;
 use crate::ui::{
-    action, action_busy, action_sm, card, divider, icons, section_title_with_icon, setting_row,
-    slider, t, text_field, toggle_switch, ButtonKind,
+    action, action_busy, card, divider, icons, responsive_action_sm, section_title_with_icon,
+    setting_row, slider, t, text_color_role, text_field, toggle_switch, ButtonKind, TextRole,
 };
 
 fn format_mb_limit(mb: u64) -> String {
@@ -57,12 +56,12 @@ fn cache_tier_row(
                                 text(move || t(label_key))
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(
                                 text(subtitle)
                                     .text_xs()
-                                    .text_color(move || theme().muted_foreground),
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
                             ),
                     )
                     .child(
@@ -74,10 +73,11 @@ fn cache_tier_row(
                             .child(
                                 text(move || value_display(value_signal.get().round() as u64))
                                     .text_xs()
+                                    .tabular_nums()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
-                            .child(action_sm(
+                            .child(responsive_action_sm(
                                 ButtonKind::Destructive,
                                 move || SharedString::from(t("SettingsCacheClear")),
                                 on_clear,
@@ -113,12 +113,12 @@ fn cache_tier_row(
                         text(move || t(label_key))
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground),
+                            .text_color(move || text_color_role(TextRole::Primary)),
                     )
                     .child(
                         text(subtitle)
                             .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || text_color_role(TextRole::Secondary)),
                     ),
             )
             .child(
@@ -143,11 +143,12 @@ fn cache_tier_row(
                         view().w(px(64.0)).items_end().child(
                             text(move || value_display(value_signal.get().round() as u64))
                                 .text_xs()
+                                .tabular_nums()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         ),
                     )
-                    .child(action_sm(
+                    .child(responsive_action_sm(
                         ButtonKind::Destructive,
                         move || SharedString::from(t("SettingsCacheClear")),
                         on_clear,
@@ -199,14 +200,14 @@ pub(super) fn storage_section(
                             .child(
                                 text(move || t("SettingsChapterConcurrency"))
                                     .text_sm()
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(action_sm(
+                                    .child(responsive_action_sm(
                                         ButtonKind::Secondary,
                                         || SharedString::from("-"),
                                         || {
@@ -225,9 +226,9 @@ pub(super) fn storage_section(
                                         .text_sm()
                                         .tabular_nums()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
-                                    .child(action_sm(
+                                    .child(responsive_action_sm(
                                         ButtonKind::Secondary,
                                         || SharedString::from("+"),
                                         || {
@@ -246,14 +247,14 @@ pub(super) fn storage_section(
                             .child(
                                 text(move || t("SettingsImageConcurrency"))
                                     .text_sm()
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(action_sm(
+                                    .child(responsive_action_sm(
                                         ButtonKind::Secondary,
                                         || SharedString::from("-"),
                                         || {
@@ -272,9 +273,9 @@ pub(super) fn storage_section(
                                         .text_sm()
                                         .tabular_nums()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
-                                    .child(action_sm(
+                                    .child(responsive_action_sm(
                                         ButtonKind::Secondary,
                                         || SharedString::from("+"),
                                         || {
@@ -300,7 +301,7 @@ pub(super) fn storage_section(
                                 format!("{}: {}", t("SettingsDownloadEffective"), store::download_dir_display())
                             })
                             .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || text_color_role(TextRole::Secondary)),
                         )
                         .child(text_field(
                             move || download_dir.get(),
@@ -344,7 +345,7 @@ pub(super) fn storage_section(
                     .child(
                         text(move || t("SettingsCacheDesc"))
                             .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || text_color_role(TextRole::Secondary)),
                     )
                     .child(cache_tier_row(
                         "SettingsCacheApi",
@@ -425,7 +426,8 @@ pub(super) fn storage_section(
                             )
                         })
                         .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                        .tabular_nums()
+                        .text_color(move || text_color_role(TextRole::Secondary)),
                     )
                     .child(
                         view()

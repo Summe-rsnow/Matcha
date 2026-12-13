@@ -2,16 +2,16 @@
 //! replacing the previous monolithic 1,170-line scrolling form.
 
 mod appearance;
+mod keymap;
 mod network;
 mod storage;
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::store::{self, SettingsSection};
 use crate::ui::{
     bottom_scroll_clearance, metrics, page_horizontal_padding, segmented_text_group,
-    segmented_text_item, t,
+    segmented_text_item, t, text_color_role, TextRole,
 };
 
 pub fn settings_screen() -> impl IntoElement {
@@ -78,7 +78,7 @@ pub fn settings_screen() -> impl IntoElement {
                                     .role(AccessibilityRole::Header)
                                     .text_lg()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground)
+                                    .text_color(move || text_color_role(TextRole::Primary))
                             },
                         ))
                         .child(

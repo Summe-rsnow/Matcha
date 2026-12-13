@@ -1,11 +1,12 @@
 //! Desktop shell: hidden 48px title bar, 208px Bookshelf-first sidebar, system tray,
-//! window placement persistence, and frameless reader window chrome.
+//! window placement persistence, desktop keymap, and frameless reader window chrome.
 
 use bento::hotkey::toggle_window_visibility;
+use bento::keymap::{actions as keymap_actions, bind_desktop_keymap};
 use bento::shell::{
     about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
     remember_window_placement, restore_and_focus_window, title_bar_brand_clickable,
-    title_bar_right_with_theme, title_bar_shell,
+    title_bar_right_with_theme, title_bar_shell, toggle_window_fullscreen,
 };
 use bento::updater::UpdateStatus;
 use mochi::hud::bind_frameless_reader_chrome;
@@ -15,13 +16,17 @@ use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
 use crate::ui::{
-    color, icons, search_input_with_submit, sidebar_nav_item_reactive, t,
+    color, content_type_switcher, icons, search_input_with_submit, sidebar_nav_item_reactive, t,
     view_mode_toggle_button,
 };
 
-use super::{content_type_switcher, mobile, workspace};
+use super::{mobile, workspace};
 
-pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<bool>) {
+pub(super) fn install_desktop_hooks(
+    win: WindowRef,
+    close_confirm_open: Signal<bool>,
+    any_modal_open: impl Fn() -> bool + Copy + 'static,
+) {
     remember_window_placement(win.clone(), 960.0, 640.0);
     bind_close_handler(win.clone(), store::close_behavior_untracked, move || {
         close_confirm_open.set(true);
@@ -60,30 +65,24 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
                 .menu([
                     MenuItem::new(crate::i18n::t(loc, "TrayShowHide"))
                         .on_select(move || toggle_window_visibility(&win_toggle)),
-                    MenuItem::new(crate::i18n::t(loc, "TrayBookshelf")).on_select(
-                        move || {
-                            restore_and_focus_window(&win_shelf);
-                            store::navigate(Route::Bookshelf);
-                        },
-                    ),
-                    MenuItem::new(crate::i18n::t(loc, "TrayDownloads")).on_select(
-                        move || {
-                            restore_and_focus_window(&win_dls);
-                            store::navigate(Route::Downloads);
-                        },
-                    ),
+                    MenuItem::new(crate::i18n::t(loc, "TrayBookshelf")).on_select(move || {
+                        restore_and_focus_window(&win_shelf);
+                        store::navigate(Route::Bookshelf);
+                    }),
+                    MenuItem::new(crate::i18n::t(loc, "TrayDownloads")).on_select(move || {
+                        restore_and_focus_window(&win_dls);
+                        store::navigate(Route::Downloads);
+                    }),
                     MenuItem::new(crate::i18n::t(loc, "TrayCheckUpdates"))
                         .on_select(store::check_bookshelf_updates),
                     MenuItem::separator(),
                     autostart_tray_item(),
                     close_behavior_submenu(behavior, store::set_close_behavior),
                     MenuItem::separator(),
-                    MenuItem::new(crate::i18n::t(loc, "TrayAbout")).on_select(
-                        move || {
-                            restore_and_focus_window(&win_about);
-                            store::set_about_open(true);
-                        },
-                    ),
+                    MenuItem::new(crate::i18n::t(loc, "TrayAbout")).on_select(move || {
+                        restore_and_focus_window(&win_about);
+                        store::set_about_open(true);
+                    }),
                     MenuItem::new(crate::i18n::t(loc, "TrayQuit")).on_select(quit),
                 ]),
         );
@@ -91,31 +90,102 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
     cleanup(|| set_tray(None));
 
     // Frameless window chrome while inside Manga/Novel reader
-    bind_frameless_reader_chrome(win, || store::route().is_reader());
+    bind_frameless_reader_chrome(win.clone(), || store::route().is_reader());
+
+    // Scoped Desktop Keymap (`matcha.keymap.v1`, `When::Auto` IME safety, NO `F11`).
+    let win_keymap = win;
+    bind_desktop_keymap(
+        store::desktop_keymap(),
+        || {
+            if store::route().is_reader() {
+                vec!["reader".to_owned()]
+            } else {
+                vec!["main".to_owned()]
+            }
+        },
+        any_modal_open,
+        move |action_id| match action_id {
+            keymap_actions::APP_SETTINGS => {
+                if !store::route().is_reader() {
+                    let _ = store::close_action_sheet();
+                    store::set_about_open(false);
+                    store::navigate(Route::Settings);
+                }
+            }
+            keymap_actions::SEARCH_FOCUS => {
+                if !store::route().is_reader() {
+                    store::request_search_focus();
+                }
+            }
+            keymap_actions::APP_REFRESH => {
+                if !store::route().is_reader() {
+                    store::refresh_current_view();
+                }
+            }
+            keymap_actions::NAVIGATION_BACK => match store::route() {
+                Route::MangaReader { .. } | Route::NovelReader { .. } => store::go_back_from_reader(),
+                Route::Detail { .. } => store::go_back_from_detail(),
+                Route::Bookshelf => {}
+                _ => store::navigate(Route::Bookshelf),
+            },
+            keymap_actions::WINDOW_FULLSCREEN => {
+                toggle_window_fullscreen(&win_keymap);
+            }
+            keymap_actions::READER_NEXT_PAGE => {
+                if matches!(store::route(), Route::MangaReader { .. }) {
+                    store::manga_step_page(1);
+                }
+            }
+            keymap_actions::READER_PREVIOUS_PAGE => {
+                if matches!(store::route(), Route::MangaReader { .. }) {
+                    store::manga_step_page(-1);
+                }
+            }
+            keymap_actions::READER_TOGGLE_HUD => {
+                if store::route().is_reader() {
+                    store::toggle_reader_hud();
+                }
+            }
+            _ => {}
+        },
+    );
 }
 
 fn title_bar() -> impl IntoElement {
     let left = title_bar_brand_clickable(crate::APP_META, || store::set_about_open(true));
+    let search_ref = element_ref();
+    let sr_effect = search_ref.clone();
+    effect(move || {
+        if store::search_focus_seq() > 0 {
+            let sr = sr_effect.clone();
+            spawn(async move {
+                sr.focus();
+            });
+        }
+    });
 
     let center = view()
         .window_drag(false)
         .flex_row()
         .items_center()
         .gap_3()
-        .child(when(
-            || store::route().is_explore(),
-            content_type_switcher,
-        ))
+        .child(when(|| store::route().is_explore(), content_type_switcher))
         .child(view_mode_toggle_button())
         .child(
-            view().w(px(260.0)).child(search_input_with_submit(
-                store::search_query,
-                move || t("SearchPlaceholder").to_owned(),
-                move || SharedString::from(t("SearchPlaceholder")),
-                |v: &str| store::set_search_query(v),
-                |_: &str| store::submit_search(),
-                || store::set_search_query(""),
-            )),
+            view()
+                .w(px(260.0))
+                .child(
+                    search_input_with_submit(
+                        store::search_query,
+                        move || t("SearchPlaceholder").to_owned(),
+                        move || SharedString::from(t("SearchPlaceholder")),
+                        |v: &str| store::set_search_query(v),
+                        |_: &str| store::submit_search(),
+                        || store::set_search_query(""),
+                    )
+                    .element_ref(&search_ref)
+                    .test_id("desktop-search-input"),
+                ),
         );
 
     let right_actions = view()
@@ -156,7 +226,11 @@ fn sidebar() -> impl IntoElement {
                     Some(u)
                 } else {
                     let total = store::bookshelf().len();
-                    if total > 0 { Some(total) } else { None }
+                    if total > 0 {
+                        Some(total)
+                    } else {
+                        None
+                    }
                 }
             },
             || store::navigate(Route::Bookshelf),
@@ -192,7 +266,11 @@ fn sidebar() -> impl IntoElement {
                     Some(active)
                 } else {
                     let total = store::downloads().len();
-                    if total > 0 { Some(total) } else { None }
+                    if total > 0 {
+                        Some(total)
+                    } else {
+                        None
+                    }
                 }
             },
             || store::navigate(Route::Downloads),

@@ -13,76 +13,15 @@ use bento::shell::{
     confirm_close_dialog, is_mobile_platform, mobile_aware_notice_overlay, ViewportClass,
 };
 use bento::updater::about_dialog_with_tagline;
-use nsh_base::{button as base_button, theme};
 use nsh_core::element::desktop::current_window;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
-use crate::db::models::ContentType;
 use crate::store::{self, Route};
 use crate::ui::{
-    action_sheet, color, content_type_icon, focus_ring, icons, t, MOTION_FAST_MS,
+    action_sheet, color, surface_color, t, text_color_role, SurfaceRole, TextRole,
 };
 use crate::views;
-
-/// Shared Manga / Light-Novel segmented toggle button used by both Desktop title bar
-/// and Mobile explore top bar.
-pub(super) fn content_type_tab(ct: ContentType, label_key: &'static str) -> impl IntoElement {
-    let active = move || store::content_type() == ct;
-    let is_mobile = is_mobile_platform();
-    base_button()
-        .on_press(move || store::set_content_type(ct))
-        .selected(active)
-        .h(px(if is_mobile { 30.0 } else { 26.0 }))
-        .px(px(if is_mobile { 12.0 } else { 10.0 }))
-        .rounded_full()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .style_when(active, |s| s.bg(move || theme().card).shadow_xs())
-        .transition_colors()
-        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-        .focus_visible(focus_ring)
-        .child(icons::svg_icon(content_type_icon(ct), 13.0, move || {
-            if active() {
-                theme().primary
-            } else {
-                theme().muted_foreground
-            }
-        }))
-        .child(
-            text(move || t(label_key))
-                .text_xs()
-                .style_with(move |s| {
-                    if active() {
-                        s.font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().foreground)
-                    } else {
-                        s.text_color(move || theme().muted_foreground)
-                    }
-                }),
-        )
-}
-
-/// Concentric pill switcher housing Manga & Light Novel tabs (`rounded_full` outer + inner).
-///
-/// Built directly on `view().rounded_full()` instead of `segmented_text_group()` so Bento's
-/// reactive `.rounded(radius)` binding never overwrites the outer full-pill corner radius.
-pub(super) fn content_type_switcher() -> impl IntoElement {
-    view()
-        .test_id("content-type-switcher")
-        .flex_row()
-        .items_center()
-        .gap(px(2.0))
-        .p(px(2.0))
-        .rounded_full()
-        .overflow_hidden()
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().muted)
-        .child(content_type_tab(ContentType::Manga, "TypeManga"))
-        .child(content_type_tab(ContentType::Novel, "TypeNovel"))
-}
 
 pub fn screen() -> impl IntoElement {
     let is_mobile = is_mobile_platform();
@@ -91,6 +30,12 @@ pub fn screen() -> impl IntoElement {
     let compact_nav = move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact();
     let mobile_search_open = signal(false);
     let close_confirm_open = signal(false);
+
+    let any_modal_open = move || {
+        close_confirm_open.get()
+            || store::about_open()
+            || store::active_action_sheet().is_some()
+    };
 
     store::notices().install_auto_dismiss();
 
@@ -103,10 +48,10 @@ pub fn screen() -> impl IntoElement {
             store::handle_mobile_back()
         });
     } else {
-        desktop::install_desktop_hooks(win.clone(), close_confirm_open);
+        desktop::install_desktop_hooks(win.clone(), close_confirm_open, any_modal_open);
     }
 
-    // Global Escape shortcut for non-reader modals, search bars, and detail screens
+    // Global Escape shortcut (recording isolation first, then sheets/modals/search/detail)
     on_key_with(
         "escape",
         KeyOptions {
@@ -116,6 +61,10 @@ pub fn screen() -> impl IntoElement {
         move |_| {
             let route = untracked(store::route);
             if route.is_reader() {
+                return;
+            }
+            if store::is_keymap_recording() {
+                store::set_keymap_recording(false);
                 return;
             }
             if store::close_action_sheet() {
@@ -152,10 +101,10 @@ pub fn screen() -> impl IntoElement {
             } else if is_reader() {
                 AdaptiveColor::from(color("reader-canvas").dark)
             } else {
-                theme().background
+                surface_color(SurfaceRole::Base)
             }
         })
-        .text_color(move || theme().foreground)
+        .text_color(move || text_color_role(TextRole::Primary))
         // Main adaptive shell (Edge-to-Edge: top/bottom/side safe areas are handled per surface)
         .child(
             view()
@@ -190,7 +139,7 @@ pub fn screen() -> impl IntoElement {
                     }
                 })
                 .child(
-                    nsh_core::element::screen()
+                    nsh_base::nav_page()
                         .hidden()
                         .status_bar(
                             StatusBarSetting::default()
@@ -218,11 +167,7 @@ pub fn screen() -> impl IntoElement {
         // Floating notices overlay (lifts clear of mobile floating dock and gesture bar)
         .child(mobile_aware_notice_overlay(
             &store::notices(),
-            move || {
-                !close_confirm_open.get()
-                    && !store::about_open()
-                    && store::active_action_sheet().is_none()
-            },
+            move || !any_modal_open() && !is_reader(),
         ))
         // About & updater dialog
         .child(when(store::about_open, || {

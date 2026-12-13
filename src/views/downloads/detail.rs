@@ -2,14 +2,16 @@
 
 use std::collections::HashSet;
 
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, DownloadStatus, DownloadTask};
 use crate::store;
 use crate::ui::{
-    action_sm, action_sm_disabled, bottom_scroll_clearance, empty_state, focus_ring,
-    page_horizontal_padding, progress_bar, status_badge, t, ButtonKind, ValueTone,
+    action_sm, action_sm_disabled, border_color, bottom_scroll_clearance, card_region_button,
+    control_color, effective_duration_for, empty_state, page_horizontal_padding, progress_bar,
+    radius_tier, status_badge, surface_color, t, text_color_role, BorderRole, ButtonKind,
+    ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 use super::grouping::matches_filter;
@@ -170,7 +172,7 @@ pub(super) fn render_work_download_detail(
             .pr(px(pad_r))
             .pb(move || px(bottom_scroll_clearance()))
             .child(
-                virtual_list(
+                list(
                     move || tasks.with(Vec::len),
                     move |at| {
                         // Zero per-row local signals: derive everything from `tasks` at `at.index()`.
@@ -234,8 +236,9 @@ pub(super) fn render_work_download_detail(
                                             })
                                             .number_of_lines(1)
                                             .text_sm()
+                                            .tabular_nums()
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(move || theme().foreground),
+                                            .text_color(move || text_color_role(TextRole::Primary)),
                                         )
                                         .child(status_badge(
                                             move || {
@@ -301,22 +304,28 @@ pub(super) fn render_work_download_detail(
                                 .items_center()
                                 .justify_between()
                                 .gap_3()
-                                .rounded_xl()
+                                .rounded(move || radius_tier(RadiusTier::Lg))
                                 .border_1()
                                 .border_color(move || {
                                     if is_checked() {
                                         theme().primary
                                     } else {
-                                        theme().border
+                                        border_color(BorderRole::Subtle)
                                     }
                                 })
                                 .bg(move || {
                                     if is_checked() {
-                                        theme().accent
+                                        control_color(ControlRole::Selected)
                                     } else {
-                                        theme().card
+                                        surface_color(SurfaceRole::Raised)
                                     }
                                 })
+                                .hover(|s| {
+                                    s.bg(move || control_color(ControlRole::Hover).opacity(0.24))
+                                        .border_color(move || border_color(BorderRole::Focus))
+                                })
+                                .transition_colors()
+                                .duration(move || effective_duration_for(MotionToken::Hover))
                                 .child(
                                     view()
                                         .flex_1()
@@ -339,8 +348,15 @@ pub(super) fn render_work_download_detail(
                         when(
                             move || manage_mode.get(),
                             move || {
-                                base_button()
-                                    .on_press(move || {
+                                card_region_button(
+                                    move || {
+                                        Some(SharedString::from(task.with(|opt| {
+                                            opt.as_ref()
+                                                .map(|t| t.chapter_name.clone())
+                                                .unwrap_or_default()
+                                        })))
+                                    },
+                                    move || {
                                         if let Some(t) = task.get_untracked() {
                                             selected_keys.update(|set| {
                                                 if !set.remove(&t.id) {
@@ -348,17 +364,11 @@ pub(super) fn render_work_download_detail(
                                                 }
                                             });
                                         }
-                                    })
-                                    .accessibility_label(move || {
-                                        SharedString::from(task.with(|opt| {
-                                            opt.as_ref()
-                                                .map(|t| t.chapter_name.clone())
-                                                .unwrap_or_default()
-                                        }))
-                                    })
-                                    .w_full()
-                                    .focus_visible(focus_ring)
-                                    .child(make_row())
+                                    },
+                                )
+                                .w_full()
+                                .rounded(move || radius_tier(RadiusTier::Lg))
+                                .child(make_row())
                             },
                         )
                         .otherwise(make_row)
@@ -366,10 +376,14 @@ pub(super) fn render_work_download_detail(
                 )
                 .key("downloads-detail-list")
                 .keys(move || {
-                    tasks.with(|list| list.iter().map(|t| t.id.clone()).collect::<Vec<_>>())
+                    tasks.with(|list| {
+                        list.iter()
+                            .map(|t| t.id.clone())
+                            .collect::<Vec<String>>()
+                    })
                 })
                 .row_gap(px(8.0))
-                .estimated_item_size(px(if is_mobile { 92.0 } else { 68.0 }))
+                .estimated_item_size(px(72.0))
                 .viewport(ListViewport::Parent),
             )
     })

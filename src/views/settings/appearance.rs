@@ -1,91 +1,99 @@
-﻿//! Settings — Appearance, Language, Accent Color & Reader Status Bar subsection.
+﻿//! Settings — Appearance, Language, Accent Color, Reader Status Bar & Desktop Keymap subsection.
 
-use bento::shell::ThemeMode;
-use nsh_base::theme;
+use bento::shell::{is_mobile_platform, ThemeMode};
 use nsh_core::prelude::*;
 
 use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
     accent_color_picker, card, icons, section_title_with_icon, segmented_text_group,
-    segmented_text_item, setting_row, t, toggle_switch,
+    segmented_text_item, setting_row, t, text_color_role, toggle_switch, TextRole,
 };
 
+use super::keymap::desktop_keymap_card;
+
 pub(super) fn appearance_section() -> impl IntoElement {
-    card()
-        .p_4()
+    let is_mobile = is_mobile_platform();
+    view()
+        .w_full()
         .gap_4()
-        .child(section_title_with_icon(icons::SUN, move || {
-            SharedString::from(t("SettingsAppearance"))
-        }))
-        .child(setting_row(
-            move || SharedString::from(t("SettingsT2s")),
-            move || SharedString::from(t("SettingsT2sDesc")),
-            toggle_switch(
-                || store::settings().convert_t2s,
-                "Traditional to Simplified",
-                None,
-                store::set_convert_t2s,
-            ),
-        ))
-        .child(setting_row(
-            move || SharedString::from(t("SettingsLang")),
-            move || SharedString::from(t("SettingsLangDesc")),
-            segmented_text_group()
-                .child(segmented_text_item(
-                    || store::locale() == Locale::ZhCn,
-                    "简体中文",
-                    || store::set_locale(Locale::ZhCn),
-                ))
-                .child(segmented_text_item(
-                    || store::locale() == Locale::EnUs,
-                    "English",
-                    || store::set_locale(Locale::EnUs),
-                )),
-        ))
-        .child(setting_row(
-            move || SharedString::from(t("SettingsTheme")),
-            move || SharedString::from(t("SettingsThemeDesc")),
-            segmented_text_group()
-                .child(segmented_text_item(
-                    || store::theme_mode() == ThemeMode::System,
-                    move || SharedString::from(t("SettingsThemeSystem")),
-                    || store::set_theme_mode(ThemeMode::System),
-                ))
-                .child(segmented_text_item(
-                    || store::theme_mode() == ThemeMode::Light,
-                    move || SharedString::from(t("SettingsThemeLight")),
-                    || store::set_theme_mode(ThemeMode::Light),
-                ))
-                .child(segmented_text_item(
-                    || store::theme_mode() == ThemeMode::Dark,
-                    move || SharedString::from(t("SettingsThemeDark")),
-                    || store::set_theme_mode(ThemeMode::Dark),
-                )),
-        ))
         .child(
-            view()
-                .gap_2()
+            card()
+                .p_4()
+                .gap_4()
+                .child(section_title_with_icon(icons::SUN, move || {
+                    SharedString::from(t("SettingsAppearance"))
+                }))
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsT2s")),
+                    move || SharedString::from(t("SettingsT2sDesc")),
+                    toggle_switch(
+                        || store::settings().convert_t2s,
+                        "Traditional to Simplified",
+                        None,
+                        store::set_convert_t2s,
+                    ),
+                ))
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsLang")),
+                    move || SharedString::from(t("SettingsLangDesc")),
+                    segmented_text_group()
+                        .child(segmented_text_item(
+                            || store::locale() == Locale::ZhCn,
+                            "简体中文",
+                            || store::set_locale(Locale::ZhCn),
+                        ))
+                        .child(segmented_text_item(
+                            || store::locale() == Locale::EnUs,
+                            "English",
+                            || store::set_locale(Locale::EnUs),
+                        )),
+                ))
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsTheme")),
+                    move || SharedString::from(t("SettingsThemeDesc")),
+                    segmented_text_group()
+                        .child(segmented_text_item(
+                            || store::theme_mode() == ThemeMode::System,
+                            move || SharedString::from(t("SettingsThemeSystem")),
+                            || store::set_theme_mode(ThemeMode::System),
+                        ))
+                        .child(segmented_text_item(
+                            || store::theme_mode() == ThemeMode::Light,
+                            move || SharedString::from(t("SettingsThemeLight")),
+                            || store::set_theme_mode(ThemeMode::Light),
+                        ))
+                        .child(segmented_text_item(
+                            || store::theme_mode() == ThemeMode::Dark,
+                            move || SharedString::from(t("SettingsThemeDark")),
+                            || store::set_theme_mode(ThemeMode::Dark),
+                        )),
+                ))
                 .child(
-                    text(move || t("SettingsAccentColor"))
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().foreground),
+                    view()
+                        .gap_2()
+                        .child(
+                            text(move || t("SettingsAccentColor"))
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || text_color_role(TextRole::Primary)),
+                        )
+                        .child(accent_color_picker(
+                            || store::settings().accent_color,
+                            None,
+                            store::set_accent_color,
+                        )),
                 )
-                .child(accent_color_picker(
-                    || store::settings().accent_color,
-                    None,
-                    store::set_accent_color,
+                .child(setting_row(
+                    move || SharedString::from(t("ReaderStatusBarSetting")),
+                    move || SharedString::from(t("ReaderStatusBarSettingDesc")),
+                    toggle_switch(
+                        || store::settings().reader_show_status_bar,
+                        "Reader bottom status bar",
+                        None,
+                        store::set_reader_show_status_bar,
+                    ),
                 )),
         )
-        .child(setting_row(
-            move || SharedString::from(t("ReaderStatusBarSetting")),
-            move || SharedString::from(t("ReaderStatusBarSettingDesc")),
-            toggle_switch(
-                || store::settings().reader_show_status_bar,
-                "Reader bottom status bar",
-                None,
-                store::set_reader_show_status_bar,
-            ),
-        ))
+        .child(when(move || !is_mobile, desktop_keymap_card))
 }

@@ -38,6 +38,27 @@ pub fn save_settings(db: &Database, settings: &AppSettings) -> Result<(), String
     Ok(())
 }
 
+pub fn get_keymap_json(db: &Database) -> Option<String> {
+    let tx = db.begin_read().ok()?;
+    let table = tx.open_table(SETTINGS_TABLE).ok()?;
+    table
+        .get("matcha.keymap.v1")
+        .ok()?
+        .map(|v| v.value().to_owned())
+}
+
+pub fn save_keymap_json(db: &Database, json: &str) -> Result<(), String> {
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
+        table
+            .insert("matcha.keymap.v1", json)
+            .map_err(map_err)?;
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
 pub fn get_bookshelf(db: &Database) -> Result<Vec<BookshelfItem>, String> {
     let tx = db.begin_read().map_err(map_err)?;
     let table = tx.open_table(BOOKSHELF_TABLE).map_err(map_err)?;

@@ -6,7 +6,8 @@ use nsh_core::prelude::*;
 use crate::store;
 use crate::ui::{
     action_sm, filter_chip, filter_chips_skeleton, metrics, page_horizontal_padding,
-    paged_work_scroll_container_with_header, screen_toolbar, t, ButtonKind,
+    paged_work_scroll_container_with_header, screen_toolbar, t, text_color_role, ButtonKind,
+    TextRole,
 };
 
 const DEFAULT_VISIBLE_THEMES: usize = 16;
@@ -28,7 +29,7 @@ pub fn category_screen() -> impl IntoElement {
                 .role(AccessibilityRole::Header)
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
+                .text_color(move || text_color_role(TextRole::Primary)),
             view(),
             true,
         ));

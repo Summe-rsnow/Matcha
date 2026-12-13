@@ -1,18 +1,25 @@
 //! Online Discover Home screen: progressive per-block editorial banners & sections
-//! with component skeletons and isolated per-section error recovery.
+//! with Bento 2.0 semantic roles, skeletons, isolated error recovery, and §06 Shared Element `X`.
 
-use nsh_base::{button as base_button, theme};
+use std::sync::Arc;
+
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, WorkSummary, WorkViewMode};
 use crate::store::{self, DiscoverSlot, DiscoverSlotKind};
 use crate::ui::{
-    action_busy, action_sm, banner_skeleton, card, content_type_badge_with_text, focus_ring,
-    grid_gap, hint_tooltip, icons, metrics, open_work_summary_sheet, page_horizontal_padding,
-    remote_cover_image, screen_toolbar, status_badge, styled_context_menu, styled_menu_item,
-    styled_menu_separator, t, work_grid_skeleton, work_item_view, work_scroll_container,
-    ButtonKind, ValueTone, MOTION_FAST_MS,
+    action_busy, action_sm, banner_skeleton, border_color, card, card_region_button,
+    card_touch_action_button, carousel_arrow_button, carousel_dot_button,
+    content_type_badge_with_text, control_color, effective_duration_for, grid_gap, hint_tooltip,
+    icons, metrics, open_work_summary_sheet, page_horizontal_padding, radius_tier,
+    remote_cover_image, screen_toolbar, shared_element_transition, status_badge,
+    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
+    text_color_role, work_grid_skeleton, work_item_view_scoped, work_scroll_container, BorderRole,
+    ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
+
+const DISCOVER_SCOPE: &str = "discover";
 
 fn render_spotlight_carousel(
     banners: Vec<WorkSummary>,
@@ -45,132 +52,182 @@ fn render_spotlight_carousel(
 
         let mut slides_row = view().w_full().flex_row().gap_3();
         for offset in 0..visible_slots {
-            let b = &banners[(active + offset) % count];
+            let banner_idx = (active + offset) % count;
+            let b = &banners[banner_idx];
             let ct = b.content_type;
             let pw_shelf = b.path_word.clone();
             let pw_check = b.path_word.clone();
+            let pw_lift = b.path_word.clone();
+            let pw_shared = b.path_word.clone();
             let b_open = b.clone();
             let b_menu_open = b.clone();
             let b_menu = b.clone();
             let title = b.title.clone();
+            let a11y_title = b.title.clone();
             let brief = b.brief.clone();
             let authors = b.authors.join(" / ");
             let status_str = b.status_display.clone();
             let last_ch = b.last_chapter_name.clone().unwrap_or_default();
             let cover = b.cover.clone();
+            let cover_shared = cover.clone();
             let subtitle_text = if !brief.is_empty() { brief } else { authors };
+            let dup_count = store::discover_work_occurrence_count(ct, &b.path_word);
 
-            let banner_card = base_button()
-                .on_press(move || store::open_detail_with_preview(b_open.clone()))
+            let is_lifted = move || store::is_shared_cover_lifted(DISCOVER_SCOPE, ct, &pw_lift);
+            let shared_key = Arc::new(move || -> Option<Arc<str>> {
+                store::card_shared_element_key(
+                    DISCOVER_SCOPE,
+                    ct,
+                    &pw_shared,
+                    &cover_shared,
+                    dup_count,
+                )
+            });
+
+            let banner_card = view()
                 .w(px(slot_w))
                 .h(px(card_h))
                 .flex_shrink_0()
                 .flex_row()
-                .rounded_xl()
+                .rounded(move || radius_tier(RadiusTier::Lg))
                 .overflow_hidden()
-                .bg(move || theme().card)
+                .bg(move || surface_color(SurfaceRole::Raised))
                 .border_1()
-                .border_color(move || theme().border)
-                .hover(|s| s.border_color(move || theme().primary))
-                .focus_visible(focus_ring)
+                .border_color(move || border_color(BorderRole::Subtle))
+                .hover(|s| {
+                    s.bg(move || control_color(ControlRole::Hover).opacity(0.24))
+                        .border_color(move || border_color(BorderRole::Focus))
+                })
+                .transition_colors()
+                .duration(move || effective_duration_for(MotionToken::Hover))
                 .child(
-                    view()
-                        .w(px(cover_w))
-                        .h_full()
-                        .flex_shrink_0()
-                        .relative()
-                        .overflow_hidden()
-                        .bg(move || theme().muted)
-                        .child(remote_cover_image(cover, ResizeMode::Cover))
-                        .child(when(
-                            move || store::is_in_bookshelf(ct, &pw_shelf),
-                            || {
-                                view()
-                                    .absolute()
-                                    .top(px(6.0))
-                                    .right(px(6.0))
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(move || theme().primary)
-                                    .tooltip(hint_tooltip(move || {
-                                        SharedString::from(t("BookshelfAdded"))
-                                    }))
-                                    .child(icons::svg_icon(icons::BOOKMARK, 12.0, move || {
-                                        theme().primary_foreground
-                                    }))
-                            },
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h_full()
-                        .p(px(if is_mobile { 12.0 } else { 14.0 }))
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            view()
-                                .w_full()
-                                .gap_1p5()
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(content_type_badge_with_text(ct))
-                                        .child(when(
-                                            {
-                                                let s = status_str.clone();
-                                                move || !s.is_empty()
-                                            },
-                                            {
-                                                let s = status_str;
-                                                move || status_badge(s.clone(), ValueTone::Ok)
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    text(title)
-                                        .number_of_lines(2)
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
-                                )
-                                .child(when(
-                                    {
-                                        let sub = subtitle_text.clone();
-                                        move || !sub.is_empty()
-                                    },
-                                    {
-                                        let sub = subtitle_text;
-                                        move || {
-                                            text(sub.clone())
-                                                .number_of_lines(2)
-                                                .text_xs()
-                                                .text_color(move || theme().muted_foreground)
-                                        }
-                                    },
-                                )),
+                    card_region_button(Some(SharedString::from(a11y_title)), move || {
+                        store::open_detail_from_card(
+                            b_open.clone(),
+                            DISCOVER_SCOPE,
+                            banner_idx,
+                            dup_count,
                         )
-                        .child(when(
-                            {
-                                let lc = last_ch.clone();
-                                move || !lc.is_empty()
-                            },
-                            {
-                                let lc = last_ch;
+                    })
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex_row()
+                    .child(
+                        view()
+                            .w(px(cover_w))
+                            .h_full()
+                            .flex_shrink_0()
+                            .relative()
+                            .overflow_hidden()
+                            .bg(move || surface_color(SurfaceRole::Inset))
+                            .child(when(
+                                move || !is_lifted(),
                                 move || {
-                                    text(lc.clone())
-                                        .number_of_lines(1)
-                                        .text_xs()
-                                        .text_color(move || theme().muted_foreground)
-                                }
-                            },
-                        )),
+                                    let c = cover.clone();
+                                    let sk = shared_key.clone();
+                                    view()
+                                        .w_full()
+                                        .h_full()
+                                        .shared_element(move || sk())
+                                        .shared_transition(shared_element_transition)
+                                        .child(remote_cover_image(c, ResizeMode::Cover))
+                                },
+                            ))
+                            .child(when(
+                                move || store::is_in_bookshelf(ct, &pw_shelf),
+                                || {
+                                    view()
+                                        .absolute()
+                                        .top(px(6.0))
+                                        .right(px(6.0))
+                                        .w(px(22.0))
+                                        .h(px(22.0))
+                                        .rounded(move || radius_tier(RadiusTier::Full))
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(move || theme().primary)
+                                        .tooltip(hint_tooltip(move || {
+                                            SharedString::from(t("BookshelfAdded"))
+                                        }))
+                                        .child(icons::svg_icon(icons::BOOKMARK, 12.0, move || {
+                                            theme().primary_foreground
+                                        }))
+                                },
+                            )),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .p(px(if is_mobile { 12.0 } else { 14.0 }))
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                view()
+                                    .w_full()
+                                    .gap_1p5()
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(content_type_badge_with_text(ct))
+                                            .child(when(
+                                                {
+                                                    let s = status_str.clone();
+                                                    move || !s.is_empty()
+                                                },
+                                                {
+                                                    let s = status_str;
+                                                    move || status_badge(s.clone(), ValueTone::Ok)
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        text(title)
+                                            .number_of_lines(2)
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || text_color_role(TextRole::Primary)),
+                                    )
+                                    .child(when(
+                                        {
+                                            let sub = subtitle_text.clone();
+                                            move || !sub.is_empty()
+                                        },
+                                        {
+                                            let sub = subtitle_text;
+                                            move || {
+                                                text(sub.clone())
+                                                    .number_of_lines(2)
+                                                    .text_xs()
+                                                    .text_color(move || {
+                                                        text_color_role(TextRole::Secondary)
+                                                    })
+                                            }
+                                        },
+                                    )),
+                            )
+                            .child(when(
+                                {
+                                    let lc = last_ch.clone();
+                                    move || !lc.is_empty()
+                                },
+                                {
+                                    let lc = last_ch;
+                                    move || {
+                                        text(lc.clone())
+                                            .number_of_lines(1)
+                                            .text_xs()
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            })
+                                    }
+                                },
+                            )),
+                    ),
                 );
 
             slides_row = slides_row.child(if is_mobile {
@@ -179,21 +236,14 @@ fn render_spotlight_carousel(
                     .relative()
                     .child(banner_card)
                     .child(
-                        base_button()
-                            .on_press(move || open_work_summary_sheet(b_sheet.clone()))
-                            .accessibility_label(t("MoreActions"))
+                        view()
                             .absolute()
-                            .top(px(6.0))
-                            .right(px(6.0))
-                            .w(px(30.0))
-                            .h(px(30.0))
-                            .rounded_full()
-                            .items_center()
-                            .justify_center()
-                            .bg(move || theme().card.opacity(0.85))
-                            .child(icons::svg_icon(icons::MORE_HORIZONTAL, 15.0, move || {
-                                theme().foreground
-                            })),
+                            .top(px(0.0))
+                            .right(px(0.0))
+                            .child(card_touch_action_button(
+                                move || SharedString::from(t("MoreActions")),
+                                move || open_work_summary_sheet(b_sheet.clone()),
+                            )),
                     )
                     .into_element()
             } else {
@@ -201,7 +251,14 @@ fn render_spotlight_carousel(
                     .trigger(banner_card)
                     .child(styled_menu_item(
                         move || SharedString::from(t("ContextOpenDetail")),
-                        move || store::open_detail_with_preview(b_menu_open.clone()),
+                        move || {
+                            store::open_detail_from_card(
+                                b_menu_open.clone(),
+                                DISCOVER_SCOPE,
+                                banner_idx,
+                                dup_count,
+                            )
+                        },
                     ))
                     .child(styled_menu_separator())
                     .child(styled_menu_item(
@@ -226,78 +283,34 @@ fn render_spotlight_carousel(
             .gap_2();
 
         if count > 1 {
-            dots_row = dots_row.child(
-                base_button()
-                    .on_press(move || {
-                        let cur = store::discover_banner_idx() % count;
-                        store::set_discover_banner_idx((cur + count - 1) % count);
-                    })
-                    .accessibility_label(Some(SharedString::from("Previous slide")))
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_full()
-                    .items_center()
-                    .justify_center()
-                    .hover(|s| s.bg(move || theme().muted))
-                    .focus_visible(focus_ring)
-                    .child(icons::svg_icon(icons::CHEVRON_LEFT, 14.0, move || {
-                        theme().muted_foreground
-                    })),
-            );
+            dots_row = dots_row.child(carousel_arrow_button(
+                icons::CHEVRON_LEFT,
+                "Previous slide",
+                move || {
+                    let cur = store::discover_banner_idx() % count;
+                    store::set_discover_banner_idx((cur + count - 1) % count);
+                },
+            ));
         }
 
         let mut dots = view().flex_row().items_center().gap_1p5();
         for i in 0..count {
             let is_cur = i == active;
-            dots = dots.child(
-                base_button()
-                    .on_press(move || store::set_discover_banner_idx(i))
-                    .accessibility_label(Some(SharedString::from(format!("Slide {}", i + 1))))
-                    .w(px(if is_cur { 20.0 } else { 7.0 }))
-                    .h(px(7.0))
-                    .rounded_full()
-                    .bg(move || {
-                        if is_cur {
-                            theme().primary
-                        } else {
-                            theme().border
-                        }
-                    })
-                    .hover(move |s| {
-                        s.bg(move || {
-                            if is_cur {
-                                theme().primary
-                            } else {
-                                theme().muted_foreground
-                            }
-                        })
-                    })
-                    .transition_all()
-                    .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-                    .focus_visible(focus_ring),
-            );
+            dots = dots.child(carousel_dot_button(is_cur, i, move || {
+                store::set_discover_banner_idx(i)
+            }));
         }
         dots_row = dots_row.child(dots);
 
         if count > 1 {
-            dots_row = dots_row.child(
-                base_button()
-                    .on_press(move || {
-                        let cur = store::discover_banner_idx() % count;
-                        store::set_discover_banner_idx((cur + 1) % count);
-                    })
-                    .accessibility_label(Some(SharedString::from("Next slide")))
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_full()
-                    .items_center()
-                    .justify_center()
-                    .hover(|s| s.bg(move || theme().muted))
-                    .focus_visible(focus_ring)
-                    .child(icons::svg_icon(icons::CHEVRON_RIGHT, 14.0, move || {
-                        theme().muted_foreground
-                    })),
-            );
+            dots_row = dots_row.child(carousel_arrow_button(
+                icons::CHEVRON_RIGHT,
+                "Next slide",
+                move || {
+                    let cur = store::discover_banner_idx() % count;
+                    store::set_discover_banner_idx((cur + 1) % count);
+                },
+            ));
         }
 
         view()
@@ -317,6 +330,7 @@ fn render_discover_section(
     is_list: bool,
     is_mobile: bool,
     card_w: Signal<f32>,
+    base_idx: usize,
 ) -> AnyElement {
     let header = view()
         .flex_row()
@@ -327,7 +341,7 @@ fn render_discover_section(
             text(move || t(title_key))
                 .text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
+                .text_color(move || text_color_role(TextRole::Primary)),
         );
 
     let body: AnyElement = match slot {
@@ -340,7 +354,7 @@ fn render_discover_section(
             .child(
                 text(move || t("NoResults"))
                     .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                    .text_color(move || text_color_role(TextRole::Secondary)),
             )
             .into_element(),
         DiscoverSlot::Ready(items) => {
@@ -353,8 +367,14 @@ fn render_discover_section(
                     .flex_wrap()
                     .gap(px(grid_gap()))
             };
-            for item in items {
-                grid = grid.child(work_item_view(item, None, move || card_w.get()));
+            for (i, item) in items.into_iter().enumerate() {
+                let dup = store::discover_work_occurrence_count(item.content_type, &item.path_word);
+                grid = grid.child(work_item_view_scoped(
+                    item,
+                    None,
+                    move || card_w.get(),
+                    Some((DISCOVER_SCOPE, base_idx + i, dup)),
+                ));
             }
             grid.into_element()
         }
@@ -408,7 +428,7 @@ pub fn discover_screen() -> impl IntoElement {
                 .role(AccessibilityRole::Header)
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || theme().foreground),
+                .text_color(move || text_color_role(TextRole::Primary)),
             action_busy(
                 ButtonKind::Secondary,
                 move || {
@@ -438,7 +458,6 @@ pub fn discover_screen() -> impl IntoElement {
 
             match ct {
                 ContentType::Manga => {
-                    // Banner slot: falls back to recs/popular if banner fails or is empty
                     let banner_el: AnyElement = match &slots.banners {
                         DiscoverSlot::Ready(b) if !b.is_empty() => {
                             render_spotlight_carousel(b.clone(), is_mobile, container_w)
@@ -477,6 +496,7 @@ pub fn discover_screen() -> impl IntoElement {
                             is_list,
                             is_mobile,
                             card_w,
+                            6,
                         ))
                         .child(render_discover_section(
                             "DiscoverSectionNewest",
@@ -485,6 +505,7 @@ pub fn discover_screen() -> impl IntoElement {
                             is_list,
                             is_mobile,
                             card_w,
+                            18,
                         ))
                         .child(render_discover_section(
                             "DiscoverSectionPopular",
@@ -493,6 +514,7 @@ pub fn discover_screen() -> impl IntoElement {
                             is_list,
                             is_mobile,
                             card_w,
+                            30,
                         ));
                 }
                 ContentType::Novel => {
@@ -518,6 +540,7 @@ pub fn discover_screen() -> impl IntoElement {
                             is_list,
                             is_mobile,
                             card_w,
+                            6,
                         ))
                         .child(render_discover_section(
                             "DiscoverSectionNovelLatest",
@@ -526,6 +549,7 @@ pub fn discover_screen() -> impl IntoElement {
                             is_list,
                             is_mobile,
                             card_w,
+                            18,
                         ));
                 }
             }

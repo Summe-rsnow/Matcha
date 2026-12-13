@@ -1,5 +1,5 @@
-//! Work Detail screen with fine-grained reactive sections (zero full-page rebuilds
-//! on chapter selection or download progress) and Edge-to-Edge mobile safe areas.
+//! Work Detail screen with fine-grained reactive sections, Bento 2.0 semantic roles,
+//! Motion 2.0 `N`/`O`/`I` transitions, and §06 Shared Element (`X`) cover handoff.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -8,10 +8,12 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ChapterItem, ContentType, DownloadStatus};
-use crate::store;
+use crate::store::{self, DetailTransitionKind};
 use crate::ui::{
-    action, action_busy, action_sm, card, chapter_tiles_skeleton, detail_hero_skeleton,
-    filter_chip, icons, metrics, page_horizontal_padding, safe_insets, t, ButtonKind,
+    action, action_busy, action_sm, border_color, card, chapter_tiles_skeleton,
+    detail_hero_skeleton, filter_chip, icons, is_reduced_motion, metrics, page_horizontal_padding,
+    safe_insets, t, text_color_role, BorderRole, ButtonKind, TextRole, NAVIGATION_MS,
+    NAVIGATION_SHIFT_PT,
 };
 
 const CHAPTER_BUCKET_SIZE: usize = 200;
@@ -49,6 +51,14 @@ mod hero;
 use chapters::{chapter_tile, floating_select_bar};
 use hero::detail_hero_card;
 
+fn mobile_touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {
+    if is_mobile {
+        view().min_h(px(48.0)).justify_center().child(el).into_element()
+    } else {
+        el
+    }
+}
+
 pub fn detail_screen() -> impl IntoElement {
     let m = metrics();
     let is_mobile = m.is_mobile;
@@ -80,6 +90,25 @@ pub fn detail_screen() -> impl IntoElement {
         }
     });
 
+    // `N` (260ms fade + <=8pt shift) runs ONLY when `X` shared-element is not active
+    // and `is_reduced_motion()` is false.
+    let enter_opacity = animated_value(1.0);
+    let enter_y = animated_value(0.0);
+    if untracked(store::detail_transition_kind) == DetailTransitionKind::Navigation
+        && !untracked(is_reduced_motion)
+    {
+        enter_opacity.set(0.0);
+        enter_y.set(NAVIGATION_SHIFT_PT);
+        enter_opacity.timing(1.0, NAVIGATION_MS, Easing::EaseOut);
+        enter_y.timing(0.0, NAVIGATION_MS, Easing::EaseOut);
+    }
+    effect(move || {
+        if is_reduced_motion() {
+            enter_opacity.set(1.0);
+            enter_y.set(0.0);
+        }
+    });
+
     // Derived memos for fine-grained chapter status badges
     let downloaded_set = computed(|| {
         let Some(d) = store::detail() else {
@@ -104,34 +133,41 @@ pub fn detail_screen() -> impl IntoElement {
     let (pad_l, pad_r) = page_horizontal_padding();
 
     view()
+        .test_id("detail-screen")
         .flex_1()
         .h_full()
         .relative()
+        .bind_opacity(&enter_opacity)
+        .bind_translate_y(&enter_y)
         // Edge-to-Edge Detail top bar extending behind the status bar/notch on mobile
         .child(
             view()
                 .w_full()
                 .bg(move || theme().sidebar)
                 .border_b_1()
-                .border_color(move || theme().border)
+                .border_color(move || border_color(BorderRole::Subtle))
                 .pt(move || {
                     if is_mobile {
-                        px(safe_insets().top + 6.0)
+                        px(safe_insets().top + 4.0)
                     } else {
                         px(12.0)
                     }
                 })
-                .pb_2p5()
+                .pb_2()
                 .pl(px(pad_l))
                 .pr(px(pad_r))
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(action_sm(
-                    ButtonKind::Secondary,
-                    move || SharedString::from(t("DetailBack")),
-                    store::go_back_from_detail,
+                .child(mobile_touch_wrap(
+                    is_mobile,
+                    action_sm(
+                        ButtonKind::Secondary,
+                        move || SharedString::from(t("DetailBack")),
+                        store::go_back_from_detail,
+                    )
+                    .into_element(),
                 ))
                 .child(
                     text(move || store::detail().map(|d| d.title).unwrap_or_default())
@@ -140,19 +176,23 @@ pub fn detail_screen() -> impl IntoElement {
                         .number_of_lines(1)
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
+                        .text_color(move || text_color_role(TextRole::Primary)),
                 )
-                .child(action_busy(
-                    ButtonKind::Secondary,
-                    move || {
-                        SharedString::from(if store::detail_loading() {
-                            t("Loading")
-                        } else {
-                            t("Refresh")
-                        })
-                    },
-                    store::detail_loading,
-                    store::refresh_detail,
+                .child(mobile_touch_wrap(
+                    is_mobile,
+                    action_busy(
+                        ButtonKind::Secondary,
+                        move || {
+                            SharedString::from(if store::detail_loading() {
+                                t("Loading")
+                            } else {
+                                t("Refresh")
+                            })
+                        },
+                        store::detail_loading,
+                        store::refresh_detail,
+                    )
+                    .into_element(),
                 )),
         )
         .child(when(
@@ -243,21 +283,19 @@ pub fn detail_screen() -> impl IntoElement {
                                     px(base)
                                 }
                             })
-                            // 1) Hero card — rebuilds ONLY when the active WorkDetail changes
-                            .child(dynamic(move || {
-                                let Some(d) = store::detail() else {
-                                    return view().into_element();
-                                };
-                                detail_hero_card(
-                                    d,
-                                    is_mobile,
-                                    select_mode,
-                                    selected_ids,
-                                    range_mode,
-                                    range_anchor,
-                                )
-                                .into_element()
-                            }))
+                            // 1) Hero card stays mounted continuously (preserving `X` cover node across preview -> full detail hydration)
+                            .child(when(
+                                || store::detail().is_some(),
+                                move || {
+                                    detail_hero_card(
+                                        is_mobile,
+                                        select_mode,
+                                        selected_ids,
+                                        range_mode,
+                                        range_anchor,
+                                    )
+                                },
+                            ))
                             // 2) Chapter groups — rebuilds ONLY when work or active group changes
                             .child(dynamic(move || {
                                 let Some(d) = store::detail() else {
@@ -334,8 +372,11 @@ pub fn detail_screen() -> impl IntoElement {
                                                     }
                                                 })
                                                 .text_sm()
+                                                .tabular_nums()
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(move || theme().foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Primary)
+                                                }),
                                             ),
                                     )
                                     .child(filter_chip(
@@ -393,7 +434,9 @@ pub fn detail_screen() -> impl IntoElement {
                                         .child(
                                             text(move || t("DetailEmptyChapters"))
                                                 .text_xs()
-                                                .text_color(move || theme().muted_foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
                                         )
                                         .into_element();
                                 }

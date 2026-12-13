@@ -1,18 +1,26 @@
-//! Virtualized grid cards and list rows for the Bookshelf screen (zero per-row local signals).
+//! Virtualized grid cards and list rows for the Bookshelf screen (zero per-row local signals,
+//! Bento 2.0 semantic roles, and §06 Shared Element `X` cover hooks).
 
-use nsh_base::{button as base_button, theme};
+use std::sync::Arc;
+
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{BookshelfItem, ContentType};
 use crate::store;
 use crate::ui::{
-    action_sm, color, content_type_badge_icon_only_reactive, content_type_badge_with_text_reactive,
-    focus_ring, format_short_datetime, grid_gap, icons, page_horizontal_padding,
-    remote_cover_image_reactive, status_badge, styled_context_menu, styled_menu_item,
-    styled_menu_separator, t, ButtonKind, ValueTone, MOTION_INSTANT_MS,
+    action_sm, border_color, card_region_button, card_touch_action_button, color,
+    concentric_radius, content_type_badge_icon_only_reactive,
+    content_type_badge_with_text_reactive, control_color, effective_duration_for,
+    format_short_datetime, grid_gap, page_horizontal_padding, radius_tier,
+    remote_cover_image_reactive, shared_element_transition, status_badge, styled_context_menu,
+    styled_menu_item, styled_menu_separator, surface_color, t, text_color_role, BorderRole,
+    ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 use super::sheets::{open_bookshelf_sheet, shelf_preview};
+
+const BOOKSHELF_SCOPE: &str = "bookshelf";
 
 fn shelf_keys(items: Memo<Vec<BookshelfItem>>) -> Vec<String> {
     items.with(|list| {
@@ -22,13 +30,21 @@ fn shelf_keys(items: Memo<Vec<BookshelfItem>>) -> Vec<String> {
     })
 }
 
+fn shelf_dup_count(items: Memo<Vec<BookshelfItem>>, ct: ContentType, pw: &str) -> usize {
+    items.with(|list| {
+        list.iter()
+            .filter(|x| x.content_type == ct && x.path_word == pw)
+            .count()
+    })
+}
+
 pub(super) fn shelf_virtual_list(
     items: Memo<Vec<BookshelfItem>>,
     is_mobile: bool,
 ) -> impl IntoElement {
     let (pl, pr) = page_horizontal_padding();
     view().w_full().pl(px(pl)).pr(px(pr)).child(
-        virtual_list(
+        list(
             move || items.with(Vec::len),
             move |at| {
                 // Zero per-row local signals: derive everything from `items` at `at.index()`.
@@ -39,160 +55,198 @@ pub(super) fn shelf_virtual_list(
                 let has_status = move || {
                     item.with(|s| s.as_ref().is_some_and(|x| !x.status_display.is_empty()))
                 };
-
-                let left_area = base_button()
-                    .on_press(move || {
-                        if let Some(it) = item.get_untracked() {
-                            store::open_detail_with_preview(shelf_preview(&it));
-                        }
-                    })
-                    .accessibility_label(move || {
-                        SharedString::from(
-                            item.with(|s| s.as_ref().map(|x| x.title.clone()).unwrap_or_default()),
-                        )
-                    })
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex_row()
-                    .focus_visible(focus_ring)
-                    .child(
-                        view()
-                            .w(px(90.0))
-                            .h(px(122.0))
-                            .flex_shrink_0()
-                            .relative()
-                            .overflow_hidden()
-                            .child(remote_cover_image_reactive(
-                                move || {
-                                    item.with(|s| {
-                                        s.as_ref().map(|x| x.cover.clone()).unwrap_or_default()
-                                    })
-                                },
-                                ResizeMode::Cover,
-                            ))
-                            .child(when(has_upd, || {
-                                view()
-                                    .absolute()
-                                    .top(px(6.0))
-                                    .right(px(6.0))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .bg(move || color("update-dot"))
-                                    .child(
-                                        text(move || t("BadgeNew"))
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(move || color("destructive-foreground")),
-                                    )
-                            })),
-                    )
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .p_3()
-                            .justify_between()
-                            .gap_1p5()
-                            .child(
-                                view()
-                                    .gap_1()
-                                    .child(
-                                        text(move || {
-                                            item.with(|s| {
-                                                s.as_ref()
-                                                    .map(|x| x.title.clone())
-                                                    .unwrap_or_default()
-                                            })
-                                        })
-                                        .number_of_lines(2)
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
-                                    )
-                                    .child(when(has_authors, move || {
-                                        text(move || {
-                                            item.with(|s| {
-                                                s.as_ref()
-                                                    .map(|x| x.authors.join(" / "))
-                                                    .unwrap_or_default()
-                                            })
-                                        })
-                                        .number_of_lines(1)
-                                        .text_xs()
-                                        .text_color(move || theme().muted_foreground)
-                                    }))
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(content_type_badge_with_text_reactive(
-                                                move || {
-                                                    item.with(|s| {
-                                                        s.as_ref().map_or(
-                                                            ContentType::Manga,
-                                                            |x| x.content_type,
-                                                        )
-                                                    })
-                                                },
-                                            ))
-                                            .child(when(has_status, move || {
-                                                status_badge(
-                                                    move || {
-                                                        SharedString::from(item.with(|s| {
-                                                            s.as_ref()
-                                                                .map(|x| x.status_display.clone())
-                                                                .unwrap_or_default()
-                                                        }))
-                                                    },
-                                                    ValueTone::Ok,
-                                                )
-                                            })),
-                                    ),
+                let is_lifted = move || {
+                    item.with(|s| {
+                        s.as_ref().is_some_and(|x| {
+                            store::is_shared_cover_lifted(
+                                BOOKSHELF_SCOPE,
+                                x.content_type,
+                                &x.path_word,
                             )
-                            .child(
+                        })
+                    })
+                };
+                let shared_key = move || -> Option<Arc<str>> {
+                    let (ct, pw, cover) = item.with(|s| {
+                        s.as_ref()
+                            .map(|x| (x.content_type, x.path_word.clone(), x.cover.clone()))
+                            .unwrap_or((ContentType::Manga, String::new(), String::new()))
+                    });
+                    if pw.is_empty() {
+                        return None;
+                    }
+                    let dup = shelf_dup_count(items, ct, &pw);
+                    store::card_shared_element_key(BOOKSHELF_SCOPE, ct, &pw, &cover, dup)
+                };
+
+                let left_area = card_region_button(
+                    move || {
+                        Some(SharedString::from(
+                            item.with(|s| s.as_ref().map(|x| x.title.clone()).unwrap_or_default()),
+                        ))
+                    },
+                    move || {
+                        if let Some(it) = item.get_untracked() {
+                            let dup = shelf_dup_count(items, it.content_type, &it.path_word);
+                            store::open_detail_from_card(
+                                shelf_preview(&it),
+                                BOOKSHELF_SCOPE,
+                                at.index(),
+                                dup,
+                            );
+                        }
+                    },
+                )
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .child(
+                    view()
+                        .w(px(90.0))
+                        .h(px(122.0))
+                        .flex_shrink_0()
+                        .relative()
+                        .overflow_hidden()
+                        .bg(move || surface_color(SurfaceRole::Inset))
+                        .child(when(
+                            move || !is_lifted(),
+                            move || {
                                 view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(
-                                        text(move || {
+                                    .w_full()
+                                    .h_full()
+                                    .shared_element(shared_key)
+                                    .shared_transition(shared_element_transition)
+                                    .child(remote_cover_image_reactive(
+                                        move || {
                                             item.with(|s| {
                                                 s.as_ref()
-                                                    .map(|x| {
-                                                        x.last_known_chapter_name
-                                                            .clone()
-                                                            .unwrap_or_else(|| {
-                                                                x.status_display.clone()
-                                                            })
-                                                    })
+                                                    .map(|x| x.cover.clone())
                                                     .unwrap_or_default()
                                             })
-                                        })
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .number_of_lines(1)
+                                        },
+                                        ResizeMode::Cover,
+                                    ))
+                            },
+                        ))
+                        .child(when(has_upd, || {
+                            view()
+                                .absolute()
+                                .top(px(6.0))
+                                .right(px(6.0))
+                                .px_2()
+                                .py_0p5()
+                                .rounded(move || radius_tier(RadiusTier::Full))
+                                .bg(move || color("update-dot"))
+                                .child(
+                                    text(move || t("BadgeNew"))
                                         .text_xs()
-                                        .text_color(move || theme().muted_foreground),
-                                    )
-                                    .child(
-                                        text(move || {
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(move || color("destructive-foreground")),
+                                )
+                        })),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .p_3()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            view()
+                                .gap_1()
+                                .child(
+                                    text(move || {
+                                        item.with(|s| {
+                                            s.as_ref()
+                                                .map(|x| x.title.clone())
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .number_of_lines(2)
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || text_color_role(TextRole::Primary)),
+                                )
+                                .child(when(has_authors, move || {
+                                    text(move || {
+                                        item.with(|s| {
+                                            s.as_ref()
+                                                .map(|x| x.authors.join(" / "))
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .number_of_lines(1)
+                                    .text_xs()
+                                    .text_color(move || text_color_role(TextRole::Secondary))
+                                }))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(content_type_badge_with_text_reactive(move || {
                                             item.with(|s| {
-                                                s.as_ref()
-                                                    .map(|x| format_short_datetime(&x.added_at))
-                                                    .unwrap_or_default()
+                                                s.as_ref().map_or(
+                                                    ContentType::Manga,
+                                                    |x| x.content_type,
+                                                )
                                             })
+                                        }))
+                                        .child(when(has_status, move || {
+                                            status_badge(
+                                                move || {
+                                                    SharedString::from(item.with(|s| {
+                                                        s.as_ref()
+                                                            .map(|x| x.status_display.clone())
+                                                            .unwrap_or_default()
+                                                    }))
+                                                },
+                                                ValueTone::Ok,
+                                            )
+                                        })),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    text(move || {
+                                        item.with(|s| {
+                                            s.as_ref()
+                                                .map(|x| {
+                                                    x.last_known_chapter_name
+                                                        .clone()
+                                                        .unwrap_or_else(|| x.status_display.clone())
+                                                })
+                                                .unwrap_or_default()
                                         })
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .tabular_nums()
-                                        .text_color(move || theme().muted_foreground),
-                                    ),
-                            ),
-                    );
+                                    })
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .number_of_lines(1)
+                                    .text_xs()
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
+                                )
+                                .child(
+                                    text(move || {
+                                        item.with(|s| {
+                                            s.as_ref()
+                                                .map(|x| format_short_datetime(&x.added_at))
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .tabular_nums()
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
+                                ),
+                        ),
+                );
 
                 let main_slot = if is_mobile {
                     left_area.into_element()
@@ -203,7 +257,14 @@ pub(super) fn shelf_virtual_list(
                             move || SharedString::from(t("ContextOpenDetail")),
                             move || {
                                 if let Some(it) = item.get_untracked() {
-                                    store::open_detail_with_preview(shelf_preview(&it));
+                                    let dup =
+                                        shelf_dup_count(items, it.content_type, &it.path_word);
+                                    store::open_detail_from_card(
+                                        shelf_preview(&it),
+                                        BOOKSHELF_SCOPE,
+                                        at.index(),
+                                        dup,
+                                    );
                                 }
                             },
                         ))
@@ -222,14 +283,17 @@ pub(super) fn shelf_virtual_list(
                 view()
                     .w_full()
                     .flex_row()
-                    .rounded_xl()
+                    .rounded(move || radius_tier(RadiusTier::Lg))
                     .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().card)
+                    .border_color(move || border_color(BorderRole::Subtle))
+                    .bg(move || surface_color(SurfaceRole::Raised))
                     .overflow_hidden()
-                    .hover(|s| s.border_color(move || theme().primary))
+                    .hover(|s| {
+                        s.bg(move || control_color(ControlRole::Hover).opacity(0.24))
+                            .border_color(move || border_color(BorderRole::Focus))
+                    })
                     .transition_colors()
-                    .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
+                    .duration(move || effective_duration_for(MotionToken::Hover))
                     .child(view().flex_1().min_w(px(0.0)).child(main_slot))
                     .child(
                         view()
@@ -267,24 +331,14 @@ pub(super) fn shelf_virtual_list(
                             .child(when(
                                 move || is_mobile,
                                 move || {
-                                    base_button()
-                                        .on_press(move || {
+                                    card_touch_action_button(
+                                        move || SharedString::from(t("MoreActions")),
+                                        move || {
                                             if let Some(it) = item.get_untracked() {
                                                 open_bookshelf_sheet(it);
                                             }
-                                        })
-                                        .accessibility_label(t("MoreActions"))
-                                        .w(px(34.0))
-                                        .h(px(34.0))
-                                        .rounded_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .active(|s| s.bg(move || theme().accent))
-                                        .child(icons::svg_icon(
-                                            icons::MORE_HORIZONTAL,
-                                            16.0,
-                                            move || theme().muted_foreground,
-                                        ))
+                                        },
+                                    )
                                 },
                             )),
                     )
@@ -307,87 +361,131 @@ pub(super) fn shelf_virtual_grid(
     let (pl, pr) = page_horizontal_padding();
     let gap = grid_gap();
     view().w_full().pl(px(pl)).pr(px(pr)).child(
-        virtual_list(
+        list(
             move || items.with(Vec::len),
             move |at| {
                 // Zero per-row local signals: derive everything from `items` at `at.index()`.
                 let item = computed(move || items.with(|list| list.get(at.index()).cloned()));
                 let has_upd = move || item.with(|s| s.as_ref().is_some_and(|x| x.has_update));
+                let is_lifted = move || {
+                    item.with(|s| {
+                        s.as_ref().is_some_and(|x| {
+                            store::is_shared_cover_lifted(
+                                BOOKSHELF_SCOPE,
+                                x.content_type,
+                                &x.path_word,
+                            )
+                        })
+                    })
+                };
+                let shared_key = move || -> Option<Arc<str>> {
+                    let (ct, pw, cover) = item.with(|s| {
+                        s.as_ref()
+                            .map(|x| (x.content_type, x.path_word.clone(), x.cover.clone()))
+                            .unwrap_or((ContentType::Manga, String::new(), String::new()))
+                    });
+                    if pw.is_empty() {
+                        return None;
+                    }
+                    let dup = shelf_dup_count(items, ct, &pw);
+                    store::card_shared_element_key(BOOKSHELF_SCOPE, ct, &pw, &cover, dup)
+                };
+                let cover_radius =
+                    move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));
 
                 let card_body = view()
                     .w_full()
-                    .rounded_xl()
+                    .rounded(move || radius_tier(RadiusTier::Lg))
                     .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().card)
+                    .border_color(move || border_color(BorderRole::Subtle))
+                    .bg(move || surface_color(SurfaceRole::Raised))
                     .overflow_hidden()
-                    .hover(|s| s.border_color(move || theme().primary))
+                    .hover(|s| {
+                        s.bg(move || control_color(ControlRole::Hover).opacity(0.28))
+                            .border_color(move || border_color(BorderRole::Focus))
+                    })
                     .transition_colors()
-                    .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
+                    .duration(move || effective_duration_for(MotionToken::Hover))
                     .child(
-                        base_button()
-                            .on_press(move || {
-                                if let Some(it) = item.get_untracked() {
-                                    store::open_detail_with_preview(shelf_preview(&it));
-                                }
-                            })
-                            .accessibility_label(move || {
-                                SharedString::from(item.with(|s| {
+                        card_region_button(
+                            move || {
+                                Some(SharedString::from(item.with(|s| {
                                     s.as_ref().map(|x| x.title.clone()).unwrap_or_default()
-                                }))
-                            })
-                            .w_full()
-                            .focus_visible(focus_ring)
-                            .child(
-                                view()
-                                    .w_full()
-                                    .h(move || px((card_w.get() * 1.32).round()))
-                                    .relative()
-                                    .child(remote_cover_image_reactive(
-                                        move || {
-                                            item.with(|s| {
-                                                s.as_ref()
-                                                    .map(|x| x.cover.clone())
-                                                    .unwrap_or_default()
-                                            })
-                                        },
-                                        ResizeMode::Cover,
-                                    ))
-                                    .child(when(has_upd, || {
+                                })))
+                            },
+                            move || {
+                                if let Some(it) = item.get_untracked() {
+                                    let dup =
+                                        shelf_dup_count(items, it.content_type, &it.path_word);
+                                    store::open_detail_from_card(
+                                        shelf_preview(&it),
+                                        BOOKSHELF_SCOPE,
+                                        at.index(),
+                                        dup,
+                                    );
+                                }
+                            },
+                        )
+                        .w_full()
+                        .child(
+                            view()
+                                .w_full()
+                                .h(move || px((card_w.get() * 1.32).round()))
+                                .relative()
+                                .bg(move || surface_color(SurfaceRole::Inset))
+                                .child(when(
+                                    move || !is_lifted(),
+                                    move || {
                                         view()
-                                            .absolute()
-                                            .top(px(6.0))
-                                            .right(px(6.0))
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded_full()
-                                            .bg(move || color("update-dot"))
-                                            .child(
-                                                text(move || t("BadgeNew"))
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(move || {
-                                                        color("destructive-foreground")
-                                                    }),
-                                            )
-                                    }))
-                                    .child(
-                                        view()
-                                            .absolute()
-                                            .bottom(px(6.0))
-                                            .right(px(6.0))
-                                            .child(content_type_badge_icon_only_reactive(
+                                            .w_full()
+                                            .h_full()
+                                            .rounded_t(cover_radius)
+                                            .overflow_hidden()
+                                            .shared_element(shared_key)
+                                            .shared_transition(shared_element_transition)
+                                            .child(remote_cover_image_reactive(
                                                 move || {
                                                     item.with(|s| {
-                                                        s.as_ref().map_or(
-                                                            ContentType::Manga,
-                                                            |x| x.content_type,
-                                                        )
+                                                        s.as_ref()
+                                                            .map(|x| x.cover.clone())
+                                                            .unwrap_or_default()
                                                     })
                                                 },
-                                            )),
-                                    ),
-                            ),
+                                                ResizeMode::Cover,
+                                            ))
+                                    },
+                                ))
+                                .child(when(has_upd, || {
+                                    view()
+                                        .absolute()
+                                        .top(px(6.0))
+                                        .right(px(6.0))
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded(move || radius_tier(RadiusTier::Full))
+                                        .bg(move || color("update-dot"))
+                                        .child(
+                                            text(move || t("BadgeNew"))
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(move || color("destructive-foreground")),
+                                        )
+                                }))
+                                .child(
+                                    view()
+                                        .absolute()
+                                        .bottom(px(6.0))
+                                        .right(px(6.0))
+                                        .child(content_type_badge_icon_only_reactive(move || {
+                                            item.with(|s| {
+                                                s.as_ref().map_or(
+                                                    ContentType::Manga,
+                                                    |x| x.content_type,
+                                                )
+                                            })
+                                        })),
+                                ),
+                        ),
                     )
                     .child(
                         view()
@@ -411,7 +509,7 @@ pub(super) fn shelf_virtual_grid(
                                         .number_of_lines(1)
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
                                     .child(
                                         text(move || {
@@ -429,31 +527,20 @@ pub(super) fn shelf_virtual_grid(
                                         })
                                         .number_of_lines(1)
                                         .text_xs()
-                                        .text_color(move || theme().muted_foreground),
+                                        .text_color(move || text_color_role(TextRole::Secondary)),
                                     ),
                             )
                             .child(when(
                                 move || is_mobile,
                                 move || {
-                                    base_button()
-                                        .on_press(move || {
+                                    card_touch_action_button(
+                                        move || SharedString::from(t("MoreActions")),
+                                        move || {
                                             if let Some(it) = item.get_untracked() {
                                                 open_bookshelf_sheet(it);
                                             }
-                                        })
-                                        .accessibility_label(t("MoreActions"))
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .active(|s| s.bg(move || theme().accent))
-                                        .child(icons::svg_icon(
-                                            icons::MORE_HORIZONTAL,
-                                            15.0,
-                                            move || theme().muted_foreground,
-                                        ))
+                                        },
+                                    )
                                 },
                             )),
                     );
@@ -467,7 +554,14 @@ pub(super) fn shelf_virtual_grid(
                             move || SharedString::from(t("ContextOpenDetail")),
                             move || {
                                 if let Some(it) = item.get_untracked() {
-                                    store::open_detail_with_preview(shelf_preview(&it));
+                                    let dup =
+                                        shelf_dup_count(items, it.content_type, &it.path_word);
+                                    store::open_detail_from_card(
+                                        shelf_preview(&it),
+                                        BOOKSHELF_SCOPE,
+                                        at.index(),
+                                        dup,
+                                    );
                                 }
                             },
                         ))

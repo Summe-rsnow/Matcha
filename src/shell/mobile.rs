@@ -3,24 +3,26 @@
 //! - Clean 4-Tab floating capsule dock (`Bookshelf / Discover / Downloads / Settings`)
 //!   with concentric display R-corner clearance, gesture-bar inset, and scroll auto-hide
 //! - Explore underline subtabs (`Discover / Category / Rank`) with horizontal swipe gesture
-//! - Zero redundant hamburger drawer
+//! - Minimum 48dp touch targets and zero redundant hamburger drawer
 
+use bento::motion::drag_release_spring;
 use bento::shell::{
     about_icon_button, floating_dock, floating_dock_item, mobile_top_bar_with_below,
     mobile_touch_icon,
 };
 use bento::updater::UpdateStatus;
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_core::PanActivation;
 
 use crate::store::{self, Route};
 use crate::ui::{
-    focus_ring, icons, safe_insets, search_input_with_submit, t, view_mode_toggle_button,
-    MOTION_FAST_MS,
+    border_color, content_type_switcher, explore_subtab_button, icons, is_reduced_motion,
+    mobile_refresh_button, radius_tier, safe_insets, search_input_with_submit, surface_color, t,
+    text_color_role, view_mode_toggle_button, BorderRole, RadiusTier, SurfaceRole, TextRole,
 };
 
-use super::{content_type_switcher, workspace};
+use super::workspace;
 
 fn mobile_header_title() -> &'static str {
     match store::route() {
@@ -47,58 +49,13 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
                     .role(AccessibilityRole::Header)
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().foreground),
+                    .text_color(move || text_color_role(TextRole::Primary)),
             )
     });
 
     let right = vec![
         when(|| matches!(store::route(), Route::Discover), || {
-            base_button()
-                .test_id("mobile-discover-refresh")
-                .on_press(store::refresh_discover)
-                .disabled(store::discover_loading)
-                .accessibility_label(move || {
-                    Some(SharedString::from(if store::discover_loading() {
-                        t("Refreshing")
-                    } else {
-                        t("Refresh")
-                    }))
-                })
-                .w(px(40.0))
-                .h(px(40.0))
-                .rounded_full()
-                .items_center()
-                .justify_center()
-                .style_when(store::discover_loading, |s| s.bg(move || theme().accent))
-                .active(|s| {
-                    s.bg(move || theme().muted).scale(move || {
-                        if reduce_motion() {
-                            1.0_f32
-                        } else {
-                            0.95_f32
-                        }
-                    })
-                })
-                .transition_colors()
-                .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-                .focus_visible(focus_ring)
-                .child(
-                    view()
-                        .size(px(20.0))
-                        .items_center()
-                        .justify_center()
-                        .style_when(
-                            || store::discover_loading() && !reduce_motion(),
-                            |s| s.animate_spin(),
-                        )
-                        .child(icons::svg_icon(icons::REFRESH, 19.0, move || {
-                            if store::discover_loading() {
-                                theme().primary
-                            } else {
-                                theme().foreground
-                            }
-                        })),
-                )
+            mobile_refresh_button(store::discover_loading, store::refresh_discover)
         })
         .into_element(),
         view_mode_toggle_button().into_element(),
@@ -167,44 +124,6 @@ fn explore_indicator_target_x(index: usize) -> f32 {
     EXPLORE_INDICATOR_BASE_X + (index as f32) * EXPLORE_TAB_STEP
 }
 
-fn explore_underline_tab(
-    active: impl Fn() -> bool + Copy + 'static,
-    label_key: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    base_button()
-        .on_press(on_press)
-        .selected(active)
-        .w(px(EXPLORE_TAB_W))
-        .min_h(px(40.0))
-        .pt_1p5()
-        .pb_2()
-        .rounded_md()
-        .items_center()
-        .justify_center()
-        .hover(|s| s.bg(move || theme().muted.opacity(0.6)))
-        .active(|s| {
-            s.bg(move || theme().accent)
-                .scale(move || if reduce_motion() { 1.0_f32 } else { 0.96_f32 })
-        })
-        .transition_all()
-        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-        .focus_visible(focus_ring)
-        .child(
-            text(move || t(label_key))
-                .text_sm()
-                .style_with(move |s| {
-                    if active() {
-                        s.font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().primary)
-                    } else {
-                        s.font_weight(FontWeight::NORMAL)
-                            .text_color(move || theme().muted_foreground)
-                    }
-                }),
-        )
-}
-
 fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
     let strip_w = EXPLORE_TAB_W * 3.0 + EXPLORE_TAB_GAP * 2.0;
     view()
@@ -213,9 +132,9 @@ fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
         .justify_center()
         .pl(move || px(safe_insets().horizontal_safe_margin(12.0).0))
         .pr(move || px(safe_insets().horizontal_safe_margin(12.0).1))
-        .bg(move || theme().background)
+        .bg(move || surface_color(SurfaceRole::Base))
         .border_b_1()
-        .border_color(move || theme().border)
+        .border_color(move || border_color(BorderRole::Subtle))
         .child(
             view()
                 .w(px(strip_w))
@@ -226,17 +145,20 @@ fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap(px(EXPLORE_TAB_GAP))
-                        .child(explore_underline_tab(
+                        .child(explore_subtab_button(
+                            EXPLORE_TAB_W,
                             || matches!(store::route(), Route::Discover),
                             "NavDiscover",
                             || store::on_explore_tab_tap(Route::Discover),
                         ))
-                        .child(explore_underline_tab(
+                        .child(explore_subtab_button(
+                            EXPLORE_TAB_W,
                             || matches!(store::route(), Route::Category),
                             "NavCategory",
                             || store::on_explore_tab_tap(Route::Category),
                         ))
-                        .child(explore_underline_tab(
+                        .child(explore_subtab_button(
+                            EXPLORE_TAB_W,
                             || matches!(store::route(), Route::Rank),
                             "NavRank",
                             || store::on_explore_tab_tap(Route::Rank),
@@ -251,7 +173,7 @@ fn mobile_explore_subtabs(indicator_x: AnimatedNode) -> impl IntoElement {
                         .left_0()
                         .w(px(EXPLORE_INDICATOR_W))
                         .h(px(3.0))
-                        .rounded_full()
+                        .rounded(move || radius_tier(RadiusTier::Full))
                         .bg(move || theme().primary)
                         .pointer_events(PointerEvents::None)
                         .bind_translate_x(&indicator_x),
@@ -312,9 +234,13 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
     let show_bottom_bar = move || !matches!(store::route(), Route::Detail { .. });
     let show_explore_subtabs = move || store::route().is_explore();
 
+    effect(move || {
+        if store::search_focus_seq() > 0 {
+            mobile_search_open.set(true);
+        }
+    });
+
     // Native UI-thread pan + compositor-driven flowing underline & page-follow feedback
-    // Using native `pan_values` + `pan_activation` + `on_pan_end` makes Android's Box.pannable()
-    // true so inner vertical ScrollBoxes yield horizontal swipes immediately without stealing them.
     let init_idx = explore_tab_index(&untracked(store::route));
     let indicator_base_x = animated_value(explore_indicator_target_x(init_idx));
     let raw_pan_x = animated_value(0.0);
@@ -329,6 +255,13 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
         &[-52.0, -28.0, 0.0, 28.0, 52.0],
     );
 
+    let pan_reduced = raw_pan_x.clone();
+    effect(move || {
+        if is_reduced_motion() {
+            pan_reduced.set(0.0);
+        }
+    });
+
     // Smoothly spring the flowing underline whenever the active Explore tab changes
     {
         let ind = indicator_base_x.clone();
@@ -338,10 +271,10 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
                 return;
             }
             let target = explore_indicator_target_x(explore_tab_index(&r));
-            if reduce_motion() {
+            if is_reduced_motion() {
                 ind.set(target);
             } else {
-                ind.spring(target, Spring::new(260.0).damping_ratio(0.84));
+                ind.spring(target, drag_release_spring());
             }
         });
     }
@@ -354,12 +287,8 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
         .flex_1()
         .w_full()
         .h_full()
+        .bind_translate_x(&swipe_content_x)
         .child(workspace::workspace());
-    let content_inner = if reduce_motion() {
-        content_inner
-    } else {
-        content_inner.bind_translate_x(&swipe_content_x)
-    };
 
     view()
         .flex_1()
@@ -405,15 +334,13 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
                         let idx = explore_tab_index(&cur);
                         let progress = (-dx / 240.0).clamp(-1.0, 1.0);
                         let visual_x = explore_indicator_target_x(idx) + progress * EXPLORE_TAB_STEP;
-                        // Anchor base indicator at its current dragged position before zeroing pan_x
-                        // so the spring glides seamlessly to the new tab without snapping back.
                         ind_end.set(visual_x);
                         pan_end.set(0.0);
                         spawn(async move { store::navigate(target) });
-                    } else if reduce_motion() {
+                    } else if is_reduced_motion() {
                         pan_end.set(0.0);
                     } else {
-                        pan_end.spring(0.0, Spring::new(240.0).damping_ratio(0.88));
+                        pan_end.spring(0.0, drag_release_spring());
                     }
                 })
                 .child(content_inner),

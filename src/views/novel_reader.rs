@@ -1,4 +1,4 @@
-//! Thin Matcha host adapter wiring online light-novel store state into [`mochi::novel_reader_screen`].
+//! Thin Matcha host adapter wiring online light-novel store state into [`mochi::novel_reader_screen_with_hooks`].
 
 use std::rc::Rc;
 
@@ -68,5 +68,5 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
         image_src_for: Rc::new(store::image_src_for),
         request_image: Rc::new(store::request_content_image),
     };
-    mochi::novel_reader_screen(win, host)
+    mochi::novel_reader_screen_with_hooks(win, host, store::reader_image_hooks())
 }

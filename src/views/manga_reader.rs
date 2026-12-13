@@ -1,43 +1,12 @@
-//! Thin Matcha host adapter wiring online manga store state into [`mochi::manga_reader_screen`].
+//! Thin Matcha host adapter wiring online manga store state into [`mochi::manga_reader_screen_with_hooks`].
 
 use std::rc::Rc;
 
-use mochi::{MangaReaderHost, PageLayout, ReaderChapterInfo, ReadingMode};
+use mochi::{MangaReaderHost, ReaderChapterInfo};
 use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::IntoElement;
 
 use crate::store::{self, Route};
-
-fn step_page(delta: i32) {
-    if store::reader_loading() {
-        return;
-    }
-    let pages = store::manga_pages();
-    if pages.is_empty() {
-        return;
-    }
-    let s = store::settings();
-    let dir = if s.rtl && store::reader_reading_mode() == ReadingMode::PageFlip {
-        -delta
-    } else {
-        delta
-    };
-    let step = if s.layout == PageLayout::Double { 2 } else { 1 };
-    let cur = store::manga_page_index();
-    if dir > 0 {
-        if cur + step >= pages.len() {
-            store::manga_next_chapter();
-        } else {
-            let next = cur + step;
-            store::set_manga_page_index(next);
-        }
-    } else if cur == 0 {
-        store::manga_prev_chapter_at_end();
-    } else {
-        let prev = cur.saturating_sub(step);
-        store::set_manga_page_index(prev);
-    }
-}
 
 /// Full-bleed immersive online manga reader backed by [`mochi`].
 pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
@@ -53,8 +22,8 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
         request_image: Rc::new(store::request_content_image),
         page: Rc::new(store::manga_page_index),
         set_page: Rc::new(store::set_manga_page_index),
-        prev_page: Rc::new(|| step_page(-1)),
-        next_page: Rc::new(|| step_page(1)),
+        prev_page: Rc::new(|| store::manga_step_page(-1)),
+        next_page: Rc::new(|| store::manga_step_page(1)),
         mode: Rc::new(store::reader_reading_mode),
         set_mode: Rc::new(store::set_reader_reading_mode),
         layout: Rc::new(|| store::settings().layout),
@@ -106,5 +75,5 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
         set_scroll_gap: Rc::new(store::set_manga_scroll_gap),
         save_image: Some(Rc::new(store::save_manga_page_image)),
     };
-    mochi::manga_reader_screen(win, host)
+    mochi::manga_reader_screen_with_hooks(win, host, store::reader_image_hooks())
 }

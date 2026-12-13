@@ -7,8 +7,10 @@ use crate::db::models::ProxyMode;
 use crate::source::{PRESET_API_HOSTS, PRESET_WEB_HOSTS};
 use crate::store;
 use crate::ui::{
-    action_busy, action_sm, card, filter_chip, icons, section_title_with_icon,
-    segmented_text_group, segmented_text_item, status_badge, t, text_field, ButtonKind, ValueTone,
+    action_busy, action_sm, card, filter_chip, icons, radius_tier, section_title_with_icon,
+    segmented_text_group, segmented_text_item, status_badge, surface_color, t, text_color_role,
+    text_field, trigger_layout_animation, ButtonKind, MotionToken, RadiusTier, SurfaceRole,
+    TextRole, ValueTone,
 };
 
 pub(super) fn network_section(
@@ -29,7 +31,7 @@ pub(super) fn network_section(
                     .child(
                         text(move || t("SettingsNetAutoDesc"))
                             .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || text_color_role(TextRole::Secondary)),
                     )
                     // Primary 1-click Auto-Optimize + Active Node Summary
                     .child(
@@ -66,7 +68,7 @@ pub(super) fn network_section(
                                             )
                                         })
                                         .text_xs()
-                                        .text_color(move || theme().muted_foreground),
+                                        .text_color(move || text_color_role(TextRole::Secondary)),
                                     )
                                     .child(dynamic(|| {
                                         let cur_host = store::settings().api_host;
@@ -97,7 +99,7 @@ pub(super) fn network_section(
                             .child(
                                 text(move || t("SettingsCdnRegion"))
                                     .text_sm()
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(
                                 segmented_text_group()
@@ -156,7 +158,7 @@ pub(super) fn network_section(
                                     .child(
                                         text(move || t("SettingsProxy"))
                                             .text_sm()
-                                            .text_color(move || theme().foreground),
+                                            .text_color(move || text_color_role(TextRole::Primary)),
                                     )
                                     .child(
                                         segmented_text_group()
@@ -245,7 +247,10 @@ pub(super) fn network_section(
                                         if net_advanced_open.get() { "▲" } else { "▼" }
                                     ))
                                 },
-                                move || net_advanced_open.update(|v| *v = !*v),
+                                move || {
+                                    trigger_layout_animation(MotionToken::Layout);
+                                    net_advanced_open.update(|v| *v = !*v);
+                                },
                             )),
                     )
                     .child(when(
@@ -262,7 +267,7 @@ pub(super) fn network_section(
                                             text(move || t("SettingsApiHost"))
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || theme().foreground),
+                                                .text_color(move || text_color_role(TextRole::Primary)),
                                         )
                                         .child(text_field(
                                             move || api_host.get(),
@@ -289,7 +294,7 @@ pub(super) fn network_section(
                                             text(move || t("SettingsWebHost"))
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || theme().foreground),
+                                                .text_color(move || text_color_role(TextRole::Primary)),
                                         )
                                         .child(text_field(
                                             move || web_host.get(),
@@ -355,8 +360,8 @@ pub(super) fn network_section(
                                             .px_2p5()
                                             .py_1p5()
                                             .gap_1()
-                                            .rounded(px(6.0))
-                                            .bg(move || theme().muted)
+                                            .rounded(move || radius_tier(RadiusTier::Sm))
+                                            .bg(move || surface_color(SurfaceRole::Inset))
                                             .overflow_hidden()
                                             .child(
                                                 view()
@@ -384,7 +389,7 @@ pub(super) fn network_section(
                                                                     .min_w(px(0.0))
                                                                     .number_of_lines(1)
                                                                     .text_xs()
-                                                                    .text_color(move || theme().foreground),
+                                                                    .text_color(move || text_color_role(TextRole::Primary)),
                                                             ),
                                                     )
                                                     .child(

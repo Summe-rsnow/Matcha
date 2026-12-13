@@ -1,10 +1,11 @@
 //! Online Search results screen.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::store;
-use crate::ui::{metrics, paged_work_scroll_container, screen_toolbar, t};
+use crate::ui::{
+    metrics, paged_work_scroll_container, screen_toolbar, t, text_color_role, TextRole,
+};
 
 pub fn search_screen() -> impl IntoElement {
     let m = metrics();
@@ -32,7 +33,7 @@ pub fn search_screen() -> impl IntoElement {
                     .number_of_lines(1)
                     .text_xs()
                     .tabular_nums()
-                    .text_color(move || theme().muted_foreground),
+                    .text_color(move || text_color_role(TextRole::Secondary)),
                 )
             },
         ));
@@ -52,7 +53,7 @@ pub fn search_screen() -> impl IntoElement {
             .role(AccessibilityRole::Header)
             .text_lg()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(move || theme().foreground),
+            .text_color(move || text_color_role(TextRole::Primary)),
             view(),
             false,
         ));

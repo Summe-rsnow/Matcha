@@ -1,9 +1,11 @@
-//! Semantic skeleton loading placeholders for Matcha views.
+//! Semantic skeleton loading placeholders for Matcha views (Bento 2.0 `SurfaceRole` & `RadiusTier`).
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use super::{card, grid_gap, metrics, radius};
+use super::{
+    border_color, card, grid_gap, metrics, radius_tier, surface_color, BorderRole, RadiusTier,
+    SurfaceRole,
+};
 
 // ── Unified Semantic Skeleton Primitives ─────────────────────────────────────
 
@@ -15,7 +17,7 @@ pub fn skeleton_bar(h: f32, r: f32) -> View {
         .w_full()
         .h(px(h))
         .rounded(px(r))
-        .bg(move || theme().muted)
+        .bg(move || surface_color(SurfaceRole::Inset))
 }
 
 /// Spotlight carousel skeleton matching the Discover banner card geometry.
@@ -43,12 +45,17 @@ pub fn banner_skeleton(is_mobile: bool, container_w: f32) -> impl IntoElement {
                 .h(px(card_h))
                 .flex_shrink_0()
                 .flex_row()
-                .rounded_xl()
+                .rounded(move || radius_tier(RadiusTier::Lg))
                 .overflow_hidden()
-                .bg(move || theme().card)
+                .bg(move || surface_color(SurfaceRole::Raised))
                 .border_1()
-                .border_color(move || theme().border)
-                .child(view().w(px(cover_w)).h_full().bg(move || theme().muted))
+                .border_color(move || border_color(BorderRole::Subtle))
+                .child(
+                    view()
+                        .w(px(cover_w))
+                        .h_full()
+                        .bg(move || surface_color(SurfaceRole::Inset)),
+                )
                 .child(
                     view()
                         .flex_1()
@@ -84,16 +91,16 @@ pub fn work_card_skeleton(card_w: f32) -> impl IntoElement {
     view()
         .w(px(card_w))
         .flex_shrink_0()
-        .rounded_xl()
+        .rounded(move || radius_tier(RadiusTier::Lg))
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .border_color(move || border_color(BorderRole::Subtle))
+        .bg(move || surface_color(SurfaceRole::Raised))
         .overflow_hidden()
         .child(
             view()
                 .w_full()
                 .h(px((card_w * 1.32).round()))
-                .bg(move || theme().muted),
+                .bg(move || surface_color(SurfaceRole::Inset)),
         )
         .child(
             view()
@@ -109,17 +116,17 @@ pub fn work_list_skeleton() -> impl IntoElement {
     view()
         .w_full()
         .flex_row()
-        .rounded_xl()
+        .rounded(move || radius_tier(RadiusTier::Lg))
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .border_color(move || border_color(BorderRole::Subtle))
+        .bg(move || surface_color(SurfaceRole::Raised))
         .overflow_hidden()
         .child(
             view()
                 .w(px(100.0))
                 .h(px(138.0))
                 .flex_shrink_0()
-                .bg(move || theme().muted),
+                .bg(move || surface_color(SurfaceRole::Inset)),
         )
         .child(
             view()
@@ -261,7 +268,7 @@ pub fn detail_hero_skeleton(is_mobile: bool) -> impl IntoElement {
 
 /// Detail screen chapter tile skeleton grid.
 pub fn chapter_tiles_skeleton(ch_w: f32, count: usize) -> impl IntoElement {
-    let h = if metrics().is_mobile { 40.0 } else { 34.0 };
+    let h = if metrics().is_mobile { 48.0 } else { 34.0 };
     let mut grid = view()
         .test_id("detail-chapters-skeleton")
         .w_full()
@@ -274,10 +281,10 @@ pub fn chapter_tiles_skeleton(ch_w: f32, count: usize) -> impl IntoElement {
                 .w(px(ch_w))
                 .h(px(h))
                 .flex_shrink_0()
-                .rounded(radius)
+                .rounded(move || radius_tier(RadiusTier::Md))
                 .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().muted.opacity(0.65)),
+                .border_color(move || border_color(BorderRole::Subtle))
+                .bg(move || surface_color(SurfaceRole::Inset).opacity(0.65)),
         );
     }
     grid

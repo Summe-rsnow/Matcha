@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock};
 use bento::shell::NoticeCenter;
 use bento::ui::ActionSheetItem;
 use bento::{set_bento_locale, BentoLocale};
+use mochi::ChapterRequestGate;
 use nsh_core::prelude::*;
 use parking_lot::Mutex;
 use redb::Database;
@@ -403,6 +404,87 @@ pub(super) struct ContentCache {
     pub(super) search: HashMap<ContentType, SearchCacheEntry>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DetailTransitionKind {
+    #[default]
+    Instant,
+    Navigation,
+    SharedElement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DetailTransitionFallback {
+    #[default]
+    None,
+    ReducedMotion,
+    SourceOffscreen,
+    DuplicateId,
+    ImageFailed,
+    NonGridTrigger,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailTrigger {
+    CoverCard {
+        scope: &'static str,
+        index: usize,
+        duplicate_count: usize,
+    },
+    NonGrid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DetailTransitionTelemetry {
+    pub kind: DetailTransitionKind,
+    pub fallback: DetailTransitionFallback,
+    pub back_kind: DetailTransitionKind,
+    pub back_fallback: DetailTransitionFallback,
+    pub shared_key: Option<String>,
+    pub scope: String,
+    pub content_type: ContentType,
+    pub path_word: String,
+    pub in_flight: bool,
+    pub suppress_return_shared: bool,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GridViewportMetrics {
+    pub scroll_y: f32,
+    pub viewport_h: f32,
+    pub cols: usize,
+    pub card_h: f32,
+    pub gap: f32,
+    pub header_offset: f32,
+}
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailTransitionState(pub(super) DetailTransitionTelemetry);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FailedImagesVersionState(pub(super) u64);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchFocusSeqState(pub(super) u64);
+
+pub(super) static FAILED_IMAGES: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static LAST_DETAIL_TELEMETRY: LazyLock<Mutex<DetailTransitionTelemetry>> =
+    LazyLock::new(|| Mutex::new(DetailTransitionTelemetry::default()));
+pub(super) static VIEWPORT_METRICS: LazyLock<Mutex<HashMap<String, GridViewportMetrics>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub(super) static CHAPTER_GATE: LazyLock<ChapterRequestGate> =
+    LazyLock::new(ChapterRequestGate::new);
+pub(super) static READER_PREFETCH_PAUSED: AtomicBool = AtomicBool::new(false);
+pub(super) static READER_VISIBLE_PATHS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static HOOK_CHAPTER_CHANGES: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_STALE_CANCELS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_PRIORITIZE_CALLS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_PREFETCH_PAUSE_EVENTS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_BACKGROUND_TRIMS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_LAST_PRIORITIZED: LazyLock<Mutex<Vec<usize>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
 pub(super) static CONTENT_CACHE: LazyLock<Mutex<ContentCache>> =
     LazyLock::new(|| Mutex::new(ContentCache::default()));
 pub(super) static DISCOVER_REQ_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -471,6 +553,14 @@ pub(super) fn spawn_root<T: 'static>(fut: impl std::future::Future<Output = T> +
     }
 }
 
+pub(super) fn set_timeout_root(delay: std::time::Duration, f: impl FnOnce() + 'static) {
+    if let Some(owner) = root_owner() {
+        let _ = owner.run(|| set_timeout(delay, f));
+    } else {
+        log::warn!("set_timeout_root called before Matcha store root owner initialized");
+    }
+}
+
 static PROCESS_DEFAULT_DB: LazyLock<Mutex<Option<Arc<Mutex<Database>>>>> =
     LazyLock::new(|| Mutex::new(None));
 
@@ -527,10 +617,18 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             };
             let init_cache = crate::cache::init_global(cache_root).ok();
             let init_stats = init_cache.as_ref().map(|c| c.stats()).unwrap_or_default();
+            FAILED_IMAGES.lock().clear();
+            VIEWPORT_METRICS.lock().clear();
+            READER_VISIBLE_PATHS.lock().clear();
+            READER_PREFETCH_PAUSED.store(false, Ordering::Release);
+            *LAST_DETAIL_TELEMETRY.lock() = DetailTransitionTelemetry::default();
+            super::keymap::load_persisted_keymap(Some(&arc.lock()));
             batch(|| {
                 global::<DbHandle>().set(DbHandle(Some(arc)));
                 global::<RouteState>().set(RouteState(Route::Bookshelf));
                 global::<RouteStackState>().set(RouteStackState(Vec::new()));
+                global::<DetailTransitionState>().set(DetailTransitionState::default());
+                global::<SearchFocusSeqState>().set(SearchFocusSeqState(0));
                 global::<SettingsState>().set(SettingsState(loaded_settings.clone()));
                 global::<ReaderReadingModeState>()
                     .set(ReaderReadingModeState(loaded_settings.reading_mode));

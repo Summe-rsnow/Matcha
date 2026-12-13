@@ -1,4 +1,4 @@
-//! Chapter tile cards and floating multi-select download action bar.
+//! Chapter tile cards and floating multi-select download action bar (Bento 2.0 & Motion 2.0).
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -10,8 +10,11 @@ use nsh_core::prelude::*;
 use crate::db::models::{ChapterItem, ContentType};
 use crate::store;
 use crate::ui::{
-    action_sm, action_sm_disabled, filter_chip, focus_ring, icons, metrics,
-    page_horizontal_padding, radius, safe_insets, t, ButtonKind,
+    action_sm, action_sm_disabled, border_color, control_color, effective_duration_for,
+    filter_chip, focus_ring, icons, is_reduced_motion, metrics, page_horizontal_padding,
+    radius_tier, safe_insets, surface_color, t, text_color_role, BorderRole, ButtonKind,
+    ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, OVERLAY_ENTER_MS,
+    OVERLAY_SHIFT_PT,
 };
 
 use super::ordered_bucket_chapters;
@@ -55,7 +58,7 @@ pub(super) fn chapter_tile(
         .role(AccessibilityRole::Button)
         .focusable(true)
         .w(move || px(ch_w.get()))
-        .min_h(px(if metrics().is_mobile { 40.0 } else { 34.0 }))
+        .min_h(px(if metrics().is_mobile { 48.0 } else { 34.0 }))
         .flex_shrink_0()
         .px_2p5()
         .py_2()
@@ -63,23 +66,29 @@ pub(super) fn chapter_tile(
         .items_center()
         .justify_between()
         .gap_1p5()
-        .rounded(radius)
+        .rounded(move || radius_tier(RadiusTier::Md))
         .border_1()
         .border_color(move || {
             if is_highlighted(&cid_border) {
                 theme().primary
             } else {
-                theme().border
+                border_color(BorderRole::Subtle)
             }
         })
         .bg(move || {
             if is_highlighted(&cid_bg) {
-                theme().accent
+                control_color(ControlRole::Selected)
             } else {
-                theme().card
+                surface_color(SurfaceRole::Raised)
             }
         })
-        .hover(|s| s.border_color(move || theme().primary))
+        .hover(|s| {
+            s.bg(move || control_color(ControlRole::Hover).opacity(0.45))
+                .border_color(move || border_color(BorderRole::Focus))
+        })
+        .active(|s| s.bg(move || control_color(ControlRole::Pressed)))
+        .transition_colors()
+        .duration(move || effective_duration_for(MotionToken::Hover))
         .focus_visible(focus_ring)
         .on_long_press(move || {
             lp_long.set(true);
@@ -144,7 +153,7 @@ pub(super) fn chapter_tile(
                 .min_w(px(0.0))
                 .number_of_lines(1)
                 .text_xs()
-                .text_color(move || theme().foreground),
+                .text_color(move || text_color_role(TextRole::Primary)),
         )
         .child(when(
             move || {
@@ -180,7 +189,26 @@ pub(super) fn floating_select_bar(
         move || {
             let (pad_l, pad_r) = safe_insets().bottom_corner_horizontal();
             let (page_l, page_r) = page_horizontal_padding();
+
+            let enter_y = animated_value(0.0);
+            let enter_opacity = animated_value(1.0);
+            if !untracked(is_reduced_motion) {
+                enter_y.set(OVERLAY_SHIFT_PT * 2.0);
+                enter_opacity.set(0.0);
+                enter_y.timing(0.0, OVERLAY_ENTER_MS, Easing::EaseOut);
+                enter_opacity.timing(1.0, OVERLAY_ENTER_MS, Easing::EaseOut);
+            }
+            let ey_r = enter_y.clone();
+            let eo_r = enter_opacity.clone();
+            effect(move || {
+                if is_reduced_motion() {
+                    ey_r.set(0.0);
+                    eo_r.set(1.0);
+                }
+            });
+
             view()
+                .test_id("detail-floating-select-bar")
                 .absolute()
                 .bottom_0()
                 .left_0()
@@ -190,10 +218,12 @@ pub(super) fn floating_select_bar(
                 .pr(px(pad_r.max(page_r)))
                 .pb(move || px(safe_insets().bottom + 12.0))
                 .pt_2p5()
-                .bg(move || theme().card)
+                .bg(move || surface_color(SurfaceRole::Overlay))
                 .border_t_1()
-                .border_color(move || theme().border)
+                .border_color(move || border_color(BorderRole::Subtle))
                 .shadow_lg()
+                .bind_translate_y(&enter_y)
+                .bind_opacity(&enter_opacity)
                 .child(
                     view()
                         .w_full()
@@ -211,8 +241,9 @@ pub(super) fn floating_select_bar(
                                         format!("{} ({count})", t("DownloadSelected"))
                                     })
                                     .text_xs()
+                                    .tabular_nums()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                                 )
                                 .child(filter_chip(
                                     move || range_mode.get(),

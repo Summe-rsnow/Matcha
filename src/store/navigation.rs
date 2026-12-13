@@ -19,8 +19,8 @@ use super::state::{
     MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState, RankLoadingState,
     RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState, ReaderHudState,
     ReaderLoadingState, ReaderQsOpenState, ReaderReturnRouteState, Route, RouteStackState,
-    RouteState, ScrollTopTickState, SettingsSection, SettingsSectionState, ShelfFilter,
-    ShelfFilterState, SCROLL_TOP_SEQ,
+    RouteState, ScrollTopTickState, SearchFocusSeqState, SettingsSection, SettingsSectionState,
+    ShelfFilter, ShelfFilterState, SCROLL_TOP_SEQ,
 };
 
 static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
@@ -303,12 +303,54 @@ pub fn go_back_from_detail() {
         popped_val
     };
     if let Some((prev, prev_ct)) = popped {
+        super::detail::plan_back_from_detail_transition(&prev);
         navigate_without_push(prev, Some(prev_ct));
     } else {
         let prev = global::<PrevRouteState>().get_untracked().0;
         let prev_ct = global::<PrevContentTypeState>().get_untracked().0;
+        super::detail::plan_back_from_detail_transition(&prev);
         navigate_without_push(prev, Some(prev_ct));
     }
+}
+
+/// Reactive sequence counter bumped when desktop `search.focus` (`Ctrl+F` / `Cmd+F`) fires.
+pub fn search_focus_seq() -> u64 {
+    global::<SearchFocusSeqState>().get().0
+}
+
+/// Requests focus on the search input (desktop title bar or mobile search bar).
+pub fn request_search_focus() {
+    if matches!(
+        global::<RouteState>().get_untracked().0,
+        Route::MangaReader { .. } | Route::NovelReader { .. }
+    ) {
+        return;
+    }
+    global::<SearchFocusSeqState>().update(|s| s.0 = s.0.wrapping_add(1));
+}
+
+/// Refreshes the active screen's data (`app.refresh` desktop shortcut).
+pub fn refresh_current_view() {
+    match global::<RouteState>().get_untracked().0 {
+        Route::Bookshelf => super::bookshelf::check_bookshelf_updates(),
+        Route::Discover => super::explore::refresh_discover(),
+        Route::Category => super::explore::load_category_options_and_works(),
+        Route::Rank => super::explore::load_ranks(false),
+        Route::Search => {
+            let q = super::explore::search_query();
+            if !q.trim().is_empty() {
+                super::explore::run_search(q, false);
+            }
+        }
+        Route::Detail { .. } => super::detail::refresh_detail(),
+        Route::Settings => super::settings::refresh_cache_stats_manual(),
+        Route::Downloads | Route::History | Route::MangaReader { .. } | Route::NovelReader { .. } => {}
+    }
+}
+
+/// Pops one navigation level (`navigation.back` desktop shortcut).
+pub fn navigate_back() {
+    let _ = handle_mobile_back();
 }
 
 pub fn go_back_from_reader() {

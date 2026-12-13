@@ -1,8 +1,11 @@
-//! Manga & light-novel reader session state, chapter switching, and prefetch.
+//! Manga & light-novel reader session state, chapter switching, prefetch, and §06 Mochi hooks.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use mochi::ReaderImageHooks;
 use nsh_core::prelude::*;
 
 use crate::db::models::{
@@ -87,6 +90,9 @@ pub fn set_manga_page_index(idx: usize) {
 /// 8 ahead in double-page mode) and automatically prefetches the next chapter's page list
 /// and opening pages when approaching the end of the current chapter.
 pub fn prefetch_manga_around(page_idx: usize) {
+    if READER_PREFETCH_PAUSED.load(Ordering::Acquire) {
+        return;
+    }
     let pages = global::<MangaPagesState>().get_untracked().0;
     if pages.is_empty() {
         return;
@@ -100,8 +106,28 @@ pub fn prefetch_manga_around(page_idx: usize) {
     };
     let target_end = page_idx.saturating_add(current_span + lookahead);
 
-    for url in pages.iter().skip(page_idx).take(target_end.saturating_sub(page_idx)) {
-        request_content_image(url);
+    {
+        let mut vis = READER_VISIBLE_PATHS.lock();
+        if let Some(p) = pages.get(page_idx) {
+            vis.insert(p.clone());
+        }
+        if is_double && let Some(p) = pages.get(page_idx + 1) {
+            vis.insert(p.clone());
+        }
+    }
+
+    for (idx, url) in pages
+        .iter()
+        .enumerate()
+        .skip(page_idx)
+        .take(target_end.saturating_sub(page_idx))
+    {
+        let is_vis = idx == page_idx || (is_double && idx == page_idx + 1);
+        if is_vis {
+            request_content_image_visible(url);
+        } else {
+            request_content_image(url);
+        }
     }
 
     if target_end > pages.len() {
@@ -118,6 +144,9 @@ pub fn prefetch_manga_around(page_idx: usize) {
 }
 
 fn prefetch_next_chapter_pages(path_word: String, chapter_id: String, count: usize) {
+    if READER_PREFETCH_PAUSED.load(Ordering::Acquire) {
+        return;
+    }
     let key = (path_word.clone(), chapter_id.clone());
     if let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned() {
         for url in cached_pages.iter().take(count) {
@@ -132,14 +161,21 @@ fn prefetch_next_chapter_pages(path_word: String, chapter_id: String, count: usi
         }
     }
     let cfg = global::<SettingsState>().get_untracked().0;
+    let gate_epoch = CHAPTER_GATE.current();
     spawn_root(async move {
         let pw_bg = path_word.clone();
         let cid_bg = chapter_id.clone();
         let res = blocking(move || source::get_manga_chapter_pages(&cfg, &pw_bg, &cid_bg)).await;
         IN_FLIGHT_CHAPTER_PAGES.lock().remove(&key);
+        if !CHAPTER_GATE.is_current(gate_epoch) {
+            HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
+            return;
+        }
         if let Ok(Ok(pages)) = res {
-            for url in pages.iter().take(count) {
-                request_content_image(url);
+            if !READER_PREFETCH_PAUSED.load(Ordering::Acquire) {
+                for url in pages.iter().take(count) {
+                    request_content_image(url);
+                }
             }
             CHAPTER_PAGES_CACHE.lock().insert(key, pages);
         }
@@ -197,6 +233,9 @@ pub fn open_manga_reader(
             .unwrap_or_else(|| global::<SettingsState>().get_untracked().0.reading_mode);
         global::<ReaderReadingModeState>().set(ReaderReadingModeState(initial_mode));
     }
+    CHAPTER_GATE.advance();
+    READER_VISIBLE_PATHS.lock().clear();
+    READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     let start_at_end = initial_page == usize::MAX;
 
     // Resolve offline or cached chapter pages synchronously BEFORE mutating state so
@@ -406,12 +445,17 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
     }
 
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let gate_epoch = CHAPTER_GATE.current();
     let cfg = global::<SettingsState>().get_untracked().0;
     let cid_check = chapter_id.clone();
     spawn_root(async move {
         let res = blocking(move || source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id)).await;
         if let Ok(Ok(ref pages)) = res {
             CHAPTER_PAGES_CACHE.lock().insert(key, pages.clone());
+        }
+        if !CHAPTER_GATE.is_current(gate_epoch) {
+            HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
+            return;
         }
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
             || !matches!(global::<RouteState>().get_untracked().0, Route::MangaReader { .. })
@@ -464,6 +508,9 @@ pub fn open_novel_reader(
     ) {
         global::<ReaderReturnRouteState>().set(ReaderReturnRouteState(Some(cur_route)));
     }
+    CHAPTER_GATE.advance();
+    READER_VISIBLE_PATHS.lock().clear();
+    READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     batch(|| {
         global::<ReaderPathWordState>().set(ReaderPathWordState(path_word.clone()));
         global::<ReaderWorkTitleState>().set(ReaderWorkTitleState(title.clone()));
@@ -556,10 +603,15 @@ fn load_novel_volume_async(path_word: String, volume_id: String) {
     }
 
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let gate_epoch = CHAPTER_GATE.current();
     let cfg = global::<SettingsState>().get_untracked().0;
     let vid_check = volume_id.clone();
     spawn_root(async move {
         let res = blocking(move || source::get_novel_volume_content(&cfg, &path_word, &volume_id)).await;
+        if !CHAPTER_GATE.is_current(gate_epoch) {
+            HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
+            return;
+        }
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
             || !matches!(global::<RouteState>().get_untracked().0, Route::NovelReader { .. })
             || global::<ReaderChapterIdState>().get_untracked().0 != vid_check
@@ -715,5 +767,119 @@ pub fn save_network_settings(
     }
     source::reset_host_health();
     notices().notify_ok(i18n::t(locale(), "NoticeNetSaved"));
+}
+
+/// Advances or rewinds the active manga reader page by `delta` (`+1` or `-1`), honoring RTL & double-spread.
+pub fn manga_step_page(delta: i32) {
+    if reader_loading() {
+        return;
+    }
+    let pages = manga_pages();
+    if pages.is_empty() {
+        return;
+    }
+    let s = global::<SettingsState>().get_untracked().0;
+    let dir = if s.rtl && global::<ReaderReadingModeState>().get_untracked().0 == ReadingMode::PageFlip
+    {
+        -delta
+    } else {
+        delta
+    };
+    let step = if s.layout == PageLayout::Double { 2 } else { 1 };
+    let cur = manga_page_index();
+    if dir > 0 {
+        if cur + step >= pages.len() {
+            manga_next_chapter();
+        } else {
+            set_manga_page_index(cur + step);
+        }
+    } else if cur == 0 {
+        manga_prev_chapter_at_end();
+    } else {
+        set_manga_page_index(cur.saturating_sub(step));
+    }
+}
+
+/// Snapshot of §06 [`ReaderImageHooks`] activity for diagnostics and tests.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReaderHookStats {
+    pub chapter_change_count: u64,
+    pub chapter_gate_epoch: u64,
+    pub stale_cancels: u64,
+    pub prioritize_calls: u64,
+    pub last_prioritized_indices: Vec<usize>,
+    pub prefetch_paused: bool,
+    pub prefetch_pause_events: u64,
+    pub background_trims: u64,
+}
+
+/// Returns a snapshot of Matcha's wired [`ReaderImageHooks`] lifecycle & image-budget state.
+pub fn reader_hook_stats() -> ReaderHookStats {
+    ReaderHookStats {
+        chapter_change_count: HOOK_CHAPTER_CHANGES.load(Ordering::Acquire),
+        chapter_gate_epoch: CHAPTER_GATE.current(),
+        stale_cancels: HOOK_STALE_CANCELS.load(Ordering::Acquire),
+        prioritize_calls: HOOK_PRIORITIZE_CALLS.load(Ordering::Acquire),
+        last_prioritized_indices: HOOK_LAST_PRIORITIZED.lock().clone(),
+        prefetch_paused: READER_PREFETCH_PAUSED.load(Ordering::Acquire),
+        prefetch_pause_events: HOOK_PREFETCH_PAUSE_EVENTS.load(Ordering::Acquire),
+        background_trims: HOOK_BACKGROUND_TRIMS.load(Ordering::Acquire),
+    }
+}
+
+/// Builds Matcha's [`mochi::ReaderImageHooks`] connecting chapter-switch cancellation,
+/// visible-first request priority, and `Lifecycle::Background` prefetch pause & cache trim.
+pub fn reader_image_hooks() -> ReaderImageHooks {
+    ReaderImageHooks {
+        on_chapter_change: Some(Rc::new(|_chapter_idx| {
+            CHAPTER_GATE.advance();
+            READER_VISIBLE_PATHS.lock().clear();
+            HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
+        })),
+        prioritize_visible: Some(Rc::new(|visible| {
+            HOOK_PRIORITIZE_CALLS.fetch_add(1, Ordering::AcqRel);
+            *HOOK_LAST_PRIORITIZED.lock() = visible.to_vec();
+            let pages = global::<MangaPagesState>().get_untracked().0;
+            let mut vis_paths = READER_VISIBLE_PATHS.lock();
+            vis_paths.clear();
+            for &idx in visible {
+                if let Some(p) = pages.get(idx) {
+                    vis_paths.insert(p.clone());
+                }
+            }
+            let prioritized: Vec<String> = visible
+                .iter()
+                .filter_map(|&idx| pages.get(idx).cloned())
+                .collect();
+            drop(vis_paths);
+            for url in prioritized {
+                request_content_image_visible(&url);
+            }
+        })),
+        on_prefetch_paused: Some(Rc::new(|paused| {
+            let prev = READER_PREFETCH_PAUSED.swap(paused, Ordering::AcqRel);
+            if prev != paused {
+                HOOK_PREFETCH_PAUSE_EVENTS.fetch_add(1, Ordering::AcqRel);
+                if !paused
+                    && matches!(
+                        global::<RouteState>().get_untracked().0,
+                        Route::MangaReader { .. }
+                    )
+                {
+                    prefetch_manga_around(global::<MangaPageIdxState>().get_untracked().0);
+                }
+            }
+        })),
+        on_background_trim: Some(Rc::new(|| {
+            HOOK_BACKGROUND_TRIMS.fetch_add(1, Ordering::AcqRel);
+            image_loader::trim_on_background();
+            let mut keep_urls: HashSet<String> = global::<BookshelfState>()
+                .with_untracked(|b| b.0.iter().map(|x| x.cover.clone()).collect());
+            for p in READER_VISIBLE_PATHS.lock().iter() {
+                keep_urls.insert(p.clone());
+            }
+            super::images::trim_ui_image_cache_keeping(&keep_urls);
+        })),
+    }
 }
 
