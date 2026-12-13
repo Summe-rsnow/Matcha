@@ -9,28 +9,32 @@ use crate::db::models::{ContentType, ReadingMode};
 use crate::store;
 use crate::ui::{
     action, border_color, card, content_type_badge_with_text_reactive, radius_tier,
-    remote_cover_image_reactive, segmented_text_group, segmented_text_item,
+    remote_cover_image_reactive, segmented_text_group, segmented_text_item, shared_element_slot,
     shared_element_transition, skeleton_bar, skeleton_block, status_badge, surface_color, t,
     text_color_role, BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 fn cover_card(w: f32, h: f32) -> impl IntoElement {
-    view()
-        .test_id("detail-hero-cover")
-        .shared_element(store::detail_shared_element_key)
-        .shared_transition(shared_element_transition)
-        .w(px(w))
-        .h(px(h))
-        .flex_shrink_0()
-        .rounded(move || radius_tier(RadiusTier::Lg))
-        .overflow_hidden()
-        .border_1()
-        .border_color(move || border_color(BorderRole::Subtle))
-        .bg(move || surface_color(SurfaceRole::Inset))
-        .child(remote_cover_image_reactive(
-            || store::detail().map(|d| d.cover).unwrap_or_default(),
-            ResizeMode::Cover,
-        ))
+    shared_element_slot(
+        view()
+            .test_id("detail-hero-cover")
+            .shared_element(store::detail_shared_element_key)
+            .shared_transition(shared_element_transition)
+            .w_full()
+            .h_full()
+            .rounded(move || radius_tier(RadiusTier::Lg))
+            .overflow_hidden()
+            .border_1()
+            .border_color(move || border_color(BorderRole::Subtle))
+            .bg(move || surface_color(SurfaceRole::Inset))
+            .child(remote_cover_image_reactive(
+                || store::detail().map(|d| d.cover).unwrap_or_default(),
+                ResizeMode::Cover,
+            )),
+    )
+    .w(px(w))
+    .h(px(h))
+    .flex_shrink_0()
 }
 
 fn touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {

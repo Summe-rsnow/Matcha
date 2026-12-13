@@ -13,7 +13,8 @@ use crate::ui::{
     carousel_arrow_button, carousel_dot_button, content_type_badge_with_text, control_color,
     effective_duration_for, grid_gap, hint_tooltip,
     icons, metrics, open_work_summary_sheet, page_horizontal_padding, radius_tier,
-    remote_cover_image, screen_toolbar, shared_element_transition, status_badge,
+    remote_cover_image, screen_toolbar, shared_element_slot, shared_element_transition,
+    status_badge,
     styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
     text_color_role, work_grid_skeleton, work_item_view_scoped, work_scroll_container, BorderRole,
     ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
@@ -127,7 +128,7 @@ fn render_spotlight_carousel(
                             .relative()
                             .overflow_hidden()
                             .bg(move || surface_color(SurfaceRole::Inset))
-                            .child(when(
+                            .child(shared_element_slot(when(
                                 move || !is_lifted(),
                                 move || {
                                     let c = cover.clone();
@@ -139,7 +140,7 @@ fn render_spotlight_carousel(
                                         .shared_transition(shared_element_transition)
                                         .child(remote_cover_image(c, ResizeMode::Cover))
                                 },
-                            ))
+                            )))
                             .child(when(
                                 move || store::is_in_bookshelf(ct, &pw_shelf),
                                 || {

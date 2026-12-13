@@ -73,28 +73,6 @@ pub fn detail_screen() -> impl IntoElement {
     let scroll_ref = element_ref();
     let last_restored_key = stored(String::new());
 
-    // Restore the per-work scroll position OUTSIDE the `X` handoff window.
-    // The shared element reads the hero cover's window frame from the scroll
-    // offset; calling `scroll_to` while the 300ms native move is in flight
-    // shifts that frame and leaves the lifted cover floating over the brief.
-    let scroll_ref_restore = scroll_ref.clone();
-    effect(move || {
-        if store::detail_transition_in_flight() {
-            return;
-        }
-        let Some(d) = untracked(store::detail) else {
-            return;
-        };
-        let k = format!("detail:{}:{}", d.content_type.key_prefix(), d.path_word);
-        if last_restored_key.get() != k {
-            last_restored_key.replace(k.clone());
-            let y = store::scroll_offset(&k);
-            if y > 0.5 {
-                scroll_ref_restore.scroll_to(point(px(0.0), px(y)), false);
-            }
-        }
-    });
-
     // Reset local selection/bucket state whenever the active work changes
     let last_work_key = stored(String::new());
     effect(move || {
@@ -234,6 +212,7 @@ pub fn detail_screen() -> impl IntoElement {
             },
         )
         .otherwise(move || {
+            let scroll_ref_lay = scroll_ref.clone();
             when(
                 || store::detail().is_none() && store::detail_error().is_some(),
                 || {
@@ -256,6 +235,7 @@ pub fn detail_screen() -> impl IntoElement {
                 },
             )
             .otherwise(move || {
+                let scroll_ref_lay = scroll_ref_lay.clone();
                 scroll()
                     .element_ref(&scroll_ref)
                     .flex_1()
@@ -274,6 +254,17 @@ pub fn detail_screen() -> impl IntoElement {
                             let next = m.compute_tile_width(inner_w, 8.0);
                             if (ch_w.get_untracked() - next).abs() > 1.5 {
                                 ch_w.set(next);
+                            }
+                        }
+                        if let Some(d) = untracked(store::detail) {
+                            let k =
+                                format!("detail:{}:{}", d.content_type.key_prefix(), d.path_word);
+                            if last_restored_key.get() != k {
+                                last_restored_key.replace(k.clone());
+                                let y = store::scroll_offset(&k);
+                                if y > 0.5 {
+                                    scroll_ref_lay.scroll_to(point(px(0.0), px(y)), false);
+                                }
                             }
                         }
                     })

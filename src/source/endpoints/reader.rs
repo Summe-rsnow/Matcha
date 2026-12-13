@@ -10,7 +10,30 @@ use crate::novel::NovelBlock;
 use super::super::client::{api_get, encode_query_component, fetch_bytes, fetch_web_html, hot_get};
 use super::super::crypto::{decode_numeric_refs, decrypt_copy_web_aes, extract_web_chapter_aes_vars};
 use super::super::parser::{i_val, s_val};
-use super::{cached_api_fetch, FetchOutcome};
+use super::{cached_api_fetch, peek_fresh_api_cache, FetchOutcome};
+
+pub fn peek_manga_chapter_pages_cached(
+    settings: &AppSettings,
+    path_word: &str,
+    chapter_id: &str,
+) -> Option<Vec<String>> {
+    let cdn = settings.cdn_region.to_string();
+    peek_fresh_api_cache(
+        "manga_chapter_pages",
+        &[("pw", path_word), ("cid", chapter_id), ("cdn", &cdn)],
+    )
+}
+
+pub fn peek_novel_volume_content_cached(
+    settings: &AppSettings,
+    path_word: &str,
+    volume_id: &str,
+) -> Option<Vec<NovelBlock>> {
+    let cache_key = novel_volume_cache_key(path_word, volume_id, settings.convert_t2s);
+    let c = cache::global()?;
+    let bytes = c.get_content(&cache_key)?;
+    serde_json::from_slice::<Vec<NovelBlock>>(&bytes).ok()
+}
 
 pub fn get_manga_chapter_pages_cached(
     settings: &AppSettings,

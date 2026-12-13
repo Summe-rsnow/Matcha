@@ -13,7 +13,8 @@ use super::{
     border_color, card_long_press_region, color, concentric_radius,
     content_type_badge_icon_only, content_type_badge_with_text, control_color,
     effective_duration_for, format_short_datetime, hint_tooltip, icons, open_work_summary_sheet,
-    radius_tier, remote_cover_image, shared_element_transition, status_badge, styled_context_menu,
+    radius_tier, remote_cover_image, shared_element_slot, shared_element_transition, status_badge,
+    styled_context_menu,
     styled_menu_item, styled_menu_separator, surface_color, t, text_color_role, BorderRole,
     ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
@@ -81,7 +82,7 @@ pub fn work_card_sized_scoped(
         .relative()
         .overflow_hidden()
         .bg(move || surface_color(SurfaceRole::Inset))
-        .child(when(
+        .child(shared_element_slot(when(
             move || !is_lifted(),
             move || {
                 let c = cover.clone();
@@ -95,7 +96,7 @@ pub fn work_card_sized_scoped(
                     .shared_transition(shared_element_transition)
                     .child(remote_cover_image(c, ResizeMode::Cover))
             },
-        ))
+        )))
         .child(when(
             move || rank_badge.is_some(),
             move || {
@@ -221,7 +222,7 @@ pub fn work_card_sized_scoped(
         )
         .child(footer_row);
 
-    if is_mobile {
+    let card_el = if is_mobile {
         card_body.into_element()
     } else {
         styled_context_menu()
@@ -248,6 +249,20 @@ pub fn work_card_sized_scoped(
                 move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
             ))
             .into_element()
+    };
+
+    if let Some((scope, _, _)) = shared_scope
+        && scope != "discover"
+    {
+        let pw_lay = work.path_word;
+        view()
+            .on_layout(move |b: &Bounds<Points>| {
+                store::set_card_layout_y(scope, ct, &pw_lay, b.origin.y.0, b.size.height.0);
+            })
+            .child(card_el)
+            .into_element()
+    } else {
+        card_el
     }
 }
 
@@ -313,7 +328,7 @@ pub fn work_list_card_scoped(
             .relative()
             .overflow_hidden()
             .bg(move || surface_color(SurfaceRole::Inset))
-            .child(when(
+            .child(shared_element_slot(when(
                 move || !is_lifted(),
                 move || {
                     let c = cover.clone();
@@ -325,7 +340,7 @@ pub fn work_list_card_scoped(
                         .shared_transition(shared_element_transition)
                         .child(remote_cover_image(c, ResizeMode::Cover))
                 },
-            ))
+            )))
             .child(when(
                 move || rank_badge.is_some(),
                 move || {
@@ -495,7 +510,7 @@ pub fn work_list_card_scoped(
         .duration(move || effective_duration_for(MotionToken::Hover))
         .child(row_main);
 
-    if is_mobile {
+    let row_el = if is_mobile {
         row_body.into_element()
     } else {
         styled_context_menu()
@@ -522,6 +537,21 @@ pub fn work_list_card_scoped(
                 move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
             ))
             .into_element()
+    };
+
+    if let Some((scope, _, _)) = shared_scope
+        && scope != "discover"
+    {
+        let pw_lay = work.path_word;
+        view()
+            .w_full()
+            .on_layout(move |b: &Bounds<Points>| {
+                store::set_card_layout_y(scope, ct, &pw_lay, b.origin.y.0, b.size.height.0);
+            })
+            .child(row_el)
+            .into_element()
+    } else {
+        row_el
     }
 }
 

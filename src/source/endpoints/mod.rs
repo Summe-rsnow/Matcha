@@ -80,6 +80,18 @@ where
     }
 }
 
+pub(super) fn peek_fresh_api_cache<T: DeserializeOwned>(
+    method: &str,
+    params: &[(&str, &str)],
+) -> Option<T> {
+    let c = cache::global()?;
+    let key = api_cache_key(method, params);
+    match c.get_api(&key) {
+        ApiCacheLookup::Fresh(bytes) => serde_json::from_slice::<T>(&bytes).ok(),
+        _ => None,
+    }
+}
+
 pub(super) fn bool_flag(v: bool) -> &'static str {
     if v { "1" } else { "0" }
 }

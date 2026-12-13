@@ -263,6 +263,16 @@ pub fn open_manga_reader(
             let key = (path_word.clone(), chapter_id.clone());
             found = CHAPTER_PAGES_CACHE.lock().get(&key).cloned();
         }
+        if found.is_none() {
+            let cfg = global::<SettingsState>().get_untracked().0;
+            if let Some(cached_pages) =
+                source::peek_manga_chapter_pages_cached(&cfg, &path_word, &chapter_id)
+            {
+                let key = (path_word.clone(), chapter_id.clone());
+                CHAPTER_PAGES_CACHE.lock().insert(key, cached_pages.clone());
+                found = Some(cached_pages);
+            }
+        }
         found
     };
 
@@ -507,6 +517,71 @@ pub fn open_novel_reader(
     CHAPTER_GATE.advance();
     READER_VISIBLE_PATHS.lock().clear();
     READER_PREFETCH_PAUSED.store(false, Ordering::Release);
+
+    let preloaded_blocks: Option<Vec<NovelBlock>> = {
+        let mut found = None;
+        if let Some(db_arc) = current_db() {
+            if let Ok(Some(dl)) = operations::get_download(
+                &db_arc.lock(),
+                ContentType::Novel,
+                &path_word,
+                &volume_id,
+            ) {
+                if dl.status == DownloadStatus::Completed {
+                    if let Some(ref blocks_path) = dl.novel_blocks_path {
+                        if let Ok(raw) = std::fs::read_to_string(blocks_path) {
+                            if let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw) {
+                                found = Some(blocks);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if found.is_none() {
+            let cfg = global::<SettingsState>().get_untracked().0;
+            found = source::peek_novel_volume_content_cached(&cfg, &path_word, &volume_id);
+        }
+        found
+    };
+
+    if let Some(blocks) = preloaded_blocks {
+        for b in &blocks {
+            if let NovelBlock::Illustration { src, .. } = b {
+                request_content_image(src);
+            }
+        }
+        batch(|| {
+            global::<ReaderPathWordState>().set(ReaderPathWordState(path_word.clone()));
+            global::<ReaderWorkTitleState>().set(ReaderWorkTitleState(title.clone()));
+            global::<ReaderWorkCoverState>().set(ReaderWorkCoverState(cover.clone()));
+            global::<ReaderChaptersState>().set(ReaderChaptersState(volumes));
+            global::<ReaderChapterIdxState>().set(ReaderChapterIdxState(idx));
+            global::<ReaderChapterIdState>().set(ReaderChapterIdState(volume_id.clone()));
+            global::<NovelBlocksState>().set(NovelBlocksState(blocks));
+            global::<NovelOffsetState>().set(NovelOffsetState(initial_offset));
+            global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+            global::<ReaderErrorState>().set(ReaderErrorState(None));
+            global::<ReaderHudState>().set(ReaderHudState(true));
+            global::<ReaderCpOpenState>().set(ReaderCpOpenState(false));
+            global::<ReaderQsOpenState>().set(ReaderQsOpenState(false));
+            global::<RouteState>().set(RouteState(Route::NovelReader {
+                path_word: path_word.clone(),
+                volume_id: volume_id.clone(),
+            }));
+        });
+        record_history(
+            ContentType::Novel,
+            &path_word,
+            &title,
+            &cover,
+            &volume_id,
+            &vol_name,
+            initial_offset,
+        );
+        return;
+    }
+
     batch(|| {
         global::<ReaderPathWordState>().set(ReaderPathWordState(path_word.clone()));
         global::<ReaderWorkTitleState>().set(ReaderWorkTitleState(title.clone()));

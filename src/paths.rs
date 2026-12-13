@@ -36,10 +36,12 @@ pub fn default_cache_root_dir() -> PathBuf {
     }
     #[cfg(target_os = "android")]
     {
-        std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| data_dir().join("cache"))
-            .join("MatchaCache")
+        let app_cache = PathBuf::from("/data/data/com.xcmm.matcha/cache");
+        if app_cache.is_dir() || std::fs::create_dir_all(&app_cache).is_ok() {
+            app_cache.join("MatchaCache")
+        } else {
+            data_dir().join("cache")
+        }
     }
 }
 

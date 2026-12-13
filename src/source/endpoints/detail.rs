@@ -8,7 +8,44 @@ use crate::db::models::{
 
 use super::super::client::{api_get, encode_query_component, hot_get};
 use super::super::parser::{cv, i_val, s_val};
-use super::{bool_flag, cached_api_fetch, FetchOutcome};
+use super::{bool_flag, cached_api_fetch, peek_fresh_api_cache, FetchOutcome};
+
+pub fn peek_work_detail_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    path_word: &str,
+) -> Option<WorkDetail> {
+    peek_fresh_api_cache(
+        "work_detail",
+        &[
+            ("ct", ct.key_prefix()),
+            ("pw", path_word),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+    )
+}
+
+pub fn peek_chapters_cached(
+    settings: &AppSettings,
+    ct: ContentType,
+    path_word: &str,
+    group: &str,
+) -> Option<Vec<ChapterItem>> {
+    let g = if group.is_empty() { "default" } else { group };
+    let method = match ct {
+        ContentType::Manga => "chapters_manga",
+        ContentType::Novel => "chapters_novel",
+    };
+    peek_fresh_api_cache(
+        method,
+        &[
+            ("ct", ct.key_prefix()),
+            ("pw", path_word),
+            ("group", g),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
+    )
+}
 
 pub fn get_work_detail_cached(
     settings: &AppSettings,

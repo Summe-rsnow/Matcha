@@ -164,7 +164,7 @@ pub fn screen() -> impl IntoElement {
                 view().into_element()
             }
         }))
-        // Floating notices overlay (lifts clear of mobile floating dock and gesture bar)
+        // Floating notices overlay (defaults to top-anchored via Bento NoticePosition::Top)
         .child(mobile_aware_notice_overlay(
             &store::notices(),
             move || !any_modal_open() && !is_reader(),

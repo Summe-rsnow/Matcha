@@ -22,8 +22,9 @@ pub use endpoints::{
     get_discover_novel_popular_cached, get_discover_popular_cached, get_discover_recs_cached,
     get_filter_options, get_filter_options_cached, get_home, get_home_cached,
     get_manga_chapter_pages, get_manga_chapter_pages_cached, get_novel_volume_content, get_ranks,
-    get_ranks_cached, get_work_detail, get_work_detail_cached, search_works, search_works_cached,
-    FetchOutcome,
+    get_ranks_cached, get_work_detail, get_work_detail_cached, peek_chapters_cached,
+    peek_manga_chapter_pages_cached, peek_novel_volume_content_cached, peek_work_detail_cached,
+    search_works, search_works_cached, FetchOutcome,
 };
 
 #[cfg(test)]

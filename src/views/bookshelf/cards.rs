@@ -13,7 +13,8 @@ use crate::ui::{
     concentric_radius, content_type_badge_icon_only_reactive,
     content_type_badge_with_text_reactive, control_color, effective_duration_for,
     format_short_datetime, grid_gap, page_horizontal_padding, radius_tier,
-    remote_cover_image_reactive, shared_element_transition, status_badge, styled_context_menu,
+    remote_cover_image_reactive, shared_element_slot, shared_element_transition, status_badge,
+    styled_context_menu,
     styled_menu_item, styled_menu_separator, surface_color, t, text_color_role, BorderRole,
     ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
@@ -112,7 +113,7 @@ pub(super) fn shelf_virtual_list(
                         .relative()
                         .overflow_hidden()
                         .bg(move || surface_color(SurfaceRole::Inset))
-                        .child(when(
+                        .child(shared_element_slot(when(
                             move || !is_lifted(),
                             move || {
                                 view()
@@ -131,7 +132,7 @@ pub(super) fn shelf_virtual_list(
                                         ResizeMode::Cover,
                                     ))
                             },
-                        ))
+                        )))
                         .child(when(has_upd, || {
                             view()
                                 .absolute()
@@ -292,6 +293,17 @@ pub(super) fn shelf_virtual_list(
                     .border_color(move || border_color(BorderRole::Subtle))
                     .bg(move || surface_color(SurfaceRole::Raised))
                     .overflow_hidden()
+                    .on_layout(move |b: &Bounds<Points>| {
+                        if let Some(it) = item.get_untracked() {
+                            store::set_card_layout_y(
+                                BOOKSHELF_SCOPE,
+                                it.content_type,
+                                &it.path_word,
+                                b.origin.y.0,
+                                b.size.height.0,
+                            );
+                        }
+                    })
                     .hover(|s| {
                         s.bg(move || control_color(ControlRole::Hover).opacity(0.24))
                             .border_color(move || border_color(BorderRole::Focus))
@@ -428,7 +440,7 @@ pub(super) fn shelf_virtual_grid(
                                 .h(move || px((card_w.get() * 1.32).round()))
                                 .relative()
                                 .bg(move || surface_color(SurfaceRole::Inset))
-                                .child(when(
+                                .child(shared_element_slot(when(
                                     move || !is_lifted(),
                                     move || {
                                         view()
@@ -449,7 +461,7 @@ pub(super) fn shelf_virtual_grid(
                                                 ResizeMode::Cover,
                                             ))
                                     },
-                                ))
+                                )))
                                 .child(when(has_upd, || {
                                     view()
                                         .absolute()
@@ -527,7 +539,7 @@ pub(super) fn shelf_virtual_grid(
                             ),
                     );
 
-                if is_mobile {
+                let cell_el = if is_mobile {
                     card_body.into_element()
                 } else {
                     styled_context_menu()
@@ -557,7 +569,23 @@ pub(super) fn shelf_virtual_grid(
                             },
                         ))
                         .into_element()
-                }
+                };
+
+                view()
+                    .w_full()
+                    .on_layout(move |b: &Bounds<Points>| {
+                        if let Some(it) = item.get_untracked() {
+                            store::set_card_layout_y(
+                                BOOKSHELF_SCOPE,
+                                it.content_type,
+                                &it.path_word,
+                                b.origin.y.0,
+                                b.size.height.0,
+                            );
+                        }
+                    })
+                    .child(cell_el)
+                    .into_element()
             },
         )
         .key(format!("bookshelf-grid-{cols}"))

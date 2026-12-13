@@ -472,6 +472,9 @@ pub(super) static LAST_DETAIL_TELEMETRY: LazyLock<Mutex<DetailTransitionTelemetr
     LazyLock::new(|| Mutex::new(DetailTransitionTelemetry::default()));
 pub(super) static VIEWPORT_METRICS: LazyLock<Mutex<HashMap<String, GridViewportMetrics>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+pub(super) static CARD_LAYOUT_Y: LazyLock<
+    Mutex<HashMap<(String, ContentType, String), (f32, f32)>>,
+> = LazyLock::new(|| Mutex::new(HashMap::new()));
 pub(super) static CHAPTER_GATE: LazyLock<ChapterRequestGate> =
     LazyLock::new(ChapterRequestGate::new);
 pub(super) static READER_PREFETCH_PAUSED: AtomicBool = AtomicBool::new(false);
@@ -615,10 +618,25 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                 let manga_modes = operations::get_manga_reading_modes(&database).unwrap_or_default();
                 (loaded_settings, loc, shelf, shelf_covers, hist, dls, manga_modes)
             };
-            let init_cache = crate::cache::init_global(cache_root).ok();
+            let init_cache = match crate::cache::init_global(cache_root.clone()) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    log::warn!(
+                        "Cache init failed at {}: {e}; falling back to data_dir/cache",
+                        cache_root.display()
+                    );
+                    let fallback = crate::paths::data_dir().join("cache");
+                    if fallback != cache_root {
+                        crate::cache::init_global(fallback).ok()
+                    } else {
+                        None
+                    }
+                }
+            };
             let init_stats = init_cache.as_ref().map(|c| c.stats()).unwrap_or_default();
             FAILED_IMAGES.lock().clear();
             VIEWPORT_METRICS.lock().clear();
+            CARD_LAYOUT_Y.lock().clear();
             READER_VISIBLE_PATHS.lock().clear();
             READER_PREFETCH_PAUSED.store(false, Ordering::Release);
             *LAST_DETAIL_TELEMETRY.lock() = DetailTransitionTelemetry::default();

@@ -173,6 +173,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bento"
+version = "2.0.1"
+source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v2.0.1#e18c99f367840482ddeb385b25c4bcdb8135970f"
+dependencies = [
+ "base64",
+ "jni 0.21.1",
+ "libc",
+ "log",
+ "ndk-context",
+ "nsh-base",
+ "nsh-core",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1889,7 +1906,7 @@ version = "2.0.0"
 source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v2.0.0#124862213cd9b6a80035bfae4830161df05954fa"
 dependencies = [
  "base64",
- "bento",
+ "bento 2.0.0",
  "imagesize",
  "nsh-base",
  "nsh-core",
@@ -1967,10 +1984,10 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-matcha"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "aes",
- "bento",
+ "bento 2.0.1",
  "cbc",
  "chrono",
  "dirs",

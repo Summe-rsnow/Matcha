@@ -10,7 +10,8 @@ pub use work_card::*;
 
 pub use bento::motion::{
     effective_duration_for, effective_scale, is_reduced_motion, layout_animation,
-    shared_element_transition, trigger_layout_animation, MotionToken, DRAG_RELEASE_MAX_MS,
+    shared_element_slot, shared_element_transition, trigger_layout_animation, MotionToken,
+    DRAG_RELEASE_MAX_MS,
     NAVIGATION_MS, NAVIGATION_SHIFT_PT, OVERLAY_ENTER_MS, OVERLAY_EXIT_MS, OVERLAY_SHIFT_PT,
     PRESS_ICON_SCALE, PRESS_SCALE,
 };
@@ -35,7 +36,7 @@ pub use bento::ui::{
 pub use page::{
     async_state_shell, bottom_scroll_clearance, metrics, open_work_summary_sheet,
     page_horizontal_padding, paged_work_scroll_container, paged_work_scroll_container_with_header,
-    safe_insets, screen_toolbar, work_scroll_container,
+    safe_insets, screen_toolbar, work_scroll_container, work_scroll_container_with_header,
 };
 
 use nsh_base::{button as base_button, theme};

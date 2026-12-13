@@ -54,6 +54,44 @@ pub fn set_grid_viewport_metrics(
     VIEWPORT_METRICS.lock().insert(scope.to_owned(), next);
 }
 
+/// Records a mounted card's real `(origin.y, height)` inside its scroll content
+/// container (reported by `on_layout`), eliminating row-height / column estimation drift.
+pub fn set_card_layout_y(scope: &str, ct: ContentType, path_word: &str, y: f32, height: f32) {
+    if height <= 0.5 || !y.is_finite() || !height.is_finite() {
+        return;
+    }
+    CARD_LAYOUT_Y
+        .lock()
+        .insert((scope.to_owned(), ct, path_word.to_owned()), (y, height));
+}
+
+pub fn is_card_visible_in_scope(
+    scope: &str,
+    ct: ContentType,
+    path_word: &str,
+    fallback_index: usize,
+) -> bool {
+    let m = VIEWPORT_METRICS
+        .lock()
+        .get(scope)
+        .copied()
+        .unwrap_or_default();
+    let scroll_y = m.scroll_y.max(super::navigation::scroll_offset(scope));
+    if m.viewport_h <= 1.0 {
+        return scroll_y <= 1.0;
+    }
+    if let Some(&(local_y, height)) =
+        CARD_LAYOUT_Y
+            .lock()
+            .get(&(scope.to_owned(), ct, path_word.to_owned()))
+    {
+        let item_top = m.header_offset + local_y;
+        let item_bottom = item_top + height;
+        return item_bottom > scroll_y + 4.0 && item_top < scroll_y + m.viewport_h - 4.0;
+    }
+    is_grid_card_visible(scope, fallback_index)
+}
+
 pub fn is_grid_card_visible(scope: &str, index: usize) -> bool {
     let m = VIEWPORT_METRICS
         .lock()
@@ -185,7 +223,7 @@ pub(super) fn plan_and_begin_detail_transition(
                     .count(),
             );
             let cover_ok = !cover_url.trim().is_empty() && !untracked(|| is_image_failed(cover_url));
-            let visible = is_grid_card_visible(scope, index);
+            let visible = is_card_visible_in_scope(scope, ct, path_word, index);
 
             if is_reduced_motion() {
                 (
@@ -363,10 +401,14 @@ pub(super) fn plan_back_from_detail_transition(target_route: &Route) {
                 None,
                 true,
             )
-        } else if matches
-            .first()
-            .is_none_or(|&idx| !is_grid_card_visible(target_scope, idx))
-        {
+        } else if matches.first().is_none_or(|&idx| {
+            !is_card_visible_in_scope(
+                target_scope,
+                detail_rec.content_type,
+                &detail_rec.path_word,
+                idx,
+            )
+        }) {
             (
                 DetailTransitionKind::Navigation,
                 DetailTransitionFallback::SourceOffscreen,
@@ -466,11 +508,6 @@ pub fn detail_transition_kind() -> DetailTransitionKind {
         return DetailTransitionKind::Instant;
     }
     global::<DetailTransitionState>().with(|s| s.0.kind)
-}
-
-/// `true` while the `X` cover handoff is still flying (310ms window).
-pub fn detail_transition_in_flight() -> bool {
-    global::<DetailTransitionState>().with(|s| s.0.in_flight)
 }
 
 pub fn detail_transition_telemetry() -> DetailTransitionTelemetry {
@@ -711,6 +748,21 @@ pub fn open_detail_from_card(
     );
 }
 
+fn peek_fresh_detail_bundle(
+    ct: ContentType,
+    path_word: &str,
+) -> Option<(WorkDetail, String, Option<Vec<ChapterItem>>)> {
+    let cfg = global::<SettingsState>().get_untracked().0;
+    let detail = source::peek_work_detail_cached(&cfg, ct, path_word)?;
+    let default_group = detail
+        .groups
+        .first()
+        .map(|g| g.path_word.clone())
+        .unwrap_or_else(|| "default".to_owned());
+    let chapters = source::peek_chapters_cached(&cfg, ct, path_word, &default_group);
+    Some((detail, default_group, chapters))
+}
+
 fn open_detail_with_preview_triggered(
     summary: crate::db::models::WorkSummary,
     trigger: DetailTrigger,
@@ -720,16 +772,38 @@ fn open_detail_with_preview_triggered(
     let cached_meta = current_db()
         .and_then(|db_arc| operations::get_shelf_meta(&db_arc.lock(), ct, &path_word).ok())
         .flatten();
-    let has_cached = cached_meta.is_some();
+    let fresh_api = peek_fresh_detail_bundle(ct, &path_word);
+    let has_cached = cached_meta.is_some() || fresh_api.is_some();
 
-    let effective_cover = cached_meta
+    let effective_cover = fresh_api
         .as_ref()
-        .map(|m| m.detail.cover.clone())
+        .map(|(d, _, _)| d.cover.clone())
         .filter(|c| !c.trim().is_empty())
+        .or_else(|| {
+            cached_meta
+                .as_ref()
+                .map(|m| m.detail.cover.clone())
+                .filter(|c| !c.trim().is_empty())
+        })
         .unwrap_or_else(|| summary.cover.clone());
     plan_and_begin_detail_transition(ct, &path_word, &effective_cover, trigger);
 
-    if let Some(meta) = cached_meta {
+    let mut need_async_fetch = true;
+    if let Some((detail, default_group, Some(chapters))) = fresh_api {
+        let cover = detail.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(detail)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+            global::<DetailGroupState>().set(DetailGroupState(default_group));
+            global::<DetailChaptersState>().set(DetailChaptersState(chapters));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(false));
+        });
+        request_image(&cover);
+        need_async_fetch = false;
+    } else if let Some(meta) = cached_meta {
         let cover = meta.detail.cover.clone();
         batch(|| {
             global::<DetailState>().set(DetailState(Some(meta.detail)));
@@ -737,6 +811,19 @@ fn open_detail_with_preview_triggered(
             global::<DetailGroupState>().set(DetailGroupState(meta.default_group));
             global::<DetailChaptersState>().set(DetailChaptersState(meta.chapters));
             global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(false));
+        });
+        request_image(&cover);
+    } else if let Some((detail, default_group, None)) = fresh_api {
+        let cover = detail.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(detail)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+            global::<DetailGroupState>().set(DetailGroupState(default_group));
+            global::<DetailChaptersState>().set(DetailChaptersState(Vec::new()));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
             global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
             global::<DetailErrorState>().set(DetailErrorState(None));
             global::<DetailLoadingState>().set(DetailLoadingState(false));
@@ -763,21 +850,40 @@ fn open_detail_with_preview_triggered(
         path_word: path_word.clone(),
     });
 
-    fetch_detail_async(ct, path_word, has_cached, false);
+    if need_async_fetch {
+        fetch_detail_async(ct, path_word, has_cached, false);
+    }
 }
 
 pub fn open_detail(ct: ContentType, path_word: String) {
     let cached_meta = current_db()
         .and_then(|db_arc| operations::get_shelf_meta(&db_arc.lock(), ct, &path_word).ok())
         .flatten();
-    let has_cached = cached_meta.is_some();
-    let cover_hint = cached_meta
+    let fresh_api = peek_fresh_detail_bundle(ct, &path_word);
+    let has_cached = cached_meta.is_some() || fresh_api.is_some();
+    let cover_hint = fresh_api
         .as_ref()
-        .map(|m| m.detail.cover.clone())
+        .map(|(d, _, _)| d.cover.clone())
+        .or_else(|| cached_meta.as_ref().map(|m| m.detail.cover.clone()))
         .unwrap_or_default();
     plan_and_begin_detail_transition(ct, &path_word, &cover_hint, DetailTrigger::NonGrid);
 
-    if let Some(meta) = cached_meta {
+    let mut need_async_fetch = true;
+    if let Some((detail, default_group, Some(chapters))) = fresh_api {
+        let cover = detail.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(detail)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+            global::<DetailGroupState>().set(DetailGroupState(default_group));
+            global::<DetailChaptersState>().set(DetailChaptersState(chapters));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(false));
+        });
+        request_image(&cover);
+        need_async_fetch = false;
+    } else if let Some(meta) = cached_meta {
         let cover = meta.detail.cover.clone();
         batch(|| {
             global::<DetailState>().set(DetailState(Some(meta.detail)));
@@ -785,6 +891,19 @@ pub fn open_detail(ct: ContentType, path_word: String) {
             global::<DetailGroupState>().set(DetailGroupState(meta.default_group));
             global::<DetailChaptersState>().set(DetailChaptersState(meta.chapters));
             global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(false));
+            global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
+            global::<DetailErrorState>().set(DetailErrorState(None));
+            global::<DetailLoadingState>().set(DetailLoadingState(false));
+        });
+        request_image(&cover);
+    } else if let Some((detail, default_group, None)) = fresh_api {
+        let cover = detail.cover.clone();
+        batch(|| {
+            global::<DetailState>().set(DetailState(Some(detail)));
+            global::<DetailPreviewOnlyState>().set(DetailPreviewOnlyState(false));
+            global::<DetailGroupState>().set(DetailGroupState(default_group));
+            global::<DetailChaptersState>().set(DetailChaptersState(Vec::new()));
+            global::<DetailChaptersLoadingState>().set(DetailChaptersLoadingState(true));
             global::<DetailChaptersErrorState>().set(DetailChaptersErrorState(None));
             global::<DetailErrorState>().set(DetailErrorState(None));
             global::<DetailLoadingState>().set(DetailLoadingState(false));
@@ -808,7 +927,9 @@ pub fn open_detail(ct: ContentType, path_word: String) {
         path_word: path_word.clone(),
     });
 
-    fetch_detail_async(ct, path_word, has_cached, false);
+    if need_async_fetch {
+        fetch_detail_async(ct, path_word, has_cached, false);
+    }
 }
 
 pub fn refresh_detail() {
@@ -1103,5 +1224,38 @@ pub fn switch_detail_group(group: String) {
         return;
     };
     fetch_detail_chapters_only(detail.content_type, detail.path_word, group, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_card_visibility_accounts_for_measured_header_offset() {
+        let scope = "ki001-test-scope";
+        // Banner height + gap = 96pt; 3 cols; card_h = 200pt; gap = 12pt; viewport_h = 600pt.
+        // Row 0 spans [96, 296]. Row 3 spans [96 + 3*212, 96 + 3*212 + 200] = [732, 932].
+        set_grid_viewport_metrics(scope, 240.0, 600.0, 3, 200.0, 12.0, 96.0);
+        // At scroll_y = 240, viewport covers [240, 840]:
+        // - Row 0 bottom is 296 > 244 -> visible (would be misjudged offscreen if header_offset were 0!)
+        assert!(is_grid_card_visible(scope, 0));
+        // - Row 3 top is 732 < 836 -> visible
+        assert!(is_grid_card_visible(scope, 9));
+        // - Row 4 top is 944 >= 836 -> offscreen
+        assert!(!is_grid_card_visible(scope, 12));
+
+        // Scroll past row 0 completely (scroll_y = 300 > 296):
+        set_grid_viewport_metrics(scope, 300.0, 600.0, 3, 200.0, 12.0, 96.0);
+        assert!(!is_grid_card_visible(scope, 0));
+        assert!(is_grid_card_visible(scope, 3));
+
+        // Real measured card layout overrides formula estimation completely (e.g. tall wrapped card):
+        set_card_layout_y(scope, ContentType::Manga, "tall-card", 420.0, 260.0);
+        // Real span: [96 + 420, 96 + 420 + 260] = [516, 776], inside viewport [300, 900]:
+        assert!(is_card_visible_in_scope(scope, ContentType::Manga, "tall-card", 99));
+        // Scroll past its real bottom (scroll_y = 780):
+        set_grid_viewport_metrics(scope, 780.0, 600.0, 3, 200.0, 12.0, 96.0);
+        assert!(!is_card_visible_in_scope(scope, ContentType::Manga, "tall-card", 0));
+    }
 }
 

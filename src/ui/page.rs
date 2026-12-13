@@ -112,9 +112,61 @@ pub use bento::ui::async_state_shell;
 /// - remembers and restores scroll position under `scroll_key`
 /// - drives mobile floating dock auto-hide/reveal on scroll
 /// - updates `card_w` (and optional `container_w`) from live layout width
+/// Publishes accurate grid/list viewport metrics (including measured header height and
+/// list-mode single-column row height) for shared-element `X` visibility planning.
+fn publish_work_viewport_metrics(
+    scroll_key: &str,
+    scroll_y: f32,
+    viewport_h: f32,
+    inner_w: f32,
+    card_w: f32,
+    header_h: f32,
+    list_row_h: f32,
+) {
+    if viewport_h <= 10.0 || inner_w <= 100.0 {
+        return;
+    }
+    let is_list = untracked(store::work_view_mode) == WorkViewMode::List;
+    let (cols, card_h, gap) = if is_list {
+        (1usize, list_row_h, 10.0_f32)
+    } else {
+        let g = grid_gap();
+        let cols = ((inner_w + g) / (card_w + g)).floor().max(1.0) as usize;
+        let card_h = (card_w * 1.32).round() + 54.0;
+        (cols, card_h, g)
+    };
+    let header_offset = header_h.max(0.0);
+    store::set_grid_viewport_metrics(
+        scroll_key,
+        scroll_y,
+        viewport_h,
+        cols,
+        card_h,
+        gap,
+        header_offset,
+    );
+}
+
+/// Shared scroll container for non-paginated work screens (Bookshelf, Discover):
+/// - persists and restores scroll position per `scroll_key`,
+/// - responds to active-tab re-tap scroll-to-top ticks,
+/// - computes responsive card width (and optional container width for virtualized grids),
 /// - applies safe-area-aware bottom clearance above the floating mobile dock.
 pub fn work_scroll_container(
     scroll_key: &'static str,
+    card_w: Signal<f32>,
+    container_w: Option<Signal<f32>>,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    work_scroll_container_with_header(scroll_key, None, card_w, container_w, content)
+}
+
+/// Same as [`work_scroll_container`], with an optional scrollable `header` (e.g. Bookshelf's
+/// "Continue Reading" banner) whose measured height is fed into `set_grid_viewport_metrics`
+/// as `header_offset` so shared-element `X` visibility checks align with the real grid origin.
+pub fn work_scroll_container_with_header(
+    scroll_key: &'static str,
+    header: Option<AnyElement>,
     card_w: Signal<f32>,
     container_w: Option<Signal<f32>>,
     content: impl IntoElement,
@@ -133,7 +185,39 @@ pub fn work_scroll_container(
         }
     });
 
+    // `(viewport_h, inner_w, card_w)`
     let last_metrics = stored((0.0_f32, 0.0_f32, 168.0_f32));
+    let header_h = stored(0.0_f32);
+
+    let mut scroll_body = view()
+        .w_full()
+        .gap_3()
+        .pb(move || px(bottom_scroll_clearance()));
+    if let Some(hdr) = header {
+        scroll_body = scroll_body.child(hdr);
+    }
+    scroll_body = scroll_body.child(
+        view()
+            .w_full()
+            .on_layout(move |b: &Bounds<Points>| {
+                let top = b.origin.y.0.max(0.0);
+                if (header_h.get() - top).abs() > 0.5 {
+                    header_h.replace(top);
+                    let (vh, iw, cw) = last_metrics.get();
+                    publish_work_viewport_metrics(
+                        scroll_key,
+                        store::scroll_offset(scroll_key),
+                        vh,
+                        iw,
+                        cw,
+                        top,
+                        124.0,
+                    );
+                }
+            })
+            .child(content),
+    );
+
     scroll()
         .element_ref(&scroll_ref)
         .flex_1()
@@ -141,12 +225,8 @@ pub fn work_scroll_container(
         .on_scroll(move |e: &ScrollEvent| {
             let y = e.offset.y.0;
             store::set_scroll_offset(scroll_key, y);
-            let (vw, cw, card_h) = last_metrics.get();
-            if vw > 100.0 {
-                let g = grid_gap();
-                let cols = ((vw + g) / (cw + g)).floor().max(1.0) as usize;
-                store::set_grid_viewport_metrics(scroll_key, y, vw, cols, card_h, g, 0.0);
-            }
+            let (vh, iw, cw) = last_metrics.get();
+            publish_work_viewport_metrics(scroll_key, y, vh, iw, cw, header_h.get(), 124.0);
         })
         .on_layout(move |b: &Bounds<Points>| {
             let (pad_l, pad_r) = page_horizontal_padding();
@@ -161,18 +241,15 @@ pub fn work_scroll_container(
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
-                let g = grid_gap();
-                let cols = ((inner_w + g) / (next + g)).floor().max(1.0) as usize;
-                let card_h = (next * 1.32).round() + 54.0;
-                last_metrics.replace((b.size.height.0, next, card_h));
-                store::set_grid_viewport_metrics(
+                last_metrics.replace((b.size.height.0, inner_w, next));
+                publish_work_viewport_metrics(
                     scroll_key,
                     store::scroll_offset(scroll_key),
                     b.size.height.0,
-                    cols,
-                    card_h,
-                    g,
-                    0.0,
+                    inner_w,
+                    next,
+                    header_h.get(),
+                    124.0,
                 );
             }
             if !restored.get() {
@@ -183,12 +260,7 @@ pub fn work_scroll_container(
                 }
             }
         })
-        .child(
-            view()
-                .w_full()
-                .pb(move || px(bottom_scroll_clearance()))
-                .child(content),
-        )
+        .child(scroll_body)
 }
 
 /// Shared paginated works scroll + grid/list container used by Category, Rank, and Search.
@@ -442,6 +514,10 @@ pub fn paged_work_scroll_container_with_header(
             .into_element()
     });
 
+    // `(viewport_h, inner_w, card_w)`
+    let last_paged_metrics = stored((0.0_f32, 0.0_f32, 168.0_f32));
+    let paged_header_h = stored(0.0_f32);
+
     let mut scroll_body = view()
         .w_full()
         .gap_3()
@@ -449,9 +525,28 @@ pub fn paged_work_scroll_container_with_header(
     if let Some(hdr) = header {
         scroll_body = scroll_body.child(hdr);
     }
-    scroll_body = scroll_body.child(inner_content);
+    scroll_body = scroll_body.child(
+        view()
+            .w_full()
+            .on_layout(move |b: &Bounds<Points>| {
+                let top = b.origin.y.0.max(0.0);
+                if (paged_header_h.get() - top).abs() > 0.5 {
+                    paged_header_h.replace(top);
+                    let (vh, iw, cw) = last_paged_metrics.get();
+                    publish_work_viewport_metrics(
+                        scroll_key,
+                        store::scroll_offset(scroll_key),
+                        vh,
+                        iw,
+                        cw,
+                        top,
+                        140.0,
+                    );
+                }
+            })
+            .child(inner_content),
+    );
 
-    let last_paged_metrics = stored((0.0_f32, 168.0_f32, 1.0_f32));
     let scroll_el = scroll()
         .element_ref(&scroll_ref)
         .flex_1()
@@ -459,20 +554,8 @@ pub fn paged_work_scroll_container_with_header(
         .on_scroll(move |e: &ScrollEvent| {
             let y = e.offset.y.0;
             store::set_scroll_offset(scroll_key, y);
-            let (vh, cw, cols) = last_paged_metrics.get();
-            if vh > 10.0 {
-                let g = grid_gap();
-                let card_h = (cw * 1.32).round() + 54.0;
-                store::set_grid_viewport_metrics(
-                    scroll_key,
-                    y,
-                    vh,
-                    cols.max(1.0) as usize,
-                    card_h,
-                    g,
-                    0.0,
-                );
-            }
+            let (vh, iw, cw) = last_paged_metrics.get();
+            publish_work_viewport_metrics(scroll_key, y, vh, iw, cw, paged_header_h.get(), 140.0);
         })
         .on_layout(move |b: &Bounds<Points>| {
             let (pad_l, pad_r) = page_horizontal_padding();
@@ -482,18 +565,15 @@ pub fn paged_work_scroll_container_with_header(
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
-                let g = grid_gap();
-                let cols = ((inner_w + g) / (next + g)).floor().max(1.0);
-                let card_h = (next * 1.32).round() + 54.0;
-                last_paged_metrics.replace((b.size.height.0, next, cols));
-                store::set_grid_viewport_metrics(
+                last_paged_metrics.replace((b.size.height.0, inner_w, next));
+                publish_work_viewport_metrics(
                     scroll_key,
                     store::scroll_offset(scroll_key),
                     b.size.height.0,
-                    cols as usize,
-                    card_h,
-                    g,
-                    0.0,
+                    inner_w,
+                    next,
+                    paged_header_h.get(),
+                    140.0,
                 );
             }
             if !restored.get() {

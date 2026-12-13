@@ -11,7 +11,8 @@ use crate::db::models::{ContentType, WorkViewMode};
 use crate::store::{self, Route, ShelfFilter};
 use crate::ui::{
     action, action_busy, empty_state, filter_chip, grid_gap, metrics, page_horizontal_padding,
-    screen_toolbar, status_badge, t, text_color_role, work_scroll_container, ButtonKind,
+    screen_toolbar, status_badge, t, text_color_role, work_scroll_container_with_header,
+    ButtonKind,
     TextRole, ValueTone,
 };
 
@@ -173,31 +174,23 @@ pub fn bookshelf_screen() -> impl IntoElement {
                 },
             )),
     )
-    .child(work_scroll_container(
+    .child(work_scroll_container_with_header(
         "bookshelf",
+        Some(last_read_banner(is_mobile).into_element()),
         card_w,
         Some(container_w),
-        view()
-            .w_full()
-            .gap_3()
-            .child(last_read_banner(is_mobile))
-            .child(
-                when(move || shelf_items.with(Vec::is_empty), bookshelf_empty).otherwise(
-                    move || {
-                        dynamic(move || {
-                            let is_list = store::work_view_mode() == WorkViewMode::List;
-                            let c = if is_list { 1 } else { cols.get() };
-                            untracked(move || {
-                                if is_list {
-                                    shelf_virtual_list(shelf_items, is_mobile).into_element()
-                                } else {
-                                    shelf_virtual_grid(shelf_items, card_w, c, is_mobile)
-                                        .into_element()
-                                }
-                            })
-                        })
-                    },
-                ),
-            ),
+        when(move || shelf_items.with(Vec::is_empty), bookshelf_empty).otherwise(move || {
+            dynamic(move || {
+                let is_list = store::work_view_mode() == WorkViewMode::List;
+                let c = if is_list { 1 } else { cols.get() };
+                untracked(move || {
+                    if is_list {
+                        shelf_virtual_list(shelf_items, is_mobile).into_element()
+                    } else {
+                        shelf_virtual_grid(shelf_items, card_w, c, is_mobile).into_element()
+                    }
+                })
+            })
+        }),
     ))
 }
