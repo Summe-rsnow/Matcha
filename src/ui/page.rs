@@ -189,6 +189,20 @@ pub fn work_scroll_container_with_header(
     let last_metrics = stored((0.0_f32, 0.0_f32, 168.0_f32));
     let header_h = stored(0.0_f32);
 
+    effect(move || {
+        let _mode = store::work_view_mode();
+        let (vh, iw, cw) = last_metrics.get();
+        publish_work_viewport_metrics(
+            scroll_key,
+            store::scroll_offset(scroll_key),
+            vh,
+            iw,
+            cw,
+            header_h.get(),
+            124.0,
+        );
+    });
+
     let mut scroll_body = view()
         .w_full()
         .gap_3()
@@ -517,6 +531,20 @@ pub fn paged_work_scroll_container_with_header(
     // `(viewport_h, inner_w, card_w)`
     let last_paged_metrics = stored((0.0_f32, 0.0_f32, 168.0_f32));
     let paged_header_h = stored(0.0_f32);
+
+    effect(move || {
+        let _mode = store::work_view_mode();
+        let (vh, iw, cw) = last_paged_metrics.get();
+        publish_work_viewport_metrics(
+            scroll_key,
+            store::scroll_offset(scroll_key),
+            vh,
+            iw,
+            cw,
+            paged_header_h.get(),
+            140.0,
+        );
+    });
 
     let mut scroll_body = view()
         .w_full()

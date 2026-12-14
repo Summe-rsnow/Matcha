@@ -9,14 +9,13 @@ use nsh_core::prelude::*;
 use crate::db::models::{BookshelfItem, ContentType};
 use crate::store;
 use crate::ui::{
-    action_sm, border_color, card_long_press_region, color,
-    concentric_radius, content_type_badge_icon_only_reactive,
-    content_type_badge_with_text_reactive, control_color, effective_duration_for,
-    format_short_datetime, grid_gap, page_horizontal_padding, radius_tier,
-    remote_cover_image_reactive, shared_element_slot, shared_element_transition, status_badge,
-    styled_context_menu,
-    styled_menu_item, styled_menu_separator, surface_color, t, text_color_role, BorderRole,
-    ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    action_sm, border_color, card_long_press_region, color, concentric_radius,
+    content_type_badge_icon_only_reactive, content_type_badge_with_text_reactive, control_color,
+    effective_duration_for, format_short_datetime, grid_gap, page_horizontal_padding, radius_tier,
+    remote_cover_image_reactive, shared_element_slot, shared_element_transition,
+    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
+    text_color_role, work_status_badge, BorderRole, ButtonKind, ControlRole, MotionToken,
+    RadiusTier, SurfaceRole, TextRole,
 };
 
 use super::sheets::{open_bookshelf_sheet, shelf_preview};
@@ -108,31 +107,33 @@ pub(super) fn shelf_virtual_list(
                 .child(
                     view()
                         .w(px(90.0))
-                        .h(px(122.0))
+                        .min_h(px(122.0))
                         .flex_shrink_0()
                         .relative()
                         .overflow_hidden()
                         .bg(move || surface_color(SurfaceRole::Inset))
-                        .child(shared_element_slot(when(
-                            move || !is_lifted(),
-                            move || {
-                                view()
-                                    .w_full()
-                                    .h_full()
-                                    .shared_element(shared_key)
-                                    .shared_transition(shared_element_transition)
-                                    .child(remote_cover_image_reactive(
-                                        move || {
-                                            item.with(|s| {
-                                                s.as_ref()
-                                                    .map(|x| x.cover.clone())
-                                                    .unwrap_or_default()
-                                            })
-                                        },
-                                        ResizeMode::Cover,
-                                    ))
-                            },
-                        )))
+                        .child(
+                            view().absolute().inset_0().child(shared_element_slot(when(
+                                move || !is_lifted(),
+                                move || {
+                                    view()
+                                        .w_full()
+                                        .h_full()
+                                        .shared_element(shared_key)
+                                        .shared_transition(shared_element_transition)
+                                        .child(remote_cover_image_reactive(
+                                            move || {
+                                                item.with(|s| {
+                                                    s.as_ref()
+                                                        .map(|x| x.cover.clone())
+                                                        .unwrap_or_default()
+                                                })
+                                            },
+                                            ResizeMode::Cover,
+                                        ))
+                                },
+                            ))),
+                        )
                         .child(when(has_upd, || {
                             view()
                                 .absolute()
@@ -154,7 +155,9 @@ pub(super) fn shelf_virtual_list(
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .p_3()
+                        .py_2p5()
+                        .pl_3()
+                        .pr_2()
                         .justify_between()
                         .gap_1p5()
                         .child(
@@ -188,9 +191,9 @@ pub(super) fn shelf_virtual_list(
                                 .child(
                                     view()
                                         .flex_row()
-                                        .flex_wrap()
                                         .items_center()
-                                        .gap_1p5()
+                                        .gap_1()
+                                        .overflow_hidden()
                                         .child(content_type_badge_with_text_reactive(move || {
                                             item.with(|s| {
                                                 s.as_ref().map_or(
@@ -200,56 +203,31 @@ pub(super) fn shelf_virtual_list(
                                             })
                                         }))
                                         .child(when(has_status, move || {
-                                            status_badge(
-                                                move || {
-                                                    SharedString::from(item.with(|s| {
-                                                        s.as_ref()
-                                                            .map(|x| x.status_display.clone())
-                                                            .unwrap_or_default()
-                                                    }))
-                                                },
-                                                ValueTone::Ok,
-                                            )
+                                            work_status_badge(move || {
+                                                SharedString::from(item.with(|s| {
+                                                    s.as_ref()
+                                                        .map(|x| x.status_display.clone())
+                                                        .unwrap_or_default()
+                                                }))
+                                            })
                                         })),
                                 ),
                         )
                         .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    text(move || {
-                                        item.with(|s| {
-                                            s.as_ref()
-                                                .map(|x| {
-                                                    x.last_known_chapter_name
-                                                        .clone()
-                                                        .unwrap_or_else(|| x.status_display.clone())
-                                                })
-                                                .unwrap_or_default()
+                            text(move || {
+                                item.with(|s| {
+                                    s.as_ref()
+                                        .map(|x| {
+                                            x.last_known_chapter_name
+                                                .clone()
+                                                .unwrap_or_else(|| x.status_display.clone())
                                         })
-                                    })
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .number_of_lines(1)
-                                    .text_xs()
-                                    .text_color(move || text_color_role(TextRole::Secondary)),
-                                )
-                                .child(
-                                    text(move || {
-                                        item.with(|s| {
-                                            s.as_ref()
-                                                .map(|x| format_short_datetime(&x.added_at))
-                                                .unwrap_or_default()
-                                        })
-                                    })
-                                    .flex_shrink_0()
-                                    .text_xs()
-                                    .tabular_nums()
-                                    .text_color(move || text_color_role(TextRole::Secondary)),
-                                ),
+                                        .unwrap_or_default()
+                                })
+                            })
+                            .number_of_lines(1)
+                            .text_xs()
+                            .text_color(move || text_color_role(TextRole::Secondary)),
                         ),
                 );
 
@@ -293,17 +271,6 @@ pub(super) fn shelf_virtual_list(
                     .border_color(move || border_color(BorderRole::Subtle))
                     .bg(move || surface_color(SurfaceRole::Raised))
                     .overflow_hidden()
-                    .on_layout(move |b: &Bounds<Points>| {
-                        if let Some(it) = item.get_untracked() {
-                            store::set_card_layout_y(
-                                BOOKSHELF_SCOPE,
-                                it.content_type,
-                                &it.path_word,
-                                b.origin.y.0,
-                                b.size.height.0,
-                            );
-                        }
-                    })
                     .hover(|s| {
                         s.bg(move || control_color(ControlRole::Hover).opacity(0.24))
                             .border_color(move || border_color(BorderRole::Focus))
@@ -314,43 +281,62 @@ pub(super) fn shelf_virtual_list(
                     .child(
                         view()
                             .flex_shrink_0()
+                            .py_2p5()
                             .pr_2p5()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(action_sm(
-                                ButtonKind::Primary,
-                                move || {
-                                    let has_hist = item.with(|s| {
-                                        s.as_ref().is_some_and(|x| {
-                                            store::history_for(x.content_type, &x.path_word)
-                                                .is_some()
+                            .items_end()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(
+                                view().flex_1().justify_center().child(action_sm(
+                                    ButtonKind::Primary,
+                                    move || {
+                                        let has_hist = item.with(|s| {
+                                            s.as_ref().is_some_and(|x| {
+                                                store::history_for(x.content_type, &x.path_word)
+                                                    .is_some()
+                                            })
+                                        });
+                                        SharedString::from(if has_hist {
+                                            t("ContinueReading")
+                                        } else {
+                                            t("StartReading")
                                         })
-                                    });
-                                    SharedString::from(if has_hist {
-                                        t("ContinueReading")
-                                    } else {
-                                        t("StartReading")
+                                    },
+                                    move || {
+                                        if let Some(it) = item.get_untracked() {
+                                            store::quick_continue_reading(
+                                                it.content_type,
+                                                it.path_word,
+                                                it.title,
+                                                it.cover,
+                                            );
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(
+                                text(move || {
+                                    item.with(|s| {
+                                        s.as_ref()
+                                            .map(|x| format_short_datetime(&x.added_at))
+                                            .unwrap_or_default()
                                     })
-                                },
-                                move || {
-                                    if let Some(it) = item.get_untracked() {
-                                        store::quick_continue_reading(
-                                            it.content_type,
-                                            it.path_word,
-                                            it.title,
-                                            it.cover,
-                                        );
-                                    }
-                                },
-                            )),
+                                })
+                                .flex_shrink_0()
+                                .text_xs()
+                                .tabular_nums()
+                                .text_color(move || text_color_role(TextRole::Secondary)),
+                            ),
                     )
             },
         )
         .key("bookshelf-list")
         .keys(move || shelf_keys(items))
         .row_gap(px(10.0))
-        .estimated_item_size(px(124.0))
+        .estimated_item_size(px(126.0))
+        .on_viewable_items_change(|v: &ViewableItems| {
+            store::set_scope_viewable_range(BOOKSHELF_SCOPE, v.viewable);
+        })
         .viewport(ListViewport::Parent),
     )
 }
@@ -571,21 +557,7 @@ pub(super) fn shelf_virtual_grid(
                         .into_element()
                 };
 
-                view()
-                    .w_full()
-                    .on_layout(move |b: &Bounds<Points>| {
-                        if let Some(it) = item.get_untracked() {
-                            store::set_card_layout_y(
-                                BOOKSHELF_SCOPE,
-                                it.content_type,
-                                &it.path_word,
-                                b.origin.y.0,
-                                b.size.height.0,
-                            );
-                        }
-                    })
-                    .child(cell_el)
-                    .into_element()
+                cell_el
             },
         )
         .key(format!("bookshelf-grid-{cols}"))
@@ -594,6 +566,9 @@ pub(super) fn shelf_virtual_grid(
         .column_gap(px(gap))
         .row_gap(px(gap))
         .estimated_item_size(px(if is_mobile { 208.0 } else { 286.0 }))
+        .on_viewable_items_change(|v: &ViewableItems| {
+            store::set_scope_viewable_range(BOOKSHELF_SCOPE, v.viewable);
+        })
         .viewport(ListViewport::Parent),
     )
 }

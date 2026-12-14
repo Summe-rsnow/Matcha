@@ -14,10 +14,10 @@ use crate::ui::{
     effective_duration_for, grid_gap, hint_tooltip,
     icons, metrics, open_work_summary_sheet, page_horizontal_padding, radius_tier,
     remote_cover_image, screen_toolbar, shared_element_slot, shared_element_transition,
-    status_badge,
+    work_status_badge,
     styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
     text_color_role, work_grid_skeleton, work_item_view_scoped, work_scroll_container, BorderRole,
-    ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole,
 };
 
 const DISCOVER_SCOPE: &str = "discover";
@@ -188,7 +188,7 @@ fn render_spotlight_carousel(
                                                 },
                                                 {
                                                     let s = status_str;
-                                                    move || status_badge(s.clone(), ValueTone::Ok)
+                                                    move || work_status_badge(s.clone())
                                                 },
                                             )),
                                     )

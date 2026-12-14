@@ -856,7 +856,7 @@ fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export(
     assert!(app.screen().id("detail-reading-mode-row").is_ok());
     assert!(app.screen().shows("阅读模式"));
     assert!(app.screen().shows("默认"));
-    assert!(app.screen().shows("条漫滚动"));
+    assert!(app.screen().shows("滚动"));
     assert!(app.screen().shows("翻页"));
     assert!(
         app.screen().id("detail-chapters-skeleton").is_ok()

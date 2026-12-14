@@ -13,10 +13,10 @@ use super::{
     border_color, card_long_press_region, color, concentric_radius,
     content_type_badge_icon_only, content_type_badge_with_text, control_color,
     effective_duration_for, format_short_datetime, hint_tooltip, icons, open_work_summary_sheet,
-    radius_tier, remote_cover_image, shared_element_slot, shared_element_transition, status_badge,
-    styled_context_menu,
-    styled_menu_item, styled_menu_separator, surface_color, t, text_color_role, BorderRole,
-    ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    radius_tier, remote_cover_image, shared_element_slot, shared_element_transition,
+    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
+    text_color_role, work_status_badge, BorderRole, ControlRole, MotionToken, RadiusTier,
+    SurfaceRole, TextRole,
 };
 
 /// Optional §06 Shared Element scope descriptor `(scope_name, item_index, duplicate_count)`.
@@ -323,24 +323,26 @@ pub fn work_list_card_scoped(
     .child(
         view()
             .w(px(100.0))
-            .h(px(138.0))
+            .min_h(px(138.0))
             .flex_shrink_0()
             .relative()
             .overflow_hidden()
             .bg(move || surface_color(SurfaceRole::Inset))
-            .child(shared_element_slot(when(
-                move || !is_lifted(),
-                move || {
-                    let c = cover.clone();
-                    let sk = shared_key.clone();
-                    view()
-                        .w_full()
-                        .h_full()
-                        .shared_element(move || sk())
-                        .shared_transition(shared_element_transition)
-                        .child(remote_cover_image(c, ResizeMode::Cover))
-                },
-            )))
+            .child(
+                view().absolute().inset_0().child(shared_element_slot(when(
+                    move || !is_lifted(),
+                    move || {
+                        let c = cover.clone();
+                        let sk = shared_key.clone();
+                        view()
+                            .w_full()
+                            .h_full()
+                            .shared_element(move || sk())
+                            .shared_transition(shared_element_transition)
+                            .child(remote_cover_image(c, ResizeMode::Cover))
+                    },
+                ))),
+            )
             .child(when(
                 move || rank_badge.is_some(),
                 move || {
@@ -428,9 +430,9 @@ pub fn work_list_card_scoped(
                     .child(
                         view()
                             .flex_row()
-                            .flex_wrap()
                             .items_center()
-                            .gap_1p5()
+                            .gap_1()
+                            .overflow_hidden()
                             .child(when(
                                 || {
                                     !matches!(
@@ -449,7 +451,7 @@ pub fn work_list_card_scoped(
                                 },
                                 {
                                     let s = status.clone();
-                                    move || status_badge(s.clone(), ValueTone::Ok)
+                                    move || work_status_badge(s.clone())
                                 },
                             )),
                     )
@@ -496,7 +498,6 @@ pub fn work_list_card_scoped(
     let row_body = view()
         .w_full()
         .flex_row()
-        .items_center()
         .rounded(move || radius_tier(RadiusTier::Lg))
         .border_1()
         .border_color(move || border_color(BorderRole::Subtle))

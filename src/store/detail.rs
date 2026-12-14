@@ -65,12 +65,32 @@ pub fn set_card_layout_y(scope: &str, ct: ContentType, path_word: &str, y: f32, 
         .insert((scope.to_owned(), ct, path_word.to_owned()), (y, height));
 }
 
+/// Records the live viewable item index range reported by a virtualized `list()`
+/// alongside the scope's scroll offset at the time of the callback.
+pub fn set_scope_viewable_range(scope: &str, range: Option<(usize, usize)>) {
+    let mut map = SCOPE_VIEWABLE_RANGE.lock();
+    if let Some((first, last)) = range {
+        let scroll_y = VIEWPORT_METRICS
+            .lock()
+            .get(scope)
+            .map(|m| m.scroll_y)
+            .unwrap_or(0.0)
+            .max(super::navigation::scroll_offset(scope));
+        map.insert(scope.to_owned(), (first, last, scroll_y));
+    } else {
+        map.remove(scope);
+    }
+}
+
 pub fn is_card_visible_in_scope(
     scope: &str,
     ct: ContentType,
     path_word: &str,
     fallback_index: usize,
 ) -> bool {
+    if scope == "discover" {
+        return true;
+    }
     let m = VIEWPORT_METRICS
         .lock()
         .get(scope)
@@ -79,6 +99,11 @@ pub fn is_card_visible_in_scope(
     let scroll_y = m.scroll_y.max(super::navigation::scroll_offset(scope));
     if m.viewport_h <= 1.0 {
         return scroll_y <= 1.0;
+    }
+    if let Some(&(first, last, sample_scroll_y)) = SCOPE_VIEWABLE_RANGE.lock().get(scope)
+        && (scroll_y - sample_scroll_y).abs() < m.viewport_h.max(400.0)
+    {
+        return (first..=last).contains(&fallback_index);
     }
     if let Some(&(local_y, height)) =
         CARD_LAYOUT_Y

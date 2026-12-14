@@ -282,7 +282,12 @@ pub fn work_view_mode() -> crate::db::models::WorkViewMode {
 }
 
 pub fn set_work_view_mode(mode: crate::db::models::WorkViewMode) {
+    let prev = global::<SettingsState>().get_untracked().0.work_view_mode;
     update_settings(|s| s.work_view_mode = mode);
+    if prev != mode {
+        CARD_LAYOUT_Y.lock().clear();
+        SCOPE_VIEWABLE_RANGE.lock().clear();
+    }
 }
 
 pub fn toggle_work_view_mode() {

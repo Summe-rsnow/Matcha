@@ -379,6 +379,8 @@ pub(super) struct DownloadPausedState(pub(super) bool);
 
 pub(super) const SINGLE_PAGE_PREFETCH_AHEAD: usize = 4;
 pub(super) const DOUBLE_PAGE_PREFETCH_AHEAD: usize = 8;
+pub(super) const SINGLE_PAGE_PREFETCH_BEHIND: usize = 2;
+pub(super) const DOUBLE_PAGE_PREFETCH_BEHIND: usize = 4;
 
 #[derive(Default, Clone)]
 pub(super) struct CategoryCacheEntry {
@@ -475,6 +477,8 @@ pub(super) static VIEWPORT_METRICS: LazyLock<Mutex<HashMap<String, GridViewportM
 pub(super) static CARD_LAYOUT_Y: LazyLock<
     Mutex<HashMap<(String, ContentType, String), (f32, f32)>>,
 > = LazyLock::new(|| Mutex::new(HashMap::new()));
+pub(super) static SCOPE_VIEWABLE_RANGE: LazyLock<Mutex<HashMap<String, (usize, usize, f32)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 pub(super) static CHAPTER_GATE: LazyLock<ChapterRequestGate> =
     LazyLock::new(ChapterRequestGate::new);
 pub(super) static READER_PREFETCH_PAUSED: AtomicBool = AtomicBool::new(false);
@@ -637,6 +641,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             FAILED_IMAGES.lock().clear();
             VIEWPORT_METRICS.lock().clear();
             CARD_LAYOUT_Y.lock().clear();
+            SCOPE_VIEWABLE_RANGE.lock().clear();
             READER_VISIBLE_PATHS.lock().clear();
             READER_PREFETCH_PAUSED.store(false, Ordering::Release);
             *LAST_DETAIL_TELEMETRY.lock() = DetailTransitionTelemetry::default();

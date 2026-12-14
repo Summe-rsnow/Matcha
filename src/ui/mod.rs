@@ -110,11 +110,12 @@ pub fn content_type_badge_with_text_reactive(
     ct: impl Fn() -> ContentType + Copy + 'static,
 ) -> impl IntoElement {
     view()
+        .flex_shrink_0()
+        .h(px(22.0))
         .flex_row()
         .items_center()
         .gap_1()
         .px_2()
-        .py_0p5()
         .rounded(move || radius_tier(RadiusTier::Full))
         .bg(move || control_color(ControlRole::Selected))
         .child(dynamic(move || {
@@ -134,6 +135,50 @@ pub fn content_type_badge_with_text_reactive(
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(move || theme().accent_foreground),
+        )
+}
+
+/// Maps a work serialization status label (e.g. "连载中", "已完结") to its semantic tone.
+pub fn work_status_tone(status: &str) -> ValueTone {
+    let s = status.trim();
+    let lower = s.to_ascii_lowercase();
+    if s.contains("完结")
+        || s.contains("完結")
+        || lower.contains("finish")
+        || lower.contains("complet")
+    {
+        ValueTone::Info
+    } else if s.contains("连载") || s.contains("連載") || lower.contains("ongoing") {
+        ValueTone::Ok
+    } else if s.contains("停") || s.contains("休") || lower.contains("hiatus") {
+        ValueTone::Warn
+    } else {
+        ValueTone::Neutral
+    }
+}
+
+/// Compact text-only colored pill for work status ("连载中" / "已完结").
+/// Uses semantic color without a leading icon so badge rows stay compact and single-line.
+pub fn work_status_badge(label: impl IntoReactive<SharedString>) -> impl IntoElement {
+    let label = label.into_reactive();
+    let label_bg = label.clone();
+    let label_fg = label.clone();
+    view()
+        .flex_shrink_0()
+        .px_2()
+        .h(px(22.0))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(move || work_status_tone(label_bg.get().as_ref()).surface_color())
+        .transition_colors()
+        .duration(move || effective_duration_for(MotionToken::Swap))
+        .child(
+            text(move || label.get())
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || work_status_tone(label_fg.get().as_ref()).foreground_color()),
         )
 }
 
@@ -660,4 +705,20 @@ pub fn carousel_dot_button(
         .ease_in_out()
         .duration(move || effective_duration_for(MotionToken::Selection))
         .focus_visible(focus_ring)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_status_tone_distinguishes_ongoing_and_finished() {
+        assert_eq!(work_status_tone("连载中"), ValueTone::Ok);
+        assert_eq!(work_status_tone("連載中"), ValueTone::Ok);
+        assert_eq!(work_status_tone("已完结"), ValueTone::Info);
+        assert_eq!(work_status_tone("已完結"), ValueTone::Info);
+        assert_eq!(work_status_tone("Completed"), ValueTone::Info);
+        assert_eq!(work_status_tone("休刊"), ValueTone::Warn);
+        assert_eq!(work_status_tone("短篇"), ValueTone::Neutral);
+    }
 }

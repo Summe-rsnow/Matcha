@@ -11,7 +11,8 @@ use crate::ui::{
     action, border_color, card, content_type_badge_with_text_reactive, radius_tier,
     remote_cover_image_reactive, segmented_text_group, segmented_text_item, shared_element_slot,
     shared_element_transition, skeleton_bar, skeleton_block, status_badge, surface_color, t,
-    text_color_role, BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    text_color_role, work_status_badge, BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole,
+    ValueTone,
 };
 
 fn cover_card(w: f32, h: f32) -> impl IntoElement {
@@ -268,16 +269,13 @@ pub(super) fn detail_hero_card(
         .child(when(
             || store::detail().is_some_and(|d| !d.status_display.is_empty()),
             || {
-                status_badge(
-                    || {
-                        SharedString::from(
-                            store::detail()
-                                .map(|d| d.status_display)
-                                .unwrap_or_default(),
-                        )
-                    },
-                    ValueTone::Ok,
-                )
+                work_status_badge(|| {
+                    SharedString::from(
+                        store::detail()
+                            .map(|d| d.status_display)
+                            .unwrap_or_default(),
+                    )
+                })
             },
         ))
         .child(
