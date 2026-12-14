@@ -1091,7 +1091,7 @@ fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
     assert!(!enter_tel.in_flight);
     assert_eq!(
         enter_tel.shared_key.as_deref(),
-        Some("matcha:cover:bookshelf:manga:alpha-manga")
+        Some("matcha:cover:bookshelf:grid:manga:alpha-manga")
     );
 
     app.press("返回")?;
@@ -1585,4 +1585,86 @@ fn reader_mount_notification_does_not_invalidate_in_flight_chapter_pages() {
     let after_switch = store::reader_hook_stats();
     assert!(after_switch.chapter_gate_epoch > after_mount.chapter_gate_epoch);
     assert!(after_switch.chapter_change_count > after_mount.chapter_change_count);
+}
+
+#[test]
+fn view_mode_toggle_separates_shared_element_keys_and_list_card_renders_cleanly()
+-> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-view-mode.redb");
+    let cover_alpha = dir.path().join("alpha-cover.png");
+    std::fs::write(&cover_alpha, make_valid_png([40, 180, 120])).unwrap();
+    let cover_alpha_str = cover_alpha.to_string_lossy().into_owned();
+
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        operations::upsert_bookshelf(
+            &database,
+            &BookshelfItem {
+                content_type: ContentType::Novel,
+                path_word: "alpha-novel".to_owned(),
+                title: "为美好的世界献上祝福！".to_owned(),
+                cover: cover_alpha_str.clone(),
+                authors: vec!["晓夏目".to_owned()],
+                status_display: "已完结".to_owned(),
+                last_known_chapter_id: Some("ch-1".to_owned()),
+                last_known_chapter_name: Some("短篇集 绕道而行".to_owned()),
+                has_update: false,
+                added_at: "2026-12-14T04:37:00Z".to_owned(),
+            },
+        )
+        .expect("seed bookshelf item");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = true;
+    *PENDING_ALPHA_COVER.lock().unwrap() = Some(cover_alpha_str);
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(360.0), Points(800.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Phone;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("为美好的世界献上祝福！")?;
+
+    // Grid and List use distinct shared-element key namespaces so toggling view mode never
+    // triggers partial cover morph animations only for previously mounted items.
+    let grid_key = store::shared_cover_key_for_mode(
+        "bookshelf",
+        nsh_app_matcha::db::models::WorkViewMode::Grid,
+        ContentType::Novel,
+        "alpha-novel",
+    );
+    let list_key = store::shared_cover_key_for_mode(
+        "bookshelf",
+        nsh_app_matcha::db::models::WorkViewMode::List,
+        ContentType::Novel,
+        "alpha-novel",
+    );
+    assert_ne!(grid_key, list_key);
+    assert_eq!(grid_key, "matcha:cover:bookshelf:grid:novel:alpha-novel");
+    assert_eq!(list_key, "matcha:cover:bookshelf:list:novel:alpha-novel");
+
+    // Toggle to List mode via the top-bar button and verify metadata + status badge + CTA render.
+    app.press("id:global-view-mode-toggle")?;
+    app.wait_for("已完结")?;
+    assert!(app.screen().shows("晓夏目"));
+    assert!(app.screen().shows("开始阅读"));
+    assert!(app.screen().shows("短篇集 绕道而行"));
+
+    // Opening Detail from List mode uses the `list` shared-element key cleanly.
+    app.press("id:card-press-region")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let list_tel = store::detail_transition_telemetry();
+    assert_eq!(list_tel.kind, DetailTransitionKind::SharedElement);
+    assert_eq!(
+        list_tel.shared_key.as_deref(),
+        Some("matcha:cover:bookshelf:list:novel:alpha-novel")
+    );
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
 }

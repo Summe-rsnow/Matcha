@@ -178,7 +178,7 @@ Responsible owner for all Matcha-side entries: `matcha` (shared controls delegat
 | Cover Async Fade & Refresh Spin | `MotionToken::Swap` (`X/Swap` fade) / `Busy` (`B`) | `0ms` fade / static icon when `is_reduced_motion()` | Static audit + headless |
 
 ### §06 Shared Element `X` Scoping & Fallbacks
-- Key format: `matcha:cover:<scope>:<ct_prefix>:<path_word>` (`scope` in `{"bookshelf", "discover", "category", "rank", "search"}`).
+- Key format: `matcha:cover:<scope>:<grid|list>:<ct_prefix>:<path_word>` (`scope` in `{"bookshelf", "discover", "category", "rank", "search"}`; view-mode namespacing prevents Grid ↔ List toggles from triggering partial shared-element animations on only currently mounted covers).
 - Source lists remain mounted beneath the `Detail` overlay so scroll position and source geometry stay live for bidirectional return.
 - Source cover hides (`is_shared_cover_lifted`) only while its specific `(scope, content_type, path_word)` is actively paired with `Detail` via `DetailTransitionKind::SharedElement`.
 - Telemetry (`store::detail_transition_telemetry()`) records `kind`, `fallback`, `back_kind`, `back_fallback`, `in_flight`, and `shared_key` for deterministic verification.

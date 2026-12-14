@@ -7,7 +7,9 @@ use std::time::Duration;
 use bento::motion::is_reduced_motion;
 use nsh_core::prelude::*;
 
-use crate::db::models::{CachedWorkMeta, ChapterItem, ContentType, DownloadStatus, WorkDetail};
+use crate::db::models::{
+    CachedWorkMeta, ChapterItem, ContentType, DownloadStatus, WorkDetail, WorkViewMode,
+};
 use crate::db::operations;
 use crate::i18n;
 use crate::image_loader;
@@ -30,8 +32,25 @@ pub fn route_scope_name(route: &Route) -> &'static str {
     }
 }
 
+pub fn shared_cover_key_for_mode(
+    scope: &str,
+    mode: WorkViewMode,
+    ct: ContentType,
+    path_word: &str,
+) -> String {
+    let mode_tag = match mode {
+        WorkViewMode::Grid => "grid",
+        WorkViewMode::List => "list",
+    };
+    format!(
+        "matcha:cover:{scope}:{mode_tag}:{}:{path_word}",
+        ct.key_prefix()
+    )
+}
+
 pub fn shared_cover_key(scope: &str, ct: ContentType, path_word: &str) -> String {
-    format!("matcha:cover:{scope}:{}:{path_word}", ct.key_prefix())
+    let mode = global::<SettingsState>().get_untracked().0.work_view_mode;
+    shared_cover_key_for_mode(scope, mode, ct, path_word)
 }
 
 pub fn set_grid_viewport_metrics(
@@ -484,11 +503,15 @@ pub fn is_shared_cover_lifted(scope: &str, ct: ContentType, path_word: &str) -> 
     })
 }
 
-/// Computes the scoped `View::shared_element` key for a collection card cover,
-/// returning `None` under `is_reduced_motion()`, duplicate IDs, failed cover loads,
-/// or mid-flight back-interrupt suppression.
-pub fn card_shared_element_key(
+/// Computes the scoped `View::shared_element` key for a collection card cover in an explicit
+/// [`WorkViewMode`], returning `None` under `is_reduced_motion()`, duplicate IDs, failed cover
+/// loads, or mid-flight back-interrupt suppression.
+///
+/// Namespacing by view mode ensures Grid ↔ List toggles never accidentally pair a subset of
+/// currently mounted covers across layouts while keeping Cover ↔ Detail `X` transitions intact.
+pub fn card_shared_element_key_for_mode(
     scope: &str,
+    mode: WorkViewMode,
     ct: ContentType,
     path_word: &str,
     cover_url: &str,
@@ -511,7 +534,22 @@ pub fn card_shared_element_key(
     if suppressed {
         return None;
     }
-    Some(Arc::from(shared_cover_key(scope, ct, path_word)))
+    Some(Arc::from(shared_cover_key_for_mode(
+        scope, mode, ct, path_word,
+    )))
+}
+
+/// Computes the scoped `View::shared_element` key for a collection card cover using the active
+/// view mode.
+pub fn card_shared_element_key(
+    scope: &str,
+    ct: ContentType,
+    path_word: &str,
+    cover_url: &str,
+    duplicate_count: usize,
+) -> Option<Arc<str>> {
+    let mode = global::<SettingsState>().get().0.work_view_mode;
+    card_shared_element_key_for_mode(scope, mode, ct, path_word, cover_url, duplicate_count)
 }
 
 /// Computes the `View::shared_element` key for the Detail hero cover.

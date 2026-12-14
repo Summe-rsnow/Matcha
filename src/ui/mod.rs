@@ -342,11 +342,11 @@ fn content_type_tab_button(ct: ContentType, label_key: &'static str) -> impl Int
         .selected(active)
         .accessibility_label(move || Some(SharedString::from(t(label_key))))
         .h(px(if is_mobile { 32.0 } else { 26.0 }))
-        .px(px(if is_mobile { 12.0 } else { 10.0 }))
+        .px(px(if is_mobile { 9.0 } else { 10.0 }))
         .rounded(move || radius_tier(RadiusTier::Full))
         .flex_row()
         .items_center()
-        .gap_1()
+        .gap(px(if is_mobile { 3.0 } else { 4.0 }))
         .style_when(active, |s| s.bg(move || surface_color(SurfaceRole::Raised)).shadow_xs())
         .hover(move |s| {
             s.bg(move || {
@@ -442,7 +442,7 @@ pub fn responsive_action_sm(
 /// Ensures `>=48dp` touch target on mobile.
 pub fn view_mode_toggle_button() -> impl IntoElement {
     let is_mobile = bento::shell::is_mobile_platform();
-    let sz = if is_mobile { 48.0 } else { 28.0 };
+    let sz = if is_mobile { 40.0 } else { 28.0 };
     let icon_sz = if is_mobile { 19.0 } else { 15.0 };
     base_button()
         .test_id("global-view-mode-toggle")
@@ -488,8 +488,8 @@ pub fn mobile_refresh_button(
                 t("Refresh")
             }))
         })
-        .w(px(48.0))
-        .h(px(48.0))
+        .w(px(40.0))
+        .h(px(40.0))
         .rounded(move || radius_tier(RadiusTier::Full))
         .items_center()
         .justify_center()

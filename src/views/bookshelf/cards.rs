@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::{BookshelfItem, ContentType};
+use crate::db::models::{BookshelfItem, ContentType, WorkViewMode};
 use crate::store;
 use crate::ui::{
     action_sm, border_color, card_long_press_region, color, concentric_radius,
@@ -76,10 +76,20 @@ pub(super) fn shelf_virtual_list(
                         return None;
                     }
                     let dup = shelf_dup_count(items, ct, &pw);
-                    store::card_shared_element_key(BOOKSHELF_SCOPE, ct, &pw, &cover, dup)
+                    store::card_shared_element_key_for_mode(
+                        BOOKSHELF_SCOPE,
+                        WorkViewMode::List,
+                        ct,
+                        &pw,
+                        &cover,
+                        dup,
+                    )
                 };
 
-                let left_area = card_long_press_region(
+                let cover_w = if is_mobile { 84.0 } else { 90.0 };
+                let cover_min_h = if is_mobile { 116.0 } else { 122.0 };
+
+                let row_inner = card_long_press_region(
                     move || {
                         item.with(|s| s.as_ref().map(|x| x.title.clone()).unwrap_or_default())
                     },
@@ -106,8 +116,8 @@ pub(super) fn shelf_virtual_list(
                 .flex_row()
                 .child(
                     view()
-                        .w(px(90.0))
-                        .min_h(px(122.0))
+                        .w(px(cover_w))
+                        .min_h(px(cover_min_h))
                         .flex_shrink_0()
                         .relative()
                         .overflow_hidden()
@@ -157,85 +167,149 @@ pub(super) fn shelf_virtual_list(
                         .min_w(px(0.0))
                         .py_2p5()
                         .pl_3()
-                        .pr_2()
+                        .pr_2p5()
                         .justify_between()
                         .gap_1p5()
                         .child(
                             view()
-                                .gap_1()
-                                .child(
-                                    text(move || {
-                                        item.with(|s| {
-                                            s.as_ref()
-                                                .map(|x| x.title.clone())
-                                                .unwrap_or_default()
-                                        })
-                                    })
-                                    .number_of_lines(2)
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || text_color_role(TextRole::Primary)),
-                                )
-                                .child(when(has_authors, move || {
-                                    text(move || {
-                                        item.with(|s| {
-                                            s.as_ref()
-                                                .map(|x| x.authors.join(" / "))
-                                                .unwrap_or_default()
-                                        })
-                                    })
-                                    .number_of_lines(1)
-                                    .text_xs()
-                                    .text_color(move || text_color_role(TextRole::Secondary))
-                                }))
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
                                 .child(
                                     view()
-                                        .flex_row()
-                                        .items_center()
+                                        .flex_1()
+                                        .min_w(px(0.0))
                                         .gap_1()
-                                        .overflow_hidden()
-                                        .child(content_type_badge_with_text_reactive(move || {
-                                            item.with(|s| {
-                                                s.as_ref().map_or(
-                                                    ContentType::Manga,
-                                                    |x| x.content_type,
-                                                )
+                                        .child(
+                                            text(move || {
+                                                item.with(|s| {
+                                                    s.as_ref()
+                                                        .map(|x| x.title.clone())
+                                                        .unwrap_or_default()
+                                                })
+                                            })
+                                            .number_of_lines(2)
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || text_color_role(TextRole::Primary)),
+                                        )
+                                        .child(when(has_authors, move || {
+                                            text(move || {
+                                                item.with(|s| {
+                                                    s.as_ref()
+                                                        .map(|x| x.authors.join(" / "))
+                                                        .unwrap_or_default()
+                                                })
+                                            })
+                                            .number_of_lines(1)
+                                            .text_xs()
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
                                             })
                                         }))
-                                        .child(when(has_status, move || {
-                                            work_status_badge(move || {
-                                                SharedString::from(item.with(|s| {
-                                                    s.as_ref()
-                                                        .map(|x| x.status_display.clone())
-                                                        .unwrap_or_default()
-                                                }))
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(content_type_badge_with_text_reactive(
+                                                    move || {
+                                                        item.with(|s| {
+                                                            s.as_ref().map_or(
+                                                                ContentType::Manga,
+                                                                |x| x.content_type,
+                                                            )
+                                                        })
+                                                    },
+                                                ))
+                                                .child(when(has_status, move || {
+                                                    work_status_badge(move || {
+                                                        SharedString::from(item.with(|s| {
+                                                            s.as_ref()
+                                                                .map(|x| x.status_display.clone())
+                                                                .unwrap_or_default()
+                                                        }))
+                                                    })
+                                                })),
+                                        ),
+                                )
+                                .child(view().flex_shrink_0().child(action_sm(
+                                    ButtonKind::Primary,
+                                    move || {
+                                        let has_hist = item.with(|s| {
+                                            s.as_ref().is_some_and(|x| {
+                                                store::history_for(x.content_type, &x.path_word)
+                                                    .is_some()
                                             })
-                                        })),
-                                ),
+                                        });
+                                        SharedString::from(if has_hist {
+                                            t("ContinueReading")
+                                        } else {
+                                            t("StartReading")
+                                        })
+                                    },
+                                    move || {
+                                        if let Some(it) = item.get_untracked() {
+                                            store::quick_continue_reading(
+                                                it.content_type,
+                                                it.path_word,
+                                                it.title,
+                                                it.cover,
+                                            );
+                                        }
+                                    },
+                                ))),
                         )
                         .child(
-                            text(move || {
-                                item.with(|s| {
-                                    s.as_ref()
-                                        .map(|x| {
-                                            x.last_known_chapter_name
-                                                .clone()
-                                                .unwrap_or_else(|| x.status_display.clone())
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    text(move || {
+                                        item.with(|s| {
+                                            s.as_ref()
+                                                .map(|x| {
+                                                    x.last_known_chapter_name
+                                                        .clone()
+                                                        .unwrap_or_else(|| {
+                                                            x.status_display.clone()
+                                                        })
+                                                })
+                                                .unwrap_or_default()
                                         })
-                                        .unwrap_or_default()
-                                })
-                            })
-                            .number_of_lines(1)
-                            .text_xs()
-                            .text_color(move || text_color_role(TextRole::Secondary)),
+                                    })
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .number_of_lines(1)
+                                    .text_xs()
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
+                                )
+                                .child(
+                                    text(move || {
+                                        item.with(|s| {
+                                            s.as_ref()
+                                                .map(|x| format_short_datetime(&x.added_at))
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .tabular_nums()
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
+                                ),
                         ),
                 );
 
                 let main_slot = if is_mobile {
-                    left_area.into_element()
+                    row_inner.into_element()
                 } else {
                     styled_context_menu()
-                        .trigger(left_area)
+                        .trigger(row_inner)
                         .child(styled_menu_item(
                             move || SharedString::from(t("ContextOpenDetail")),
                             move || {
@@ -278,56 +352,6 @@ pub(super) fn shelf_virtual_list(
                     .transition_colors()
                     .duration(move || effective_duration_for(MotionToken::Hover))
                     .child(view().flex_1().min_w(px(0.0)).child(main_slot))
-                    .child(
-                        view()
-                            .flex_shrink_0()
-                            .py_2p5()
-                            .pr_2p5()
-                            .items_end()
-                            .justify_between()
-                            .gap_1p5()
-                            .child(
-                                view().flex_1().justify_center().child(action_sm(
-                                    ButtonKind::Primary,
-                                    move || {
-                                        let has_hist = item.with(|s| {
-                                            s.as_ref().is_some_and(|x| {
-                                                store::history_for(x.content_type, &x.path_word)
-                                                    .is_some()
-                                            })
-                                        });
-                                        SharedString::from(if has_hist {
-                                            t("ContinueReading")
-                                        } else {
-                                            t("StartReading")
-                                        })
-                                    },
-                                    move || {
-                                        if let Some(it) = item.get_untracked() {
-                                            store::quick_continue_reading(
-                                                it.content_type,
-                                                it.path_word,
-                                                it.title,
-                                                it.cover,
-                                            );
-                                        }
-                                    },
-                                )),
-                            )
-                            .child(
-                                text(move || {
-                                    item.with(|s| {
-                                        s.as_ref()
-                                            .map(|x| format_short_datetime(&x.added_at))
-                                            .unwrap_or_default()
-                                    })
-                                })
-                                .flex_shrink_0()
-                                .text_xs()
-                                .tabular_nums()
-                                .text_color(move || text_color_role(TextRole::Secondary)),
-                            ),
-                    )
             },
         )
         .key("bookshelf-list")
@@ -377,7 +401,14 @@ pub(super) fn shelf_virtual_grid(
                         return None;
                     }
                     let dup = shelf_dup_count(items, ct, &pw);
-                    store::card_shared_element_key(BOOKSHELF_SCOPE, ct, &pw, &cover, dup)
+                    store::card_shared_element_key_for_mode(
+                        BOOKSHELF_SCOPE,
+                        WorkViewMode::Grid,
+                        ct,
+                        &pw,
+                        &cover,
+                        dup,
+                    )
                 };
                 let cover_radius =
                     move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));

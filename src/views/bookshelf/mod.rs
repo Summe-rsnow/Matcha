@@ -124,6 +124,7 @@ pub fn bookshelf_screen() -> impl IntoElement {
             .pl(px(pad_l))
             .pr(px(pad_r))
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()

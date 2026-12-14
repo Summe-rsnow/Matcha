@@ -72,7 +72,14 @@ pub fn work_card_sized_scoped(
     let cover_shared = cover.clone();
     let shared_key = Arc::new(move || -> Option<Arc<str>> {
         let (scope, _, dup_count) = shared_scope?;
-        store::card_shared_element_key(scope, ct, &pw_shared, &cover_shared, dup_count)
+        store::card_shared_element_key_for_mode(
+            scope,
+            WorkViewMode::Grid,
+            ct,
+            &pw_shared,
+            &cover_shared,
+            dup_count,
+        )
     });
     let cover_radius = move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));
 
@@ -302,7 +309,14 @@ pub fn work_list_card_scoped(
     let cover_shared = cover.clone();
     let shared_key = Arc::new(move || -> Option<Arc<str>> {
         let (scope, _, dup_count) = shared_scope?;
-        store::card_shared_element_key(scope, ct, &pw_shared, &cover_shared, dup_count)
+        store::card_shared_element_key_for_mode(
+            scope,
+            WorkViewMode::List,
+            ct,
+            &pw_shared,
+            &cover_shared,
+            dup_count,
+        )
     });
 
     let row_main = card_long_press_region(
@@ -430,9 +444,9 @@ pub fn work_list_card_scoped(
                     .child(
                         view()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap_1()
-                            .overflow_hidden()
                             .child(when(
                                 || {
                                     !matches!(
