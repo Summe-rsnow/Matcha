@@ -259,12 +259,14 @@ pub fn remote_cover_image_reactive(
     fit: ResizeMode,
 ) -> impl IntoElement {
     let url = std::sync::Arc::new(url);
+    let lease = stored(store::UiImageLease::empty());
     view()
         .w_full()
         .h_full()
         .bg(move || surface_color(SurfaceRole::Inset))
         .child(dynamic(move || {
             let u = url();
+            lease.with(|l| l.set_url(&u));
             if !u.is_empty() {
                 untracked(|| store::request_image(&u));
             }

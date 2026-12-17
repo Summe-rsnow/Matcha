@@ -38,6 +38,98 @@ pub enum ImageLoadState {
 struct PerUrlImageRegistry {
     signals: HashMap<String, Signal<ImageLoadState>>,
     lru: VecDeque<String>,
+    active_refs: HashMap<String, usize>,
+}
+
+impl PerUrlImageRegistry {
+    fn is_leased(&self, url: &str) -> bool {
+        self.active_refs.get(url).copied().unwrap_or(0) > 0
+    }
+
+    fn touch_and_evict_unleased(&mut self, url: &str, max_entries: usize) -> Vec<String> {
+        if let Some(pos) = self.lru.iter().position(|k| k == url) {
+            self.lru.remove(pos);
+        }
+        self.lru.push_back(url.to_owned());
+        let mut excess = self.lru.len().saturating_sub(max_entries);
+        if excess == 0 {
+            return Vec::new();
+        }
+        let mut evicted = Vec::with_capacity(excess);
+        let mut kept = VecDeque::with_capacity(self.lru.len());
+        while let Some(old_url) = self.lru.pop_front() {
+            if excess > 0 && old_url != url && !self.is_leased(&old_url) {
+                evicted.push(old_url);
+                excess -= 1;
+            } else {
+                kept.push_back(old_url);
+            }
+        }
+        self.lru = kept;
+        evicted
+    }
+}
+
+/// RAII lease held by mounted UI image slots (e.g. `remote_cover_image_reactive`).
+///
+/// While at least one lease is alive for a URL, `insert_ui_image_cache` and background
+/// trimming will not reset that URL's signal back to `ImageLoadState::Loading`, preventing
+/// an eviction-reload thrashing loop when >240 covers are mounted across kept-alive tabs.
+#[derive(Default)]
+pub struct UiImageLease {
+    url: RefCell<String>,
+}
+
+impl UiImageLease {
+    pub fn empty() -> Self {
+        Self {
+            url: RefCell::new(String::new()),
+        }
+    }
+
+    pub fn set_url(&self, next: &str) {
+        let mut cur = self.url.borrow_mut();
+        if cur.as_str() == next {
+            return;
+        }
+        if !cur.is_empty() {
+            release_ui_image(&cur);
+        }
+        cur.clear();
+        if !next.is_empty() {
+            cur.push_str(next);
+            retain_ui_image(next);
+        }
+    }
+}
+
+impl Drop for UiImageLease {
+    fn drop(&mut self) {
+        let url = self.url.get_mut();
+        if !url.is_empty() {
+            release_ui_image(url);
+        }
+    }
+}
+
+fn retain_ui_image(url: &str) {
+    IMAGE_SIGNALS.with(|cell| {
+        let mut reg = cell.borrow_mut();
+        *reg.active_refs.entry(url.to_owned()).or_insert(0) += 1;
+    });
+}
+
+fn release_ui_image(url: &str) {
+    IMAGE_SIGNALS.with(|cell| {
+        let mut reg = cell.borrow_mut();
+        if let Some(count) = reg.active_refs.get_mut(url) {
+            if *count <= 1 {
+                reg.active_refs.remove(url);
+            } else {
+                *count -= 1;
+            }
+        }
+    });
 }
 
 thread_local! {
@@ -51,6 +143,7 @@ pub(super) fn reset_image_signals_for_new_owner() {
         let mut reg = cell.borrow_mut();
         reg.signals.clear();
         reg.lru.clear();
+        reg.active_refs.clear();
     });
     IN_FLIGHT_IMAGES.lock().clear();
 }
@@ -81,17 +174,9 @@ pub(super) fn insert_ui_image_cache(url: String, src: ImageSrc) {
             Some(s)
         };
         let sig = sig?;
-        if let Some(pos) = reg.lru.iter().position(|k| k == &url) {
-            reg.lru.remove(pos);
-        }
-        reg.lru.push_back(url.clone());
-        while reg.lru.len() > MAX_UI_IMAGE_CACHE_ENTRIES {
-            if let Some(old_url) = reg.lru.pop_front()
-                && old_url != url
-            {
-                if let Some(&old_sig) = reg.signals.get(&old_url) {
-                    to_clear.push(old_sig);
-                }
+        for old_url in reg.touch_and_evict_unleased(&url, MAX_UI_IMAGE_CACHE_ENTRIES) {
+            if let Some(&old_sig) = reg.signals.get(&old_url) {
+                to_clear.push(old_sig);
             }
         }
         Some(sig)
@@ -136,7 +221,7 @@ pub(super) fn trim_ui_image_cache_keeping(keep_urls: &HashSet<String>) {
         let mut kept = VecDeque::new();
         let mut reset = Vec::new();
         while let Some(url) = reg.lru.pop_front() {
-            if keep_urls.contains(&url) || reg.lru.len() < target_keep {
+            if keep_urls.contains(&url) || reg.is_leased(&url) || reg.lru.len() < target_keep {
                 kept.push_back(url);
             } else if let Some(&sig) = reg.signals.get(&url) {
                 reset.push(sig);
@@ -273,4 +358,51 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind, is_vis
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leased_ui_images_are_not_evicted_while_mounted_and_evict_after_drop() {
+        reset_image_signals_for_new_owner();
+
+        let total = MAX_UI_IMAGE_CACHE_ENTRIES + 20;
+        let mut leases = Vec::with_capacity(total);
+        for i in 0..total {
+            let url = format!("https://example.test/cover-{i}.jpg");
+            let lease = UiImageLease::empty();
+            lease.set_url(&url);
+            leases.push((url.clone(), lease));
+            let evicted = IMAGE_SIGNALS.with(|cell| {
+                cell.borrow_mut()
+                    .touch_and_evict_unleased(&url, MAX_UI_IMAGE_CACHE_ENTRIES)
+            });
+            assert!(
+                evicted.is_empty(),
+                "mounted covers must never be evicted while leased (evicted {evicted:?})"
+            );
+        }
+
+        // Drop the first 30 leases (simulating unmounted/recycled cards) and insert one more URL.
+        let dropped_urls: HashSet<String> = leases.drain(..30).map(|(u, _)| u).collect();
+        let evicted = IMAGE_SIGNALS.with(|cell| {
+            cell.borrow_mut().touch_and_evict_unleased(
+                "https://example.test/cover-extra.jpg",
+                MAX_UI_IMAGE_CACHE_ENTRIES,
+            )
+        });
+
+        assert_eq!(evicted.len(), 21);
+        for url in &evicted {
+            assert!(
+                dropped_urls.contains(url),
+                "only unleased covers may be evicted, got {url}"
+            );
+        }
+
+        drop(leases);
+        reset_image_signals_for_new_owner();
+    }
 }
