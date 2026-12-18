@@ -263,6 +263,7 @@ pub struct AppSettings {
     pub close_behavior: CloseBehavior,
     pub convert_t2s: bool,
     pub work_view_mode: WorkViewMode,
+    pub bookshelf_mobile_cols: u8, // 0/3 = 3 cols compact, 2 = 2 cols large
     pub download_dir: String,
     pub download_notifications: bool,
     pub download_chapter_concurrency: u8,
@@ -280,6 +281,7 @@ pub struct AppSettings {
     pub fit_mode: FitMode,
     pub rtl: bool,
     pub reader_show_status_bar: bool,
+    pub reader_orientation_lock: mochi::ReaderOrientationLock,
     pub manga_scroll_gap: bool,
     // Novel reader
     pub novel_page_mode: NovelPageMode,
@@ -302,6 +304,7 @@ impl Default for AppSettings {
             close_behavior: CloseBehavior::Ask,
             convert_t2s: true,
             work_view_mode: WorkViewMode::Grid,
+            bookshelf_mobile_cols: 3,
             download_dir: String::new(),
             download_notifications: true,
             download_chapter_concurrency: 2,
@@ -317,6 +320,7 @@ impl Default for AppSettings {
             fit_mode: FitMode::Width,
             rtl: false,
             reader_show_status_bar: true,
+            reader_orientation_lock: mochi::ReaderOrientationLock::System,
             manga_scroll_gap: true,
             novel_page_mode: NovelPageMode::Slide,
             novel_theme: NovelThemePreset::Sepia,

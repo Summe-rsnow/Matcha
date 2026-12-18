@@ -49,6 +49,28 @@ pub fn set_theme_mode(mode: ThemeMode) {
     mode.apply();
 }
 
+pub fn bookshelf_mobile_cols() -> u32 {
+    if global::<SettingsState>().get().0.bookshelf_mobile_cols == 2 {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn set_bookshelf_mobile_cols(cols: u32) {
+    let clamped = if cols == 2 { 2 } else { 3 };
+    update_settings(|s| s.bookshelf_mobile_cols = clamped);
+}
+
+pub fn reader_orientation_lock() -> mochi::ReaderOrientationLock {
+    global::<SettingsState>().get().0.reader_orientation_lock
+}
+
+pub fn set_reader_orientation_lock(lock: mochi::ReaderOrientationLock) {
+    update_settings(|s| s.reader_orientation_lock = lock);
+    mochi::set_reader_orientation_lock(lock);
+}
+
 pub fn close_behavior() -> crate::db::models::CloseBehavior {
     global::<SettingsState>().get().0.close_behavior
 }

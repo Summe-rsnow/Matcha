@@ -136,13 +136,21 @@ pub fn screen() -> impl IntoElement {
                         AdaptiveColor::from(color("reader-canvas").dark)
                     }
                 })
-                .child(
-                    nsh_base::nav_page().hidden().status_bar(
-                        StatusBarSetting::default()
-                            .hidden(true)
-                            .foreground(StatusBarStyle::Light),
-                    ),
-                )
+                .child(dynamic(move || {
+                    let lock = store::reader_orientation_lock();
+                    nsh_base::nav_page()
+                        .key(lock.as_key())
+                        .hidden()
+                        .status_bar(move || {
+                            let light_fg = !is_novel() || store::settings().novel_theme.is_dark();
+                            mochi::reader_immersive_status_bar(
+                                store::reader_hud_visible(),
+                                light_fg,
+                                bento::motion::is_reduced_motion(),
+                            )
+                        })
+                        .supported_orientations(lock.supported_orientations())
+                }))
                 .child(
                     when(is_novel, move || views::novel_reader_screen(wn.clone()))
                         .otherwise(move || views::manga_reader_screen(wm.clone())),

@@ -3,13 +3,16 @@
 
 use std::collections::HashSet;
 
+use bento::motion::{MotionToken, trigger_layout_animation};
+use bento::shell::mobile_touch_icon;
+use bento::ui::bottom_sheet;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, ReadingMode};
 use crate::store;
 use crate::ui::{
     BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action, border_color,
-    card, content_type_badge_with_text_reactive, radius_tier, remote_cover_image_reactive,
+    card, content_type_badge_with_text_reactive, icons, radius_tier, remote_cover_image_reactive,
     segmented_text_group, segmented_text_item, shared_element_slot, shared_element_transition,
     skeleton_bar, skeleton_block, status_badge, surface_color, t, text_color_role,
     work_status_badge,
@@ -63,6 +66,8 @@ pub(super) fn detail_hero_card(
             .unwrap_or(ContentType::Manga)
     };
     let is_preview = store::detail_preview_only;
+    let brief_expanded = signal(false);
+    let more_sheet_open = signal(false);
 
     let theme_pills = dynamic(move || {
         let Some(d) = store::detail() else {
@@ -135,109 +140,158 @@ pub(super) fn detail_hero_card(
         },
     );
 
-    let action_buttons = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .pt_1()
-        .child(touch_wrap(
-            is_mobile,
-            action(
-                ButtonKind::Primary,
-                move || {
-                    let has_hist = store::detail().is_some_and(|d| {
-                        store::history_for(d.content_type, &d.path_word).is_some()
-                    });
-                    SharedString::from(if has_hist {
-                        t("ContinueReading")
-                    } else {
-                        t("StartReading")
-                    })
-                },
-                move || {
-                    let Some(d) = untracked(store::detail) else {
-                        return;
-                    };
-                    let hist = untracked(|| store::history_for(d.content_type, &d.path_word));
-                    let chs = untracked(store::detail_chapters);
-                    let target_id = hist
-                        .as_ref()
-                        .map(|h| h.chapter_id.clone())
-                        .or_else(|| chs.first().map(|c| c.id.clone()));
-                    let pos = hist.as_ref().map(|h| h.position).unwrap_or(0);
-                    if let Some(cid) = target_id {
-                        match d.content_type {
-                            ContentType::Manga => store::open_manga_reader(
-                                d.path_word,
-                                d.title,
-                                d.cover,
-                                chs,
-                                cid,
-                                pos,
-                            ),
-                            ContentType::Novel => store::open_novel_reader(
-                                d.path_word,
-                                d.title,
-                                d.cover,
-                                chs,
-                                cid,
-                                pos,
-                            ),
+    let start_read_btn = touch_wrap(
+        is_mobile,
+        action(
+            ButtonKind::Primary,
+            move || {
+                let has_hist = store::detail()
+                    .is_some_and(|d| store::history_for(d.content_type, &d.path_word).is_some());
+                SharedString::from(if has_hist {
+                    t("ContinueReading")
+                } else {
+                    t("StartReading")
+                })
+            },
+            move || {
+                let Some(d) = untracked(store::detail) else {
+                    return;
+                };
+                let hist = untracked(|| store::history_for(d.content_type, &d.path_word));
+                let chs = untracked(store::detail_chapters);
+                let target_id = hist
+                    .as_ref()
+                    .map(|h| h.chapter_id.clone())
+                    .or_else(|| chs.first().map(|c| c.id.clone()));
+                let pos = hist.as_ref().map(|h| h.position).unwrap_or(0);
+                if let Some(cid) = target_id {
+                    match d.content_type {
+                        ContentType::Manga => {
+                            store::open_manga_reader(d.path_word, d.title, d.cover, chs, cid, pos)
+                        }
+                        ContentType::Novel => {
+                            store::open_novel_reader(d.path_word, d.title, d.cover, chs, cid, pos)
                         }
                     }
-                },
-            )
-            .into_element(),
-        ))
-        .child(dynamic(move || {
-            let in_shelf = store::detail()
-                .is_some_and(|d| store::is_in_bookshelf(d.content_type, &d.path_word));
-            touch_wrap(
-                is_mobile,
-                action(
-                    if in_shelf {
-                        ButtonKind::Secondary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                    move || {
-                        SharedString::from(if in_shelf {
-                            t("BookshelfAdded")
-                        } else {
-                            t("BookshelfAdd")
-                        })
-                    },
-                    store::toggle_bookshelf_for_detail,
-                )
-                .into_element(),
-            )
-        }))
-        .child(touch_wrap(
+                }
+            },
+        )
+        .into_element(),
+    );
+
+    let shelf_btn = dynamic(move || {
+        let in_shelf =
+            store::detail().is_some_and(|d| store::is_in_bookshelf(d.content_type, &d.path_word));
+        touch_wrap(
             is_mobile,
             action(
                 ButtonKind::Secondary,
-                move || SharedString::from(t("DownloadAll")),
                 move || {
-                    let Some(d) = untracked(store::detail) else {
-                        return;
-                    };
-                    let chs = untracked(store::detail_chapters);
-                    store::enqueue_download_chapters(
-                        d.content_type,
-                        d.path_word,
-                        d.title,
-                        d.cover,
-                        chs,
-                    );
+                    SharedString::from(if in_shelf {
+                        t("BookshelfAdded")
+                    } else {
+                        t("BookshelfAdd")
+                    })
                 },
+                store::toggle_bookshelf_for_detail,
             )
             .into_element(),
-        ))
-        .child(dynamic(move || {
-            let selecting = select_mode.get();
-            touch_wrap(
-                is_mobile,
+        )
+    });
+
+    let enqueue_all_chapters = move || {
+        let Some(d) = untracked(store::detail) else {
+            return;
+        };
+        let chs = untracked(store::detail_chapters);
+        store::enqueue_download_chapters(d.content_type, d.path_word, d.title, d.cover, chs);
+    };
+
+    let toggle_select_chapters = move || {
+        let next = !select_mode.get_untracked();
+        select_mode.set(next);
+        if !next {
+            selected_ids.set(HashSet::new());
+            range_mode.set(false);
+            range_anchor.set(None);
+        }
+    };
+
+    let action_buttons = if is_mobile {
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .pt_1()
+            .child(view().flex_1().min_w(px(0.0)).child(start_read_btn))
+            .child(shelf_btn)
+            .child(mobile_touch_icon(
+                icons::MORE_HORIZONTAL,
+                move || SharedString::from(t("DetailMoreActions")),
+                move || more_sheet_open.get(),
+                move || more_sheet_open.set(true),
+            ))
+            .child(bottom_sheet(
+                move || more_sheet_open.get(),
+                move |open| more_sheet_open.set(open),
+                move || SharedString::from(t("DetailMoreActions")),
+                None,
+                0.45,
+                move || {
+                    let selecting = select_mode.get();
+                    view()
+                        .w_full()
+                        .gap_2p5()
+                        .py_1()
+                        .child(action(
+                            ButtonKind::Secondary,
+                            move || SharedString::from(t("DownloadAll")),
+                            move || {
+                                more_sheet_open.set(false);
+                                enqueue_all_chapters();
+                            },
+                        ))
+                        .child(action(
+                            if selecting {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Ghost
+                            },
+                            move || {
+                                SharedString::from(if selecting {
+                                    t("DownloadExitSelect")
+                                } else {
+                                    t("DownloadSelectChapters")
+                                })
+                            },
+                            move || {
+                                more_sheet_open.set(false);
+                                toggle_select_chapters();
+                            },
+                        ))
+                },
+            ))
+            .into_element()
+    } else {
+        view()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .pt_1()
+            .child(start_read_btn)
+            .child(shelf_btn)
+            .child(
+                action(
+                    ButtonKind::Secondary,
+                    move || SharedString::from(t("DownloadAll")),
+                    enqueue_all_chapters,
+                )
+                .into_element(),
+            )
+            .child(dynamic(move || {
+                let selecting = select_mode.get();
                 action(
                     if selecting {
                         ButtonKind::Primary
@@ -251,19 +305,12 @@ pub(super) fn detail_hero_card(
                             t("DownloadSelectChapters")
                         })
                     },
-                    move || {
-                        let next = !select_mode.get_untracked();
-                        select_mode.set(next);
-                        if !next {
-                            selected_ids.set(HashSet::new());
-                            range_mode.set(false);
-                            range_anchor.set(None);
-                        }
-                    },
+                    toggle_select_chapters,
                 )
-                .into_element(),
-            )
-        }));
+                .into_element()
+            }))
+            .into_element()
+    };
 
     let meta_row_el = view()
         .flex_row()
@@ -295,16 +342,56 @@ pub(super) fn detail_hero_card(
                     })
                     .unwrap_or_default()
             })
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
+            .number_of_lines(2)
             .text_xs()
             .text_color(move || text_color_role(TextRole::Secondary)),
         );
 
     let brief_el = when(
         || store::detail().is_some_and(|d| !d.brief.trim().is_empty()),
-        || {
-            text(|| store::detail().map(|d| d.brief).unwrap_or_default())
-                .text_xs()
-                .text_color(move || text_color_role(TextRole::Secondary))
+        move || {
+            let has_long_brief = move || {
+                store::detail().is_some_and(|d| {
+                    let t = d.brief.trim();
+                    t.chars().count() > 72 || t.contains('\n')
+                })
+            };
+            view()
+                .w_full()
+                .gap_1()
+                .child(dynamic(move || {
+                    let expanded = brief_expanded.get();
+                    let body = text(|| store::detail().map(|d| d.brief).unwrap_or_default())
+                        .text_xs()
+                        .text_color(move || text_color_role(TextRole::Secondary));
+                    if expanded {
+                        body.into_element()
+                    } else {
+                        body.number_of_lines(3).into_element()
+                    }
+                }))
+                .child(when(has_long_brief, move || {
+                    view()
+                        .test_id("detail-brief-toggle")
+                        .flex_row()
+                        .justify_end()
+                        .child(action(
+                            ButtonKind::Ghost,
+                            move || {
+                                SharedString::from(if brief_expanded.get() {
+                                    t("DetailBriefCollapse")
+                                } else {
+                                    t("DetailBriefExpand")
+                                })
+                            },
+                            move || {
+                                trigger_layout_animation(MotionToken::Layout);
+                                brief_expanded.update(|v| *v = !*v);
+                            },
+                        ))
+                }))
         },
     );
 

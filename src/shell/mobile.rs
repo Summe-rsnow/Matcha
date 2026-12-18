@@ -7,10 +7,8 @@
 
 use bento::motion::drag_release_spring;
 use bento::shell::{
-    about_icon_button, floating_dock, floating_dock_item, mobile_top_bar_with_below,
-    mobile_touch_icon,
+    floating_dock, floating_dock_item, mobile_top_bar_with_below, mobile_touch_icon,
 };
-use bento::updater::UpdateStatus;
 use nsh_base::theme;
 use nsh_core::PanActivation;
 use nsh_core::prelude::*;
@@ -54,13 +52,24 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
             )
     });
 
+    // Keep top-right icon count <= 3 at all times (`ISSUE-012` / `PLAN-003`)
     let right = vec![
         when(
             || matches!(store::route(), Route::Discover),
             || mobile_refresh_button(store::discover_loading, store::refresh_discover),
         )
+        .otherwise(|| {
+            when(
+                || {
+                    matches!(
+                        store::route(),
+                        Route::Bookshelf | Route::Category | Route::Rank | Route::Search
+                    )
+                },
+                view_mode_toggle_button,
+            )
+        })
         .into_element(),
-        view_mode_toggle_button().into_element(),
         mobile_touch_icon(
             icons::SEARCH,
             "Search",
@@ -73,20 +82,6 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
             "History",
             || matches!(store::route(), Route::History),
             || store::navigate(Route::History),
-        )
-        .into_element(),
-        when(
-            || matches!(store::route(), Route::Settings),
-            || {
-                about_icon_button(
-                    crate::APP_META,
-                    || match store::update_status() {
-                        UpdateStatus::Available(info) => Some(info.version),
-                        _ => None,
-                    },
-                    || store::set_about_open(true),
-                )
-            },
         )
         .into_element(),
     ];

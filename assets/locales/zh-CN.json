@@ -227,5 +227,11 @@
   "KeymapConflictMsg": "快捷键 {shortcut} 已被「{existing}」占用",
   "KeymapInvalidMsg": "无效或系统保留快捷键：{err}",
   "NoticeKeymapConflictReplaced": "已替换冲突快捷键",
-  "NoticeKeymapResetAll": "已恢复全部默认快捷键"
+  "NoticeKeymapResetAll": "已恢复全部默认快捷键",
+  "DetailBriefExpand": "展开简介",
+  "DetailBriefCollapse": "收起简介",
+  "DetailMoreActions": "更多操作",
+  "FilterButton": "筛选条件",
+  "BookshelfCols2": "2 列",
+  "BookshelfCols3": "3 列"
 }

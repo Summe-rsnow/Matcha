@@ -5,6 +5,7 @@ mod banner;
 mod cards;
 mod sheets;
 
+use bento::shell::horizontal_fading_scroll;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, WorkViewMode};
@@ -53,7 +54,27 @@ pub fn bookshelf_screen() -> impl IntoElement {
             .collect::<Vec<_>>()
     });
 
-    let cols = computed(move || grid_columns_and_width(container_w.get()).0 as u32);
+    let cols = computed(move || {
+        if is_mobile {
+            store::bookshelf_mobile_cols()
+        } else {
+            grid_columns_and_width(container_w.get()).0 as u32
+        }
+    });
+
+    if is_mobile {
+        effect(move || {
+            let c = store::bookshelf_mobile_cols() as f32;
+            let cw = container_w.get();
+            let gap = crate::ui::grid_gap();
+            if cw > 100.0 {
+                let next = ((cw - gap * (c - 1.0) - 4.0) / c).clamp(80.0, 220.0);
+                if (card_w.get_untracked() - next).abs() > 1.5 {
+                    card_w.set(next);
+                }
+            }
+        });
+    }
 
     let check_updates_btn = || {
         action_busy(
@@ -119,25 +140,55 @@ pub fn bookshelf_screen() -> impl IntoElement {
             .justify_between()
             .gap_2()
             .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .child(filter_chip(
-                        || store::shelf_filter() == ShelfFilter::All,
-                        move || SharedString::from(t("BookshelfAll")),
-                        || store::set_shelf_filter(ShelfFilter::All),
-                    ))
-                    .child(filter_chip(
-                        || store::shelf_filter() == ShelfFilter::Manga,
-                        move || SharedString::from(t("TypeManga")),
-                        || store::set_shelf_filter(ShelfFilter::Manga),
-                    ))
-                    .child(filter_chip(
-                        || store::shelf_filter() == ShelfFilter::Novel,
-                        move || SharedString::from(t("TypeNovel")),
-                        || store::set_shelf_filter(ShelfFilter::Novel),
-                    )),
+                horizontal_fading_scroll(12.0)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(filter_chip(
+                                || store::shelf_filter() == ShelfFilter::All,
+                                move || SharedString::from(t("BookshelfAll")),
+                                || store::set_shelf_filter(ShelfFilter::All),
+                            ))
+                            .child(filter_chip(
+                                || store::shelf_filter() == ShelfFilter::Manga,
+                                move || SharedString::from(t("TypeManga")),
+                                || store::set_shelf_filter(ShelfFilter::Manga),
+                            ))
+                            .child(filter_chip(
+                                || store::shelf_filter() == ShelfFilter::Novel,
+                                move || SharedString::from(t("TypeNovel")),
+                                || store::set_shelf_filter(ShelfFilter::Novel),
+                            ))
+                            .child(when(
+                                move || is_mobile && store::work_view_mode() == WorkViewMode::Grid,
+                                move || {
+                                    filter_chip(
+                                        || store::bookshelf_mobile_cols() == 2,
+                                        move || {
+                                            SharedString::from(
+                                                if store::bookshelf_mobile_cols() == 2 {
+                                                    t("BookshelfCols2")
+                                                } else {
+                                                    t("BookshelfCols3")
+                                                },
+                                            )
+                                        },
+                                        move || {
+                                            let next = if store::bookshelf_mobile_cols() == 2 {
+                                                3
+                                            } else {
+                                                2
+                                            };
+                                            store::set_bookshelf_mobile_cols(next);
+                                        },
+                                    )
+                                },
+                            )),
+                    ),
             )
             .child(when(
                 move || is_mobile,

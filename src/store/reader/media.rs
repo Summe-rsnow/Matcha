@@ -233,6 +233,14 @@ pub fn reader_image_hooks() -> ReaderImageHooks {
             }
             trim_ui_image_cache_keeping(&keep_urls);
         })),
-        ..Default::default()
+        orientation_lock: Some(Rc::new(|| {
+            global::<SettingsState>()
+                .get_untracked()
+                .0
+                .reader_orientation_lock
+        })),
+        on_orientation_lock_change: Some(Rc::new(
+            super::super::settings::set_reader_orientation_lock,
+        )),
     }
 }

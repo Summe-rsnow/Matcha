@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use bento::shell::{horizontal_fading_scroll, mobile_touch_icon};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -12,7 +13,8 @@ use crate::store::{self, DetailTransitionKind};
 use crate::ui::{
     BorderRole, ButtonKind, NAVIGATION_MS, NAVIGATION_SHIFT_PT, TextRole, action, action_busy,
     action_sm, border_color, card, chapter_tiles_skeleton, detail_hero_skeleton, filter_chip,
-    icons, is_reduced_motion, metrics, page_horizontal_padding, safe_insets, t, text_color_role,
+    icons, is_reduced_motion, metrics, mobile_refresh_button, page_horizontal_padding, safe_insets,
+    t, text_color_role,
 };
 
 const CHAPTER_BUCKET_SIZE: usize = 200;
@@ -49,18 +51,6 @@ mod hero;
 
 use chapters::{chapter_tile, floating_select_bar};
 use hero::detail_hero_card;
-
-fn mobile_touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {
-    if is_mobile {
-        view()
-            .min_h(px(48.0))
-            .justify_center()
-            .child(el)
-            .into_element()
-    } else {
-        el
-    }
-}
 
 pub fn detail_screen() -> impl IntoElement {
     let m = metrics();
@@ -163,15 +153,22 @@ pub fn detail_screen() -> impl IntoElement {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(mobile_touch_wrap(
-                    is_mobile,
+                .child(if is_mobile {
+                    mobile_touch_icon(
+                        icons::ARROW_LEFT,
+                        move || SharedString::from(t("DetailBack")),
+                        || false,
+                        store::go_back_from_detail,
+                    )
+                    .into_element()
+                } else {
                     action_sm(
                         ButtonKind::Secondary,
                         move || SharedString::from(t("DetailBack")),
                         store::go_back_from_detail,
                     )
-                    .into_element(),
-                ))
+                    .into_element()
+                })
                 .child(
                     text(move || store::detail().map(|d| d.title).unwrap_or_default())
                         .flex_1()
@@ -181,8 +178,10 @@ pub fn detail_screen() -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || text_color_role(TextRole::Primary)),
                 )
-                .child(mobile_touch_wrap(
-                    is_mobile,
+                .child(if is_mobile {
+                    mobile_refresh_button(store::detail_loading, store::refresh_detail)
+                        .into_element()
+                } else {
                     action_busy(
                         ButtonKind::Secondary,
                         move || {
@@ -195,8 +194,8 @@ pub fn detail_screen() -> impl IntoElement {
                         store::detail_loading,
                         store::refresh_detail,
                     )
-                    .into_element(),
-                )),
+                    .into_element()
+                }),
         )
         .child(
             when(
@@ -504,8 +503,7 @@ pub fn detail_screen() -> impl IntoElement {
                                                     .items_center()
                                                     .gap_1p5()
                                                     .child(
-                                                        scroll()
-                                                            .horizontal()
+                                                        horizontal_fading_scroll(14.0)
                                                             .flex_1()
                                                             .min_w(px(0.0))
                                                             .child(row),

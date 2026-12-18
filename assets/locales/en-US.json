@@ -227,5 +227,11 @@
   "KeymapConflictMsg": "Shortcut {shortcut} is already bound to \"{existing}\"",
   "KeymapInvalidMsg": "Invalid or reserved shortcut: {err}",
   "NoticeKeymapConflictReplaced": "Replaced conflicting shortcut",
-  "NoticeKeymapResetAll": "Restored all default shortcuts"
+  "NoticeKeymapResetAll": "Restored all default shortcuts",
+  "DetailBriefExpand": "Show more",
+  "DetailBriefCollapse": "Show less",
+  "DetailMoreActions": "More actions",
+  "FilterButton": "Filters",
+  "BookshelfCols2": "2 Cols",
+  "BookshelfCols3": "3 Cols"
 }

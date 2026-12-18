@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 
 use bento::format::format_bytes;
+use bento::shell::horizontal_fading_scroll;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -400,32 +401,33 @@ pub fn downloads_screen() -> impl IntoElement {
             }
         }))
         .child(
-            view()
-                .px(px(pad))
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_1p5()
-                .child(filter_chip(
-                    || store::download_filter() == DownloadFilter::All,
-                    move || SharedString::from(t("BookshelfAll")),
-                    || store::set_download_filter(DownloadFilter::All),
-                ))
-                .child(filter_chip(
-                    || store::download_filter() == DownloadFilter::Active,
-                    move || SharedString::from(t("DownloadFilterActive")),
-                    || store::set_download_filter(DownloadFilter::Active),
-                ))
-                .child(filter_chip(
-                    || store::download_filter() == DownloadFilter::Completed,
-                    move || SharedString::from(t("DownloadFilterCompleted")),
-                    || store::set_download_filter(DownloadFilter::Completed),
-                ))
-                .child(filter_chip(
-                    || store::download_filter() == DownloadFilter::Failed,
-                    move || SharedString::from(t("DownloadFilterFailed")),
-                    || store::set_download_filter(DownloadFilter::Failed),
-                )),
+            horizontal_fading_scroll(14.0).w_full().child(
+                view()
+                    .px(px(pad))
+                    .flex_row()
+                    .items_center()
+                    .gap_1p5()
+                    .child(filter_chip(
+                        || store::download_filter() == DownloadFilter::All,
+                        move || SharedString::from(t("BookshelfAll")),
+                        || store::set_download_filter(DownloadFilter::All),
+                    ))
+                    .child(filter_chip(
+                        || store::download_filter() == DownloadFilter::Active,
+                        move || SharedString::from(t("DownloadFilterActive")),
+                        || store::set_download_filter(DownloadFilter::Active),
+                    ))
+                    .child(filter_chip(
+                        || store::download_filter() == DownloadFilter::Completed,
+                        move || SharedString::from(t("DownloadFilterCompleted")),
+                        || store::set_download_filter(DownloadFilter::Completed),
+                    ))
+                    .child(filter_chip(
+                        || store::download_filter() == DownloadFilter::Failed,
+                        move || SharedString::from(t("DownloadFilterFailed")),
+                        || store::set_download_filter(DownloadFilter::Failed),
+                    )),
+            ),
         )
         // Batch selection toolbar (active in both grouped work view & chapter detail view)
         .child(dynamic(move || {
