@@ -4,7 +4,7 @@ use nsh_core::prelude::*;
 
 use crate::db::models::{BookshelfItem, HistoryItem, WorkSummary};
 use crate::store;
-use crate::ui::{icons, t, ActionSheetItem, ActionSheetTone};
+use crate::ui::{ActionSheetItem, ActionSheetTone, icons, t};
 
 pub(super) fn shelf_preview(item: &BookshelfItem) -> WorkSummary {
     WorkSummary {

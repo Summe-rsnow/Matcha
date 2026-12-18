@@ -5,8 +5,8 @@ use nsh_core::prelude::*;
 use crate::db::models::{AudienceType, ContentType, RankDateType};
 use crate::store;
 use crate::ui::{
-    metrics, paged_work_scroll_container, screen_toolbar, segmented_text_group,
-    segmented_text_item, t, text_color_role, TextRole,
+    TextRole, metrics, paged_work_scroll_container, screen_toolbar, segmented_text_group,
+    segmented_text_item, t, text_color_role,
 };
 
 pub fn rank_screen() -> impl IntoElement {

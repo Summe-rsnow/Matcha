@@ -26,8 +26,10 @@ pub fn bookshelf_update_count() -> usize {
     global::<BookshelfState>().with(|b| b.0.iter().filter(|x| x.has_update).count())
 }
 pub fn is_in_bookshelf(ct: ContentType, path_word: &str) -> bool {
-    global::<BookshelfState>()
-        .with(|b| b.0.iter().any(|x| x.content_type == ct && x.path_word == path_word))
+    global::<BookshelfState>().with(|b| {
+        b.0.iter()
+            .any(|x| x.content_type == ct && x.path_word == path_word)
+    })
 }
 
 pub(super) fn reload_shelf_and_history() {
@@ -313,4 +315,3 @@ pub fn check_bookshelf_updates() {
         notices().notify_ok(msg);
     });
 }
-

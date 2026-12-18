@@ -6,7 +6,7 @@ use crate::db::models::{
 
 use super::super::client::{api_get, hot_get};
 use super::super::parser::{parse_paged, parse_tags};
-use super::{bool_flag, cached_api_fetch, FetchOutcome};
+use super::{FetchOutcome, bool_flag, cached_api_fetch};
 
 pub fn get_filter_options_cached(
     settings: &AppSettings,
@@ -15,13 +15,19 @@ pub fn get_filter_options_cached(
 ) -> Result<FetchOutcome<FilterOptions>, String> {
     cached_api_fetch(
         "filter_options",
-        &[("ct", ct.key_prefix()), ("t2s", bool_flag(settings.convert_t2s))],
+        &[
+            ("ct", ct.key_prefix()),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
         force_refresh,
         || fetch_filter_options_network(settings, ct),
     )
 }
 
-pub fn get_filter_options(settings: &AppSettings, ct: ContentType) -> Result<FilterOptions, String> {
+pub fn get_filter_options(
+    settings: &AppSettings,
+    ct: ContentType,
+) -> Result<FilterOptions, String> {
     get_filter_options_cached(settings, ct, false).map(|o| o.data)
 }
 
@@ -36,15 +42,28 @@ fn fetch_filter_options_network(
         count: 0,
     };
     let orderings = vec![
-        TagItem { name: "最热门".into(), path_word: "-popular".into(), count: 0 },
-        TagItem { name: "最新更新".into(), path_word: "-datetime_updated".into(), count: 0 },
+        TagItem {
+            name: "最热门".into(),
+            path_word: "-popular".into(),
+            count: 0,
+        },
+        TagItem {
+            name: "最新更新".into(),
+            path_word: "-datetime_updated".into(),
+            count: 0,
+        },
     ];
     match ct {
         ContentType::Manga => {
             let r = hot_get(
                 settings,
                 "/api/v3/theme/comic/count",
-                &[("free_type", "1"), ("limit", "200"), ("offset", "0"), ("_update", "true")],
+                &[
+                    ("free_type", "1"),
+                    ("limit", "200"),
+                    ("offset", "0"),
+                    ("_update", "true"),
+                ],
             )
             .or_else(|_| {
                 api_get(
@@ -57,11 +76,27 @@ fn fetch_filter_options_network(
             themes.extend(parse_tags(&r, t2s).into_iter().take(30));
             let regions = vec![
                 all_tag,
-                TagItem { name: "已完结".into(), path_word: "finish".into(), count: 0 },
-                TagItem { name: "韩漫".into(), path_word: "korea".into(), count: 0 },
-                TagItem { name: "欧美".into(), path_word: "west".into(), count: 0 },
+                TagItem {
+                    name: "已完结".into(),
+                    path_word: "finish".into(),
+                    count: 0,
+                },
+                TagItem {
+                    name: "韩漫".into(),
+                    path_word: "korea".into(),
+                    count: 0,
+                },
+                TagItem {
+                    name: "欧美".into(),
+                    path_word: "west".into(),
+                    count: 0,
+                },
             ];
-            Ok(FilterOptions { themes, regions, orderings })
+            Ok(FilterOptions {
+                themes,
+                regions,
+                orderings,
+            })
         }
         ContentType::Novel => {
             let r = api_get(
@@ -155,11 +190,25 @@ fn fetch_filter_works_network(
                 params.push(("top", top));
                 api_get(settings, "/api/v3/comics", &params)?
             };
-            Ok(parse_paged(&r, ContentType::Manga, None, offset, limit, t2s))
+            Ok(parse_paged(
+                &r,
+                ContentType::Manga,
+                None,
+                offset,
+                limit,
+                t2s,
+            ))
         }
         ContentType::Novel => {
             let r = api_get(settings, "/api/v3/books", &params)?;
-            Ok(parse_paged(&r, ContentType::Novel, None, offset, limit, t2s))
+            Ok(parse_paged(
+                &r,
+                ContentType::Novel,
+                None,
+                offset,
+                limit,
+                t2s,
+            ))
         }
     }
 }
@@ -231,7 +280,14 @@ fn fetch_ranks_network(
                     ("offset", &off_s),
                 ],
             )?;
-            Ok(parse_paged(&r, ContentType::Manga, Some("comic"), offset, limit, t2s))
+            Ok(parse_paged(
+                &r,
+                ContentType::Manga,
+                Some("comic"),
+                offset,
+                limit,
+                t2s,
+            ))
         }
         ContentType::Novel => {
             let ord = if matches!(date_type, RankDateType::Day | RankDateType::Week) {
@@ -244,7 +300,14 @@ fn fetch_ranks_network(
                 "/api/v3/books",
                 &[("ordering", ord), ("limit", &lim_s), ("offset", &off_s)],
             )?;
-            Ok(parse_paged(&r, ContentType::Novel, None, offset, limit, t2s))
+            Ok(parse_paged(
+                &r,
+                ContentType::Novel,
+                None,
+                offset,
+                limit,
+                t2s,
+            ))
         }
     }
 }
@@ -316,15 +379,34 @@ fn fetch_search_works_network(
             ];
             let r = hot_get(settings, "/api/v3/search/comic", &params)
                 .or_else(|_| api_get(settings, "/api/v3/search/comic", &params))?;
-            Ok(parse_paged(&r, ContentType::Manga, None, offset, limit, t2s))
+            Ok(parse_paged(
+                &r,
+                ContentType::Manga,
+                None,
+                offset,
+                limit,
+                t2s,
+            ))
         }
         ContentType::Novel => {
             let r = api_get(
                 settings,
                 "/api/v3/search/books",
-                &[("q", q), ("q_type", ""), ("limit", &lim_s), ("offset", &off_s)],
+                &[
+                    ("q", q),
+                    ("q_type", ""),
+                    ("limit", &lim_s),
+                    ("offset", &off_s),
+                ],
             )?;
-            Ok(parse_paged(&r, ContentType::Novel, None, offset, limit, t2s))
+            Ok(parse_paged(
+                &r,
+                ContentType::Novel,
+                None,
+                offset,
+                limit,
+                t2s,
+            ))
         }
     }
 }

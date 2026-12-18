@@ -5,11 +5,10 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action_sm, border_color, card_long_press_region,
-    content_type_badge_with_text, control_color, effective_duration_for, format_short_datetime,
-    icons, page_horizontal_padding, radius_tier, remote_cover_image, styled_context_menu,
-    styled_menu_item, surface_color, t, text_color_role, BorderRole, ButtonKind, ControlRole,
-    MotionToken, RadiusTier, SurfaceRole, TextRole,
+    BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, action_sm,
+    border_color, card_long_press_region, content_type_badge_with_text, control_color,
+    effective_duration_for, format_short_datetime, icons, page_horizontal_padding, radius_tier,
+    remote_cover_image, styled_context_menu, styled_menu_item, surface_color, t, text_color_role,
 };
 
 use super::sheets::open_last_read_sheet;
@@ -95,9 +94,7 @@ pub(super) fn last_read_banner(is_mobile: bool) -> impl IntoElement {
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
-                                .child(icons::svg_icon(icons::PLAY, 12.0, move || {
-                                    theme().primary
-                                }))
+                                .child(icons::svg_icon(icons::PLAY, 12.0, move || theme().primary))
                                 .child(
                                     text(move || t("LastReadLabel"))
                                         .text_xs()
@@ -113,12 +110,9 @@ pub(super) fn last_read_banner(is_mobile: bool) -> impl IntoElement {
                                     {
                                         let rt = read_time.clone();
                                         move || {
-                                            text(rt.clone())
-                                                .text_xs()
-                                                .tabular_nums()
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Secondary)
-                                                })
+                                            text(rt.clone()).text_xs().tabular_nums().text_color(
+                                                move || text_color_role(TextRole::Secondary),
+                                            )
                                         }
                                     },
                                 )),

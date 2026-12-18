@@ -5,7 +5,8 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 pub const MATCHA_BRAND_MARK: &str = include_str!("../../assets/logo-mark.svg");
-static TRAY_ICON: CachedTrayIcon = CachedTrayIcon::new(include_bytes!("../../assets/tray-icon.png"));
+static TRAY_ICON: CachedTrayIcon =
+    CachedTrayIcon::new(include_bytes!("../../assets/tray-icon.png"));
 
 pub fn brand_mark(size: f32) -> impl IntoElement {
     bento::ui::icons::brand_mark_svg(MATCHA_BRAND_MARK, size)

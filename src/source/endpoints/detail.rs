@@ -8,7 +8,7 @@ use crate::db::models::{
 
 use super::super::client::{api_get, encode_query_component, hot_get};
 use super::super::parser::{cv, i_val, s_val};
-use super::{bool_flag, cached_api_fetch, peek_fresh_api_cache, FetchOutcome};
+use super::{FetchOutcome, bool_flag, cached_api_fetch, peek_fresh_api_cache};
 
 pub fn peek_work_detail_cached(
     settings: &AppSettings,
@@ -82,8 +82,12 @@ fn fetch_work_detail_network(
     let enc = encode_query_component(path_word);
     match ct {
         ContentType::Manga => {
-            let r = hot_get(settings, &format!("/api/v3/comic2/{enc}"), &[("platform", "3")])
-                .or_else(|_| api_get(settings, &format!("/api/v3/comic2/{enc}"), &[]))?;
+            let r = hot_get(
+                settings,
+                &format!("/api/v3/comic2/{enc}"),
+                &[("platform", "3")],
+            )
+            .or_else(|_| api_get(settings, &format!("/api/v3/comic2/{enc}"), &[]))?;
             let comic = r.get("comic").unwrap_or(&r);
             let mut groups: Vec<ChapterGroupMeta> = r
                 .get("groups")
@@ -279,8 +283,14 @@ fn fetch_chapters_network(
                 let lim_s = limit.to_string();
                 let off_s = offset.to_string();
                 let r = hot_get(settings, &path, &[("limit", &lim_s), ("offset", &off_s)])
-                    .or_else(|_| api_get(settings, &path, &[("limit", &lim_s), ("offset", &off_s)]))?;
-                let list = r.get("list").and_then(Value::as_array).cloned().unwrap_or_default();
+                    .or_else(|_| {
+                        api_get(settings, &path, &[("limit", &lim_s), ("offset", &off_s)])
+                    })?;
+                let list = r
+                    .get("list")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 let total = i_val(&r, "total") as usize;
                 let batch_len = list.len();
                 for o in list {

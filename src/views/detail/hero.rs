@@ -8,11 +8,11 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, ReadingMode};
 use crate::store;
 use crate::ui::{
-    action, border_color, card, content_type_badge_with_text_reactive, radius_tier,
-    remote_cover_image_reactive, segmented_text_group, segmented_text_item, shared_element_slot,
-    shared_element_transition, skeleton_bar, skeleton_block, status_badge, surface_color, t,
-    text_color_role, work_status_badge, BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole,
-    ValueTone,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action, border_color,
+    card, content_type_badge_with_text_reactive, radius_tier, remote_cover_image_reactive,
+    segmented_text_group, segmented_text_item, shared_element_slot, shared_element_transition,
+    skeleton_bar, skeleton_block, status_badge, surface_color, t, text_color_role,
+    work_status_badge,
 };
 
 fn cover_card(w: f32, h: f32) -> impl IntoElement {
@@ -40,7 +40,11 @@ fn cover_card(w: f32, h: f32) -> impl IntoElement {
 
 fn touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {
     if is_mobile {
-        view().min_h(px(48.0)).justify_center().child(el).into_element()
+        view()
+            .min_h(px(48.0))
+            .justify_center()
+            .child(el)
+            .into_element()
     } else {
         el
     }
@@ -142,8 +146,9 @@ pub(super) fn detail_hero_card(
             action(
                 ButtonKind::Primary,
                 move || {
-                    let has_hist = store::detail()
-                        .is_some_and(|d| store::history_for(d.content_type, &d.path_word).is_some());
+                    let has_hist = store::detail().is_some_and(|d| {
+                        store::history_for(d.content_type, &d.path_word).is_some()
+                    });
                     SharedString::from(if has_hist {
                         t("ContinueReading")
                     } else {
@@ -329,10 +334,7 @@ pub(super) fn detail_hero_card(
             )
             .child(brief_el)
             .child(when(
-                move || {
-                    is_preview()
-                        && store::detail().is_none_or(|d| d.brief.trim().is_empty())
-                },
+                move || is_preview() && store::detail().is_none_or(|d| d.brief.trim().is_empty()),
                 || {
                     view()
                         .gap_1p5()
@@ -362,15 +364,12 @@ pub(super) fn detail_hero_card(
                     .child(meta_row_el)
                     .child(theme_pills)
                     .child(brief_el)
-                    .child(when(
-                        is_preview,
-                        || {
-                            view()
-                                .gap_1p5()
-                                .child(skeleton_bar(12.0, 4.0))
-                                .child(skeleton_block(240.0, 12.0, 4.0))
-                        },
-                    ))
+                    .child(when(is_preview, || {
+                        view()
+                            .gap_1p5()
+                            .child(skeleton_bar(12.0, 4.0))
+                            .child(skeleton_block(240.0, 12.0, 4.0))
+                    }))
                     .child(reading_mode_row)
                     .child(action_buttons),
             )

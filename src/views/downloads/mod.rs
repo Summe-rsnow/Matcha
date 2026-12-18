@@ -14,9 +14,9 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, DownloadStatus};
 use crate::store::{self, DownloadFilter};
 use crate::ui::{
-    action_sm, action_sm_disabled, border_color, card, filter_chip, metrics,
-    page_horizontal_padding, status_badge, surface_color, t, text_color_role, BorderRole,
-    ButtonKind, SurfaceRole, TextRole, ValueTone,
+    BorderRole, ButtonKind, SurfaceRole, TextRole, ValueTone, action_sm, action_sm_disabled,
+    border_color, card, filter_chip, metrics, page_horizontal_padding, status_badge, surface_color,
+    t, text_color_role,
 };
 
 mod detail;
@@ -89,7 +89,12 @@ pub fn downloads_screen() -> impl IntoElement {
                     .unwrap_or_else(|| sel_pw.clone());
                 let active_count = work_tasks
                     .iter()
-                    .filter(|t| matches!(t.status, DownloadStatus::Queued | DownloadStatus::Downloading))
+                    .filter(|t| {
+                        matches!(
+                            t.status,
+                            DownloadStatus::Queued | DownloadStatus::Downloading
+                        )
+                    })
                     .count();
                 let completed_ids: Vec<String> = work_tasks
                     .iter()
@@ -99,7 +104,9 @@ pub fn downloads_screen() -> impl IntoElement {
                 let has_completed = !completed_ids.is_empty();
                 let failed_ids: Vec<String> = work_tasks
                     .iter()
-                    .filter(|t| matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled))
+                    .filter(|t| {
+                        matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
+                    })
                     .map(|t| t.id.clone())
                     .collect();
                 let has_failed = !failed_ids.is_empty();
@@ -216,11 +223,18 @@ pub fn downloads_screen() -> impl IntoElement {
             } else {
                 let active_total = all_dls
                     .iter()
-                    .filter(|t| matches!(t.status, DownloadStatus::Queued | DownloadStatus::Downloading))
+                    .filter(|t| {
+                        matches!(
+                            t.status,
+                            DownloadStatus::Queued | DownloadStatus::Downloading
+                        )
+                    })
                     .count();
                 let failed_total = all_dls
                     .iter()
-                    .filter(|t| matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled))
+                    .filter(|t| {
+                        matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
+                    })
                     .count();
                 let has_any = !all_dls.is_empty();
                 let (pad_l, pad_r) = page_horizontal_padding();
@@ -614,13 +628,8 @@ pub fn downloads_screen() -> impl IntoElement {
                         )
                         .into_element()
                     } else {
-                        render_grouped_work_list(
-                            pad,
-                            selected_work,
-                            manage_mode,
-                            selected_keys,
-                        )
-                        .into_element()
+                        render_grouped_work_list(pad, selected_work, manage_mode, selected_keys)
+                            .into_element()
                     }
                 })),
         )

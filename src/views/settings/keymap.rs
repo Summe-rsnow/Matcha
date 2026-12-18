@@ -7,9 +7,9 @@ use nsh_core::prelude::*;
 use crate::i18n::{self, Locale};
 use crate::store;
 use crate::ui::{
-    action_sm, border_color, card, hotkey_badge, icons, mono_font, radius_tier,
-    section_title_with_icon, surface_color, t, text_color_role, text_field_reactive, BorderRole,
-    ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action_sm, border_color,
+    card, hotkey_badge, icons, mono_font, radius_tier, section_title_with_icon, surface_color, t,
+    text_color_role, text_field_reactive,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -151,263 +151,242 @@ pub(super) fn desktop_keymap_card() -> impl IntoElement {
                     },
                 )),
         )
-        .child(
-            view()
-                .gap_1p5()
-                .children(actions_meta.into_iter().map(
-                    move |(action_id, title_zh, title_en, scope_key)| {
-                        let id_badge = action_id.clone();
-                        let id_start = action_id.clone();
-                        let id_rebind_tid = action_id.clone();
-                        let id_input_tid = action_id.clone();
-                        let id_reset = action_id.clone();
-                        let id_is_editing = action_id.clone();
-                        let id_is_editing_err = action_id.clone();
-                        let title_zh_row = title_zh.clone();
-                        let title_en_row = title_en.clone();
-                        let title_zh_a11y = title_zh;
-                        let title_en_a11y = title_en;
-                        let input_ref_focus = rebind_input_ref.clone();
+        .child(view().gap_1p5().children(actions_meta.into_iter().map(
+            move |(action_id, title_zh, title_en, scope_key)| {
+                let id_badge = action_id.clone();
+                let id_start = action_id.clone();
+                let id_rebind_tid = action_id.clone();
+                let id_input_tid = action_id.clone();
+                let id_reset = action_id.clone();
+                let id_is_editing = action_id.clone();
+                let id_is_editing_err = action_id.clone();
+                let title_zh_row = title_zh.clone();
+                let title_en_row = title_en.clone();
+                let title_zh_a11y = title_zh;
+                let title_en_a11y = title_en;
+                let input_ref_focus = rebind_input_ref;
 
+                view()
+                    .test_id(&format!("keymap-row-{action_id}"))
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .rounded(move || radius_tier(RadiusTier::Md))
+                    .border_1()
+                    .border_color(move || border_color(BorderRole::Subtle))
+                    .bg(move || surface_color(SurfaceRole::Base))
+                    .child(
                         view()
-                            .test_id(&format!("keymap-row-{action_id}"))
-                            .px_3()
-                            .py_2()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
                             .gap_2()
-                            .rounded(move || radius_tier(RadiusTier::Md))
-                            .border_1()
-                            .border_color(move || border_color(BorderRole::Subtle))
-                            .bg(move || surface_color(SurfaceRole::Base))
                             .child(
                                 view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
                                     .flex_row()
                                     .items_center()
-                                    .justify_between()
                                     .gap_2()
                                     .child(
-                                        view()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                text(move || {
-                                                    if store::locale() == Locale::ZhCn {
-                                                        title_zh_row.clone()
-                                                    } else {
-                                                        title_en_row.clone()
-                                                    }
-                                                })
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Primary)
-                                                }),
-                                            )
-                                            .child(
-                                                text(move || t(scope_key))
-                                                    .text_xs()
-                                                    .text_color(move || {
-                                                        text_color_role(TextRole::Secondary)
-                                                    }),
-                                            ),
+                                        text(move || {
+                                            if store::locale() == Locale::ZhCn {
+                                                title_zh_row.clone()
+                                            } else {
+                                                title_en_row.clone()
+                                            }
+                                        })
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
                                     .child(
-                                        view()
-                                            .flex_shrink_0()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(hotkey_badge(move || {
-                                                store::desktop_keymap_label(&id_badge)
-                                                    .unwrap_or_else(|| t("KeymapUnbound").to_owned())
-                                            }))
-                                            .child(
-                                                view()
-                                                    .test_id(&format!("keymap-rebind-{id_rebind_tid}"))
-                                                    .child(action_sm(
-                                                        ButtonKind::Secondary,
-                                                        move || SharedString::from(t("KeymapRebind")),
-                                                        move || {
-                                                            let current_raw =
-                                                                store::desktop_keymap().read(|reg| {
-                                                                    reg.effective_shortcut(&id_start)
-                                                                        .unwrap_or_default()
-                                                                        .to_owned()
-                                                                });
-                                                            editing_action.set(Some(id_start.clone()));
-                                                            draft.set(current_raw);
-                                                            error_state.set(None);
-                                                            conflict_shortcut.set(None);
-                                                            store::set_keymap_recording(true);
-                                                            input_ref_focus.focus();
-                                                        },
-                                                    )),
-                                            )
-                                            .child(action_sm(
-                                                ButtonKind::Ghost,
-                                                move || SharedString::from(t("KeymapReset")),
-                                                move || {
-                                                    if editing_action
-                                                        .get_untracked()
-                                                        .as_deref()
-                                                        == Some(id_reset.as_str())
-                                                    {
-                                                        cancel_edit();
-                                                    }
-                                                    let _ = store::reset_desktop_shortcut(&id_reset);
-                                                },
-                                            )),
+                                        text(move || t(scope_key)).text_xs().text_color(
+                                            move || text_color_role(TextRole::Secondary),
+                                        ),
                                     ),
                             )
-                            .child(when(
-                                move || {
-                                    editing_action.get().as_deref()
-                                        == Some(id_is_editing.as_str())
-                                },
-                                move || {
-                                    let tz = title_zh_a11y.clone();
-                                    let te = title_en_a11y.clone();
-                                    let apply_submit = apply_rebind;
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            text_field_reactive(
-                                                move || draft.get(),
-                                                move || t("KeymapPlaceholder").to_owned(),
+                            .child(
+                                view()
+                                    .flex_shrink_0()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(hotkey_badge(move || {
+                                        store::desktop_keymap_label(&id_badge)
+                                            .unwrap_or_else(|| t("KeymapUnbound").to_owned())
+                                    }))
+                                    .child(
+                                        view()
+                                            .test_id(&format!("keymap-rebind-{id_rebind_tid}"))
+                                            .child(action_sm(
+                                                ButtonKind::Secondary,
+                                                move || SharedString::from(t("KeymapRebind")),
                                                 move || {
-                                                    let label = if store::locale() == Locale::ZhCn {
-                                                        &tz
-                                                    } else {
-                                                        &te
-                                                    };
-                                                    SharedString::from(format!(
-                                                        "{} {label}",
-                                                        t("KeymapRebind")
-                                                    ))
-                                                },
-                                                move |val| {
-                                                    draft.set(val.to_owned());
+                                                    let current_raw =
+                                                        store::desktop_keymap().read(|reg| {
+                                                            reg.effective_shortcut(&id_start)
+                                                                .unwrap_or_default()
+                                                                .to_owned()
+                                                        });
+                                                    editing_action.set(Some(id_start.clone()));
+                                                    draft.set(current_raw);
                                                     error_state.set(None);
                                                     conflict_shortcut.set(None);
+                                                    store::set_keymap_recording(true);
+                                                    input_ref_focus.focus();
                                                 },
-                                            )
-                                            .element_ref(&rebind_input_ref)
-                                            .test_id(&format!("keymap-input-{id_input_tid}"))
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .font_family(mono_font)
-                                            .on_key_down(move |ev: &KeyEvent| {
-                                                if ev.key == "Escape" {
-                                                    cancel_edit();
-                                                }
-                                            })
-                                            .on_submit(move |_: &str| apply_submit()),
-                                        )
-                                        .child(action_sm(
-                                            ButtonKind::Primary,
-                                            move || SharedString::from(t("KeymapApply")),
-                                            apply_rebind,
-                                        ))
-                                        .child(action_sm(
-                                            ButtonKind::Ghost,
-                                            move || SharedString::from(t("KeymapCancel")),
-                                            cancel_edit,
-                                        ))
-                                },
-                            ))
-                            .child(when(
-                                move || {
-                                    editing_action.get().as_deref()
-                                        == Some(id_is_editing_err.as_str())
-                                        && error_state.get().is_some()
-                                },
-                                move || {
+                                            )),
+                                    )
+                                    .child(action_sm(
+                                        ButtonKind::Ghost,
+                                        move || SharedString::from(t("KeymapReset")),
+                                        move || {
+                                            if editing_action.get_untracked().as_deref()
+                                                == Some(id_reset.as_str())
+                                            {
+                                                cancel_edit();
+                                            }
+                                            let _ = store::reset_desktop_shortcut(&id_reset);
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(when(
+                        move || editing_action.get().as_deref() == Some(id_is_editing.as_str()),
+                        move || {
+                            let tz = title_zh_a11y.clone();
+                            let te = title_en_a11y.clone();
+                            let apply_submit = apply_rebind;
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    text_field_reactive(
+                                        move || draft.get(),
+                                        move || t("KeymapPlaceholder").to_owned(),
+                                        move || {
+                                            let label = if store::locale() == Locale::ZhCn {
+                                                &tz
+                                            } else {
+                                                &te
+                                            };
+                                            SharedString::from(format!(
+                                                "{} {label}",
+                                                t("KeymapRebind")
+                                            ))
+                                        },
+                                        move |val| {
+                                            draft.set(val.to_owned());
+                                            error_state.set(None);
+                                            conflict_shortcut.set(None);
+                                        },
+                                    )
+                                    .element_ref(&rebind_input_ref)
+                                    .test_id(&format!("keymap-input-{id_input_tid}"))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .font_family(mono_font)
+                                    .on_key_down(move |ev: &KeyEvent| {
+                                        if ev.key == "Escape" {
+                                            cancel_edit();
+                                        }
+                                    })
+                                    .on_submit(move |_: &str| apply_submit()),
+                                )
+                                .child(action_sm(
+                                    ButtonKind::Primary,
+                                    move || SharedString::from(t("KeymapApply")),
+                                    apply_rebind,
+                                ))
+                                .child(action_sm(
+                                    ButtonKind::Ghost,
+                                    move || SharedString::from(t("KeymapCancel")),
+                                    cancel_edit,
+                                ))
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            editing_action.get().as_deref() == Some(id_is_editing_err.as_str())
+                                && error_state.get().is_some()
+                        },
+                        move || {
+                            view()
+                                .px_2p5()
+                                .py_1p5()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .rounded(move || radius_tier(RadiusTier::Sm))
+                                .border_1()
+                                .border_color(move || ValueTone::Warn.color().opacity(0.45))
+                                .bg(move || ValueTone::Warn.surface_color())
+                                .child(
                                     view()
-                                        .px_2p5()
-                                        .py_1p5()
+                                        .flex_1()
+                                        .min_w(px(0.0))
                                         .flex_row()
                                         .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .rounded(move || radius_tier(RadiusTier::Sm))
-                                        .border_1()
-                                        .border_color(move || ValueTone::Warn.color().opacity(0.45))
-                                        .bg(move || ValueTone::Warn.surface_color())
-                                        .child(
-                                            view()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(icons::svg_icon(
-                                                    icons::ALERT_TRIANGLE,
-                                                    13.0,
-                                                    move || ValueTone::Warn.foreground_color(),
-                                                ))
-                                                .child(
-                                                    text(move || {
-                                                        let loc = store::locale();
-                                                        match error_state.get() {
-                                                            Some(KeymapErrorState::Conflict {
-                                                                shortcut,
-                                                                existing_zh,
-                                                                existing_en,
-                                                            }) => {
-                                                                let existing = if loc == Locale::ZhCn
-                                                                {
-                                                                    existing_zh
-                                                                } else {
-                                                                    existing_en
-                                                                };
-                                                                i18n::tf(
-                                                                    loc,
-                                                                    "KeymapConflictMsg",
-                                                                    &[
-                                                                        ("shortcut", &shortcut),
-                                                                        ("existing", &existing),
-                                                                    ],
-                                                                )
-                                                            }
-                                                            Some(KeymapErrorState::Invalid(
-                                                                err,
-                                                            )) => i18n::tf(
-                                                                loc,
-                                                                "KeymapInvalidMsg",
-                                                                &[("err", &err)],
-                                                            ),
-                                                            None => String::new(),
-                                                        }
-                                                    })
-                                                    .flex_1()
-                                                    .min_w(px(0.0))
-                                                    .text_xs()
-                                                    .text_color(move || {
-                                                        ValueTone::Warn.foreground_color()
-                                                    }),
-                                                ),
-                                        )
-                                        .child(when(
-                                            move || conflict_shortcut.get().is_some(),
-                                            move || {
-                                                action_sm(
-                                                    ButtonKind::Secondary,
-                                                    move || {
-                                                        SharedString::from(t(
-                                                            "KeymapReplaceConflict",
-                                                        ))
-                                                    },
-                                                    replace_conflict,
-                                                )
-                                            },
+                                        .gap_1p5()
+                                        .child(icons::svg_icon(
+                                            icons::ALERT_TRIANGLE,
+                                            13.0,
+                                            move || ValueTone::Warn.foreground_color(),
                                         ))
-                                },
-                            ))
-                    },
-                )),
-        )
+                                        .child(
+                                            text(move || {
+                                                let loc = store::locale();
+                                                match error_state.get() {
+                                                    Some(KeymapErrorState::Conflict {
+                                                        shortcut,
+                                                        existing_zh,
+                                                        existing_en,
+                                                    }) => {
+                                                        let existing = if loc == Locale::ZhCn {
+                                                            existing_zh
+                                                        } else {
+                                                            existing_en
+                                                        };
+                                                        i18n::tf(
+                                                            loc,
+                                                            "KeymapConflictMsg",
+                                                            &[
+                                                                ("shortcut", &shortcut),
+                                                                ("existing", &existing),
+                                                            ],
+                                                        )
+                                                    }
+                                                    Some(KeymapErrorState::Invalid(err)) => {
+                                                        i18n::tf(
+                                                            loc,
+                                                            "KeymapInvalidMsg",
+                                                            &[("err", &err)],
+                                                        )
+                                                    }
+                                                    None => String::new(),
+                                                }
+                                            })
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .text_xs()
+                                            .text_color(move || ValueTone::Warn.foreground_color()),
+                                        ),
+                                )
+                                .child(when(
+                                    move || conflict_shortcut.get().is_some(),
+                                    move || {
+                                        action_sm(
+                                            ButtonKind::Secondary,
+                                            move || SharedString::from(t("KeymapReplaceConflict")),
+                                            replace_conflict,
+                                        )
+                                    },
+                                ))
+                        },
+                    ))
+            },
+        )))
 }

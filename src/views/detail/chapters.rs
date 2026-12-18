@@ -10,11 +10,10 @@ use nsh_core::prelude::*;
 use crate::db::models::{ChapterItem, ContentType};
 use crate::store;
 use crate::ui::{
-    action_sm, action_sm_disabled, border_color, control_color, effective_duration_for,
-    filter_chip, focus_ring, icons, is_reduced_motion, metrics, page_horizontal_padding,
-    radius_tier, safe_insets, surface_color, t, text_color_role, BorderRole, ButtonKind,
-    ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, OVERLAY_ENTER_MS,
-    OVERLAY_SHIFT_PT,
+    BorderRole, ButtonKind, ControlRole, MotionToken, OVERLAY_ENTER_MS, OVERLAY_SHIFT_PT,
+    RadiusTier, SurfaceRole, TextRole, action_sm, action_sm_disabled, border_color, control_color,
+    effective_duration_for, filter_chip, focus_ring, icons, is_reduced_motion, metrics,
+    page_horizontal_padding, radius_tier, safe_insets, surface_color, t, text_color_role,
 };
 
 use super::ordered_bucket_chapters;
@@ -105,7 +104,11 @@ pub(super) fn chapter_tile(
             if select_mode.get_untracked() {
                 if range_mode.get_untracked() {
                     if let Some(a) = range_anchor.get_untracked() {
-                        let (lo, hi) = if a <= local_i { (a, local_i) } else { (local_i, a) };
+                        let (lo, hi) = if a <= local_i {
+                            (a, local_i)
+                        } else {
+                            (local_i, a)
+                        };
                         selected_ids.update(|set| {
                             for id in visible_ids.iter().skip(lo).take(hi - lo + 1) {
                                 set.insert(id.clone());
@@ -198,8 +201,8 @@ pub(super) fn floating_select_bar(
                 enter_y.timing(0.0, OVERLAY_ENTER_MS, Easing::EaseOut);
                 enter_opacity.timing(1.0, OVERLAY_ENTER_MS, Easing::EaseOut);
             }
-            let ey_r = enter_y.clone();
-            let eo_r = enter_opacity.clone();
+            let ey_r = enter_y;
+            let eo_r = enter_opacity;
             effect(move || {
                 if is_reduced_motion() {
                     ey_r.set(0.0);

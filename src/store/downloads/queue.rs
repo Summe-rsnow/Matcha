@@ -23,7 +23,12 @@ pub fn downloads() -> Vec<DownloadTask> {
 pub fn active_download_count() -> usize {
     global::<DownloadsState>().with(|d| {
         d.0.iter()
-            .filter(|t| matches!(t.status, DownloadStatus::Queued | DownloadStatus::Downloading))
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    DownloadStatus::Queued | DownloadStatus::Downloading
+                )
+            })
             .count()
     })
 }
@@ -105,13 +110,15 @@ pub fn enqueue_download_chapters(
         let g = db_arc.lock();
         for ch in chapters {
             let key = DownloadTask::task_key(ct, &path_word, &ch.id);
-            if let Ok(Some(existing)) = operations::get_download(&g, ct, &path_word, &ch.id) {
-                if matches!(
+            if let Ok(Some(existing)) = operations::get_download(&g, ct, &path_word, &ch.id)
+                && matches!(
                     existing.status,
-                    DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Completed
-                ) {
-                    continue;
-                }
+                    DownloadStatus::Queued
+                        | DownloadStatus::Downloading
+                        | DownloadStatus::Completed
+                )
+            {
+                continue;
             }
             let task = DownloadTask {
                 id: key,
@@ -140,7 +147,11 @@ pub fn enqueue_download_chapters(
     reload_downloads();
     if added > 0 {
         let added_s = added.to_string();
-        notices().notify_ok(i18n::tf(locale(), "NoticeQueuedDownloads", &[("count", &added_s)]));
+        notices().notify_ok(i18n::tf(
+            locale(),
+            "NoticeQueuedDownloads",
+            &[("count", &added_s)],
+        ));
         kick_download_worker();
     } else {
         notices().notify_info(i18n::t(locale(), "NoticeAlreadyDownloaded"));
@@ -159,20 +170,22 @@ pub fn cancel_download(task_id: String) {
     if let Some(ctrl) = DOWNLOAD_CANCEL_FLAGS.lock().get(&task_id) {
         ctrl.signal_stop(STOP_CANCEL);
     }
-    if let Some(mut task) = global::<DownloadsState>()
-        .with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
+    if let Some(mut task) =
+        global::<DownloadsState>().with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
+        && matches!(
+            task.status,
+            DownloadStatus::Queued | DownloadStatus::Downloading
+        )
     {
-        if matches!(task.status, DownloadStatus::Queued | DownloadStatus::Downloading) {
-            task.status = DownloadStatus::Cancelled;
-            task.updated_at = chrono::Utc::now().to_rfc3339();
-            save_download_task(&task);
-        }
+        task.status = DownloadStatus::Cancelled;
+        task.updated_at = chrono::Utc::now().to_rfc3339();
+        save_download_task(&task);
     }
 }
 
 pub fn retry_download(task_id: String) {
-    if let Some(mut task) = global::<DownloadsState>()
-        .with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
+    if let Some(mut task) =
+        global::<DownloadsState>().with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
     {
         task.status = DownloadStatus::Queued;
         task.progress = 0;

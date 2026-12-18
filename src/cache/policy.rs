@@ -141,29 +141,86 @@ mod tests {
         assert_eq!(CacheCategory::ShortDynamic.ttl_ms(), 15 * 60 * 1000);
         assert_eq!(CacheCategory::NoCache.ttl_ms(), 0);
 
-        assert_eq!(CacheCategory::from_method("filter_options"), CacheCategory::Stable);
-        assert_eq!(CacheCategory::from_method("ranks_total"), CacheCategory::Stable);
+        assert_eq!(
+            CacheCategory::from_method("filter_options"),
+            CacheCategory::Stable
+        );
+        assert_eq!(
+            CacheCategory::from_method("ranks_total"),
+            CacheCategory::Stable
+        );
 
-        assert_eq!(CacheCategory::from_method("manga_chapter_pages"), CacheCategory::SemiStable);
-        assert_eq!(CacheCategory::from_method("ranks_month"), CacheCategory::SemiStable);
-        assert_eq!(CacheCategory::from_method("filter_works_popular"), CacheCategory::SemiStable);
-        assert_eq!(CacheCategory::from_method("discover_popular"), CacheCategory::SemiStable);
-        assert_eq!(CacheCategory::from_method("discover_novel_popular"), CacheCategory::SemiStable);
+        assert_eq!(
+            CacheCategory::from_method("manga_chapter_pages"),
+            CacheCategory::SemiStable
+        );
+        assert_eq!(
+            CacheCategory::from_method("ranks_month"),
+            CacheCategory::SemiStable
+        );
+        assert_eq!(
+            CacheCategory::from_method("filter_works_popular"),
+            CacheCategory::SemiStable
+        );
+        assert_eq!(
+            CacheCategory::from_method("discover_popular"),
+            CacheCategory::SemiStable
+        );
+        assert_eq!(
+            CacheCategory::from_method("discover_novel_popular"),
+            CacheCategory::SemiStable
+        );
 
-        assert_eq!(CacheCategory::from_method("work_detail"), CacheCategory::Dynamic);
-        assert_eq!(CacheCategory::from_method("ranks_week"), CacheCategory::Dynamic);
-        assert_eq!(CacheCategory::from_method("chapters_novel"), CacheCategory::Dynamic);
+        assert_eq!(
+            CacheCategory::from_method("work_detail"),
+            CacheCategory::Dynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("ranks_week"),
+            CacheCategory::Dynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("chapters_novel"),
+            CacheCategory::Dynamic
+        );
 
-        assert_eq!(CacheCategory::from_method("discover_banners"), CacheCategory::MediumDynamic);
-        assert_eq!(CacheCategory::from_method("discover_recs"), CacheCategory::MediumDynamic);
-        assert_eq!(CacheCategory::from_method("ranks_day"), CacheCategory::MediumDynamic);
-        assert_eq!(CacheCategory::from_method("search_works"), CacheCategory::MediumDynamic);
+        assert_eq!(
+            CacheCategory::from_method("discover_banners"),
+            CacheCategory::MediumDynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("discover_recs"),
+            CacheCategory::MediumDynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("ranks_day"),
+            CacheCategory::MediumDynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("search_works"),
+            CacheCategory::MediumDynamic
+        );
 
-        assert_eq!(CacheCategory::from_method("chapters_manga"), CacheCategory::ShortDynamic);
-        assert_eq!(CacheCategory::from_method("filter_works_latest"), CacheCategory::ShortDynamic);
-        assert_eq!(CacheCategory::from_method("discover_newest"), CacheCategory::ShortDynamic);
-        assert_eq!(CacheCategory::from_method("discover_novel_latest"), CacheCategory::ShortDynamic);
+        assert_eq!(
+            CacheCategory::from_method("chapters_manga"),
+            CacheCategory::ShortDynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("filter_works_latest"),
+            CacheCategory::ShortDynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("discover_newest"),
+            CacheCategory::ShortDynamic
+        );
+        assert_eq!(
+            CacheCategory::from_method("discover_novel_latest"),
+            CacheCategory::ShortDynamic
+        );
 
-        assert_eq!(CacheCategory::from_method("speed_probe"), CacheCategory::NoCache);
+        assert_eq!(
+            CacheCategory::from_method("speed_probe"),
+            CacheCategory::NoCache
+        );
     }
 }

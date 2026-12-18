@@ -9,17 +9,17 @@ pub use skeletons::*;
 pub use work_card::*;
 
 pub use bento::motion::{
-    effective_duration_for, effective_scale, is_reduced_motion, layout_animation,
-    shared_element_slot, shared_element_transition, trigger_layout_animation, MotionToken,
-    DRAG_RELEASE_MAX_MS,
-    NAVIGATION_MS, NAVIGATION_SHIFT_PT, OVERLAY_ENTER_MS, OVERLAY_EXIT_MS, OVERLAY_SHIFT_PT,
-    PRESS_ICON_SCALE, PRESS_SCALE,
+    DRAG_RELEASE_MAX_MS, MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT, OVERLAY_ENTER_MS,
+    OVERLAY_EXIT_MS, OVERLAY_SHIFT_PT, PRESS_ICON_SCALE, PRESS_SCALE, effective_duration_for,
+    effective_scale, is_reduced_motion, layout_animation, shared_element_slot,
+    shared_element_transition, trigger_layout_animation,
 };
 pub use bento::ui::{
-    accent_color_picker, action, action_busy, action_disabled, action_sheet, action_sm,
-    action_sm_disabled, action_with_icon, border_color, bottom_nav_item, button, card,
-    card_interactive, checkbox, checkbox_labeled, color, concentric_radius, confirm_dialog,
-    control_color, divider, empty_state, empty_state_with_action, external_link,
+    ActionSheetItem, ActionSheetTone, BorderRole, ButtonKind, ControlRole, IconKind, RadiusTier,
+    SurfaceRole, TextRole, ValueTone, accent_color_picker, action, action_busy, action_disabled,
+    action_sheet, action_sm, action_sm_disabled, action_with_icon, border_color, bottom_nav_item,
+    button, card, card_interactive, checkbox, checkbox_labeled, color, concentric_radius,
+    confirm_dialog, control_color, divider, empty_state, empty_state_with_action, external_link,
     external_link_button, filter_chip, focus_ring, hint_tooltip, hotkey_badge, icon_action,
     icon_action_disabled, icon_action_spinning_with_tip, icon_action_with_tip,
     interactive_card_border, meta_row, modal_dialog, mono_font, notice_toast, progress_bar,
@@ -30,8 +30,6 @@ pub use bento::ui::{
     styled_context_menu, styled_menu, styled_menu_item, styled_menu_item_checked,
     styled_menu_separator, styled_popover, surface_color, tag_input, text_color_role, text_field,
     text_field_reactive, textarea, toggle_switch, toggle_switch_labeled, toolbar_separator,
-    ActionSheetItem, ActionSheetTone, BorderRole, ButtonKind, ControlRole, IconKind, RadiusTier,
-    SurfaceRole, TextRole, ValueTone,
 };
 pub use page::{
     async_state_shell, bottom_scroll_clearance, metrics, open_work_summary_sheet,
@@ -63,11 +61,7 @@ pub fn content_type_icon(ct: ContentType) -> &'static str {
     }
 }
 
-fn content_type_badge_icon(
-    ct: ContentType,
-    box_size: f32,
-    icon_size: f32,
-) -> impl IntoElement {
+fn content_type_badge_icon(ct: ContentType, box_size: f32, icon_size: f32) -> impl IntoElement {
     let tip = move || {
         SharedString::from(if ct == ContentType::Novel {
             t("TypeNovel")
@@ -85,9 +79,11 @@ fn content_type_badge_icon(
         .border_1()
         .border_color(move || color("reader-overlay-border"))
         .tooltip(hint_tooltip(tip))
-        .child(icons::svg_icon(content_type_icon(ct), icon_size, move || {
-            color("reader-overlay-foreground")
-        }))
+        .child(icons::svg_icon(
+            content_type_icon(ct),
+            icon_size,
+            move || color("reader-overlay-foreground"),
+        ))
 }
 
 /// Compact icon-only badge for media card covers (with tooltip).
@@ -349,7 +345,9 @@ fn content_type_tab_button(ct: ContentType, label_key: &'static str) -> impl Int
         .flex_row()
         .items_center()
         .gap(px(if is_mobile { 3.0 } else { 4.0 }))
-        .style_when(active, |s| s.bg(move || surface_color(SurfaceRole::Raised)).shadow_xs())
+        .style_when(active, |s| {
+            s.bg(move || surface_color(SurfaceRole::Raised)).shadow_xs()
+        })
         .hover(move |s| {
             s.bg(move || {
                 if active() {
@@ -371,18 +369,14 @@ fn content_type_tab_button(ct: ContentType, label_key: &'static str) -> impl Int
                 text_color_role(TextRole::Secondary)
             }
         }))
-        .child(
-            text(move || t(label_key))
-                .text_xs()
-                .style_with(move |s| {
-                    if active() {
-                        s.font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || text_color_role(TextRole::Primary))
-                    } else {
-                        s.text_color(move || text_color_role(TextRole::Secondary))
-                    }
-                }),
-        )
+        .child(text(move || t(label_key)).text_xs().style_with(move |s| {
+            if active() {
+                s.font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || text_color_role(TextRole::Primary))
+            } else {
+                s.text_color(move || text_color_role(TextRole::Secondary))
+            }
+        }))
 }
 
 /// Mobile-safe small action button (`>=48dp` touch target on mobile, `action_sm` on desktop).
@@ -510,10 +504,7 @@ pub fn mobile_refresh_button(
                 .size(px(20.0))
                 .items_center()
                 .justify_center()
-                .style_when(
-                    move || busy() && !is_reduced_motion(),
-                    |s| s.animate_spin(),
-                )
+                .style_when(move || busy() && !is_reduced_motion(), |s| s.animate_spin())
                 .child(icons::svg_icon(icons::REFRESH, 19.0, move || {
                     if busy() {
                         theme().primary
@@ -551,19 +542,15 @@ pub fn explore_subtab_button(
         .ease_out()
         .duration(move || effective_duration_for(MotionToken::Hover))
         .focus_visible(focus_ring)
-        .child(
-            text(move || t(label_key))
-                .text_sm()
-                .style_with(move |s| {
-                    if active() {
-                        s.font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().primary)
-                    } else {
-                        s.font_weight(FontWeight::NORMAL)
-                            .text_color(move || text_color_role(TextRole::Secondary))
-                    }
-                }),
-        )
+        .child(text(move || t(label_key)).text_sm().style_with(move |s| {
+            if active() {
+                s.font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || theme().primary)
+            } else {
+                s.font_weight(FontWeight::NORMAL)
+                    .text_color(move || text_color_role(TextRole::Secondary))
+            }
+        }))
 }
 
 /// Mobile card press region: tap opens the detail, long press opens the action sheet.

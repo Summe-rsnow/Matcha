@@ -26,6 +26,4 @@ fn main() -> impl std::process::Termination {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-compile_error!(
-    "Run this binary on macOS, Windows or Linux."
-);
+compile_error!("Run this binary on macOS, Windows or Linux.");

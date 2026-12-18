@@ -106,7 +106,11 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
                 notices().notify_ok(i18n::tf(
                     loc,
                     "NoticeExportedChapters",
-                    &[("chapters", &chapters_s), ("files", &files_s), ("dir", &dir_s)],
+                    &[
+                        ("chapters", &chapters_s),
+                        ("files", &files_s),
+                        ("dir", &dir_s),
+                    ],
                 ));
             }
             Ok(Err(e)) => {
@@ -193,7 +197,10 @@ pub fn cancel_downloads_batch(task_ids: Vec<String>) {
         let g = db_arc.lock();
         for mut t in tasks {
             if id_set.contains(&t.id)
-                && matches!(t.status, DownloadStatus::Queued | DownloadStatus::Downloading)
+                && matches!(
+                    t.status,
+                    DownloadStatus::Queued | DownloadStatus::Downloading
+                )
             {
                 t.status = DownloadStatus::Cancelled;
                 t.updated_at = now.clone();

@@ -82,8 +82,12 @@ pub fn set_manga_page_index(idx: usize) {
     let cid = global::<ReaderChapterIdState>().get_untracked().0;
     let title = global::<ReaderWorkTitleState>().get_untracked().0;
     let cover = global::<ReaderWorkCoverState>().get_untracked().0;
-    let ch_name = global::<ReaderChaptersState>()
-        .with_untracked(|c| c.0.iter().find(|x| x.id == cid).map(|x| x.name.clone()).unwrap_or_default());
+    let ch_name = global::<ReaderChaptersState>().with_untracked(|c| {
+        c.0.iter()
+            .find(|x| x.id == cid)
+            .map(|x| x.name.clone())
+            .unwrap_or_default()
+    });
     record_history(ContentType::Manga, &pw, &title, &cover, &cid, &ch_name, idx);
 }
 
@@ -258,8 +262,8 @@ fn prefetch_adjacent_chapter_pages(
     if READER_PREFETCH_PAUSED.load(Ordering::Acquire) || count == 0 || hops_left == 0 {
         return;
     }
-    let Some(chapter_id) = global::<ReaderChaptersState>()
-        .with_untracked(|c| c.0.get(ch_idx).map(|ch| ch.id.clone()))
+    let Some(chapter_id) =
+        global::<ReaderChaptersState>().with_untracked(|c| c.0.get(ch_idx).map(|ch| ch.id.clone()))
     else {
         return;
     };
@@ -325,9 +329,21 @@ pub fn set_novel_char_offset(offset: usize) {
     let vid = global::<ReaderChapterIdState>().get_untracked().0;
     let title = global::<ReaderWorkTitleState>().get_untracked().0;
     let cover = global::<ReaderWorkCoverState>().get_untracked().0;
-    let ch_name = global::<ReaderChaptersState>()
-        .with_untracked(|c| c.0.iter().find(|x| x.id == vid).map(|x| x.name.clone()).unwrap_or_default());
-    record_history(ContentType::Novel, &pw, &title, &cover, &vid, &ch_name, offset);
+    let ch_name = global::<ReaderChaptersState>().with_untracked(|c| {
+        c.0.iter()
+            .find(|x| x.id == vid)
+            .map(|x| x.name.clone())
+            .unwrap_or_default()
+    });
+    record_history(
+        ContentType::Novel,
+        &pw,
+        &title,
+        &cover,
+        &vid,
+        &ch_name,
+        offset,
+    );
 }
 
 static PENDING_MANGA_START_AT_END: AtomicBool = AtomicBool::new(false);
@@ -340,8 +356,14 @@ pub fn open_manga_reader(
     chapter_id: String,
     initial_page: usize,
 ) {
-    let idx = chapters.iter().position(|c| c.id == chapter_id).unwrap_or(0);
-    let ch_name = chapters.get(idx).map(|c| c.name.clone()).unwrap_or_default();
+    let idx = chapters
+        .iter()
+        .position(|c| c.id == chapter_id)
+        .unwrap_or(0);
+    let ch_name = chapters
+        .get(idx)
+        .map(|c| c.name.clone())
+        .unwrap_or_default();
     let cur_route = global::<RouteState>().get_untracked().0;
     let prev_pw = global::<ReaderPathWordState>().get_untracked().0;
     let already_in_reader = matches!(
@@ -368,20 +390,18 @@ pub fn open_manga_reader(
     // without flickering loading=true / pages=[] or ever setting MangaPageIdxState(usize::MAX).
     let preloaded_pages: Option<Vec<String>> = {
         let mut found = None;
-        if let Some(db_arc) = current_db() {
-            if let Ok(Some(dl)) = operations::get_download(
+        if let Some(db_arc) = current_db()
+            && let Ok(Some(dl)) = operations::get_download(
                 &db_arc.lock(),
                 ContentType::Manga,
                 &path_word,
                 &chapter_id,
-            ) {
-                if dl.status == DownloadStatus::Completed
-                    && !dl.local_files.is_empty()
-                    && Path::new(&dl.local_files[0]).exists()
-                {
-                    found = Some(dl.local_files);
-                }
-            }
+            )
+            && dl.status == DownloadStatus::Completed
+            && !dl.local_files.is_empty()
+            && Path::new(&dl.local_files[0]).exists()
+        {
+            found = Some(dl.local_files);
         }
         if found.is_none() {
             let key = (path_word.clone(), chapter_id.clone());
@@ -487,7 +507,8 @@ pub fn manga_prev_chapter() {
     if idx == 0 {
         return;
     }
-    if let Some(ch) = global::<ReaderChaptersState>().with_untracked(|c| c.0.get(idx - 1).cloned()) {
+    if let Some(ch) = global::<ReaderChaptersState>().with_untracked(|c| c.0.get(idx - 1).cloned())
+    {
         switch_manga_chapter(ch.id);
     }
 }
@@ -499,7 +520,8 @@ pub fn manga_prev_chapter_at_end() {
     if idx == 0 {
         return;
     }
-    if let Some(ch) = global::<ReaderChaptersState>().with_untracked(|c| c.0.get(idx - 1).cloned()) {
+    if let Some(ch) = global::<ReaderChaptersState>().with_untracked(|c| c.0.get(idx - 1).cloned())
+    {
         let pw = global::<ReaderPathWordState>().get_untracked().0;
         let title = global::<ReaderWorkTitleState>().get_untracked().0;
         let cover = global::<ReaderWorkCoverState>().get_untracked().0;
@@ -510,7 +532,8 @@ pub fn manga_prev_chapter_at_end() {
 
 pub fn manga_next_chapter() {
     let idx = global::<ReaderChapterIdxState>().get_untracked().0;
-    if let Some(ch) = global::<ReaderChaptersState>().with_untracked(|c| c.0.get(idx + 1).cloned()) {
+    if let Some(ch) = global::<ReaderChaptersState>().with_untracked(|c| c.0.get(idx + 1).cloned())
+    {
         switch_manga_chapter(ch.id);
     }
 }
@@ -534,30 +557,27 @@ fn resolve_loaded_manga_page(requested: usize, page_count: usize) -> usize {
 
 fn load_manga_pages_async(path_word: String, chapter_id: String) {
     // 1. Offline-first: use locally downloaded chapter files if present on disk
-    if let Some(db_arc) = current_db() {
-        if let Ok(Some(dl)) =
+    if let Some(db_arc) = current_db()
+        && let Ok(Some(dl)) =
             operations::get_download(&db_arc.lock(), ContentType::Manga, &path_word, &chapter_id)
-        {
-            if dl.status == DownloadStatus::Completed
-                && !dl.local_files.is_empty()
-                && Path::new(&dl.local_files[0]).exists()
-            {
-                let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
-                    usize::MAX
-                } else {
-                    global::<MangaPageIdxState>().get_untracked().0
-                };
-                let cur_page = resolve_loaded_manga_page(requested, dl.local_files.len());
-                batch(|| {
-                    global::<MangaPageIdxState>().set(MangaPageIdxState(cur_page));
-                    global::<MangaPagesState>().set(MangaPagesState(dl.local_files));
-                    global::<ReaderErrorState>().set(ReaderErrorState(None));
-                    global::<ReaderLoadingState>().set(ReaderLoadingState(false));
-                });
-                prefetch_manga_around(cur_page);
-                return;
-            }
-        }
+        && dl.status == DownloadStatus::Completed
+        && !dl.local_files.is_empty()
+        && Path::new(&dl.local_files[0]).exists()
+    {
+        let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
+            usize::MAX
+        } else {
+            global::<MangaPageIdxState>().get_untracked().0
+        };
+        let cur_page = resolve_loaded_manga_page(requested, dl.local_files.len());
+        batch(|| {
+            global::<MangaPageIdxState>().set(MangaPageIdxState(cur_page));
+            global::<MangaPagesState>().set(MangaPagesState(dl.local_files));
+            global::<ReaderErrorState>().set(ReaderErrorState(None));
+            global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+        });
+        prefetch_manga_around(cur_page);
+        return;
     }
 
     // 2. Memory chapter pages cache (e.g. from cross-chapter prefetch)
@@ -583,12 +603,16 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
     let cfg = global::<SettingsState>().get_untracked().0;
     let cid_check = chapter_id.clone();
     spawn_root(async move {
-        let res = blocking(move || source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id)).await;
+        let res =
+            blocking(move || source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id)).await;
         if let Ok(Ok(ref pages)) = res {
             CHAPTER_PAGES_CACHE.lock().insert(key, pages.clone());
         }
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
-            || !matches!(global::<RouteState>().get_untracked().0, Route::MangaReader { .. })
+            || !matches!(
+                global::<RouteState>().get_untracked().0,
+                Route::MangaReader { .. }
+            )
             || global::<ReaderChapterIdState>().get_untracked().0 != cid_check
         {
             return;
@@ -644,23 +668,15 @@ pub fn open_novel_reader(
 
     let preloaded_blocks: Option<Vec<NovelBlock>> = {
         let mut found = None;
-        if let Some(db_arc) = current_db() {
-            if let Ok(Some(dl)) = operations::get_download(
-                &db_arc.lock(),
-                ContentType::Novel,
-                &path_word,
-                &volume_id,
-            ) {
-                if dl.status == DownloadStatus::Completed {
-                    if let Some(ref blocks_path) = dl.novel_blocks_path {
-                        if let Ok(raw) = std::fs::read_to_string(blocks_path) {
-                            if let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw) {
-                                found = Some(blocks);
-                            }
-                        }
-                    }
-                }
-            }
+        if let Some(db_arc) = current_db()
+            && let Ok(Some(dl)) =
+                operations::get_download(&db_arc.lock(), ContentType::Novel, &path_word, &volume_id)
+            && dl.status == DownloadStatus::Completed
+            && let Some(ref blocks_path) = dl.novel_blocks_path
+            && let Ok(raw) = std::fs::read_to_string(blocks_path)
+            && let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw)
+        {
+            found = Some(blocks);
         }
         if found.is_none() {
             let cfg = global::<SettingsState>().get_untracked().0;
@@ -725,7 +741,15 @@ pub fn open_novel_reader(
             volume_id: volume_id.clone(),
         }));
     });
-    record_history(ContentType::Novel, &path_word, &title, &cover, &volume_id, &vol_name, initial_offset);
+    record_history(
+        ContentType::Novel,
+        &path_word,
+        &title,
+        &cover,
+        &volume_id,
+        &vol_name,
+        initial_offset,
+    );
     load_novel_volume_async(path_word, volume_id);
 }
 
@@ -771,39 +795,38 @@ pub fn novel_next_volume() {
 
 fn load_novel_volume_async(path_word: String, volume_id: String) {
     // Offline-first: load locally downloaded novel blocks if present on disk
-    if let Some(db_arc) = current_db() {
-        if let Ok(Some(dl)) =
+    if let Some(db_arc) = current_db()
+        && let Ok(Some(dl)) =
             operations::get_download(&db_arc.lock(), ContentType::Novel, &path_word, &volume_id)
-        {
-            if dl.status == DownloadStatus::Completed {
-                if let Some(ref blocks_path) = dl.novel_blocks_path {
-                    if let Ok(raw) = std::fs::read_to_string(blocks_path) {
-                        if let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw) {
-                            for b in &blocks {
-                                if let NovelBlock::Illustration { src, .. } = b {
-                                    request_content_image(src);
-                                }
-                            }
-                            batch(|| {
-                                global::<NovelBlocksState>().set(NovelBlocksState(blocks));
-                                global::<ReaderErrorState>().set(ReaderErrorState(None));
-                                global::<ReaderLoadingState>().set(ReaderLoadingState(false));
-                            });
-                            return;
-                        }
-                    }
-                }
+        && dl.status == DownloadStatus::Completed
+        && let Some(ref blocks_path) = dl.novel_blocks_path
+        && let Ok(raw) = std::fs::read_to_string(blocks_path)
+        && let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw)
+    {
+        for b in &blocks {
+            if let NovelBlock::Illustration { src, .. } = b {
+                request_content_image(src);
             }
         }
+        batch(|| {
+            global::<NovelBlocksState>().set(NovelBlocksState(blocks));
+            global::<ReaderErrorState>().set(ReaderErrorState(None));
+            global::<ReaderLoadingState>().set(ReaderLoadingState(false));
+        });
+        return;
     }
 
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let cfg = global::<SettingsState>().get_untracked().0;
     let vid_check = volume_id.clone();
     spawn_root(async move {
-        let res = blocking(move || source::get_novel_volume_content(&cfg, &path_word, &volume_id)).await;
+        let res =
+            blocking(move || source::get_novel_volume_content(&cfg, &path_word, &volume_id)).await;
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
-            || !matches!(global::<RouteState>().get_untracked().0, Route::NovelReader { .. })
+            || !matches!(
+                global::<RouteState>().get_untracked().0,
+                Route::NovelReader { .. }
+            )
             || global::<ReaderChapterIdState>().get_untracked().0 != vid_check
         {
             return;
@@ -832,7 +855,6 @@ fn load_novel_volume_async(path_word: String, volume_id: String) {
         }
     });
 }
-
 
 pub fn save_manga_page_image(page_idx: usize) {
     let pages = global::<MangaPagesState>().get_untracked().0;
@@ -969,12 +991,12 @@ pub fn manga_step_page(delta: i32) {
         return;
     }
     let s = global::<SettingsState>().get_untracked().0;
-    let dir = if s.rtl && global::<ReaderReadingModeState>().get_untracked().0 == ReadingMode::PageFlip
-    {
-        -delta
-    } else {
-        delta
-    };
+    let dir =
+        if s.rtl && global::<ReaderReadingModeState>().get_untracked().0 == ReadingMode::PageFlip {
+            -delta
+        } else {
+            delta
+        };
     let step = if s.layout == PageLayout::Double { 2 } else { 1 };
     let cur = manga_page_index();
     if dir > 0 {
@@ -1078,6 +1100,7 @@ pub fn reader_image_hooks() -> ReaderImageHooks {
             }
             super::images::trim_ui_image_cache_keeping(&keep_urls);
         })),
+        ..Default::default()
     }
 }
 
@@ -1128,4 +1151,3 @@ mod tests {
         assert_eq!(plan.prev_chapter_count, 2);
     }
 }
-

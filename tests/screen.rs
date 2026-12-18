@@ -17,9 +17,7 @@ use nsh_app_matcha::db::{
 use nsh_app_matcha::{
     i18n::Locale,
     shell,
-    store::{
-        self, DetailTransitionFallback, DetailTransitionKind, DiscoverSlot, DiscoverSlots,
-    },
+    store::{self, DetailTransitionFallback, DetailTransitionKind, DiscoverSlot, DiscoverSlots},
 };
 use nsh_base::theme;
 use nsh_core::platform::{Idiom, Os};
@@ -83,9 +81,7 @@ fn make_valid_png(rgb: [u8; 3]) -> Vec<u8> {
     let mut raw = Vec::new();
     for _ in 0..height {
         raw.push(0);
-        for _ in 0..width {
-            raw.extend_from_slice(&rgb);
-        }
+        raw.extend(std::iter::repeat_n(rgb, width as usize).flatten());
     }
 
     let len = raw.len() as u16;
@@ -109,7 +105,11 @@ fn IsolatedMatchaApp() -> impl IntoElement {
         .take()
         .expect("PENDING_DB must be set");
     let mobile = *PENDING_MOBILE.lock().unwrap();
-    let alpha_cover = PENDING_ALPHA_COVER.lock().unwrap().take().unwrap_or_default();
+    let alpha_cover = PENDING_ALPHA_COVER
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap_or_default();
     let reader_chapters = std::mem::take(&mut *PENDING_READER_CHAPTERS.lock().unwrap());
     let alpha_cover_fail = alpha_cover.clone();
     let alpha_cover_clear = alpha_cover.clone();
@@ -145,10 +145,12 @@ fn IsolatedMatchaApp() -> impl IntoElement {
                             "示例作品",
                             Some(SharedString::from("作者名")),
                             || {
-                                vec![ActionSheetItem::new("加入书架", || {
-                                    SHEET_ITEM_TRIGGERED.store(true, Ordering::SeqCst);
-                                })
-                                .with_tone(ActionSheetTone::Primary)]
+                                vec![
+                                    ActionSheetItem::new("加入书架", || {
+                                        SHEET_ITEM_TRIGGERED.store(true, Ordering::SeqCst);
+                                    })
+                                    .with_tone(ActionSheetTone::Primary),
+                                ]
                             },
                         );
                     }),
@@ -196,7 +198,15 @@ fn IsolatedMatchaApp() -> impl IntoElement {
                     .h(px(1.0))
                     .on_press(move || {
                         store::clear_image_failed(&cc);
-                        store::set_grid_viewport_metrics("bookshelf", 0.0, 900.0, 4, 240.0, 12.0, 0.0);
+                        store::set_grid_viewport_metrics(
+                            "bookshelf",
+                            0.0,
+                            900.0,
+                            4,
+                            240.0,
+                            12.0,
+                            0.0,
+                        );
                     }),
             )
             .child(
@@ -289,7 +299,7 @@ fn IsolatedMatchaApp() -> impl IntoElement {
                     .left(px(10.0))
                     .w(px(1.0))
                     .h(px(1.0))
-                    .on_press(|| store::manga_next_chapter()),
+                    .on_press(store::manga_next_chapter),
             )
             .child(
                 view()
@@ -362,7 +372,8 @@ fn mount_matcha(
 
 #[test]
 fn desktop_bookshelf_default_sidebar_and_segmented_settings() {
-    let (_guard, _dir, mut app) = mount_matcha(Os::Windows, Idiom::Desktop, 1120.0, 1080.0, "Matcha");
+    let (_guard, _dir, mut app) =
+        mount_matcha(Os::Windows, Idiom::Desktop, 1120.0, 1080.0, "Matcha");
 
     // Both platforms start on Bookshelf with dedicated Last Read banner and Discover CTA when empty.
     assert!(app.screen().shows("本地书架"));
@@ -413,7 +424,8 @@ fn desktop_bookshelf_default_sidebar_and_segmented_settings() {
     app.press("English").expect("switch to English");
     assert!(app.screen().shows("Sakura"));
     assert!(app.screen().shows("Storage & Cache"));
-    app.press("Network").expect("switch back to Network in English");
+    app.press("Network")
+        .expect("switch back to Network in English");
     assert!(app.screen().shows("Network Toolbox"));
     assert!(app.screen().shows("Test All Nodes"));
 }
@@ -467,7 +479,8 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     assert!(app.screen().shows("外观与通用"));
     assert!(app.screen().shows("一键节点测速"));
 
-    app.press("存储与缓存").expect("press Storage segment on mobile");
+    app.press("存储与缓存")
+        .expect("press Storage segment on mobile");
     assert!(app.screen().shows("缓存管理"));
 
     // Verify top-bar History navigation and real back-stack popping.
@@ -478,7 +491,8 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     assert!(!app.screen().shows("轻小说"));
 
     // Verify mobile bottom Action Sheet opens and dismisses via handle_mobile_back().
-    app.press("id:test-open-sheet").expect("open mobile action sheet");
+    app.press("id:test-open-sheet")
+        .expect("open mobile action sheet");
     assert!(app.screen().shows("示例作品"));
     assert!(app.screen().shows("加入书架"));
 
@@ -488,15 +502,18 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     assert!(app.screen().shows("最近阅读测试漫画"));
 
     // Next back presses pop History -> Settings -> Bookshelf -> false (hand off to Android OS).
-    app.press("id:test-mobile-back").expect("back press History -> Settings");
+    app.press("id:test-mobile-back")
+        .expect("back press History -> Settings");
     assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
     assert!(app.screen().shows("缓存管理"));
 
-    app.press("id:test-mobile-back").expect("back press Settings -> Bookshelf");
+    app.press("id:test-mobile-back")
+        .expect("back press Settings -> Bookshelf");
     assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
     assert!(app.screen().shows("检查追更"));
 
-    app.press("id:test-mobile-back").expect("back press on root Bookshelf");
+    app.press("id:test-mobile-back")
+        .expect("back press on root Bookshelf");
     assert!(
         !LAST_BACK_HANDLED.load(Ordering::SeqCst),
         "Root Bookshelf back press must return false to OS"
@@ -681,7 +698,8 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
 
     // 2. Switching to cached Chapter 20 in Scroll mode resets page indicator to 1 / 4
     app.press("id:test-switch-ch20").expect("switch to ch-20");
-    app.wait_for("1 / 4").expect("page must reset to 1 after chapter switch in scroll mode");
+    app.wait_for("1 / 4")
+        .expect("page must reset to 1 after chapter switch in scroll mode");
     assert!(app.screen().shows("第 20 话"));
 
     // 3. Opening chapter picker on Chapter 20 of 25 renders the virtualized picker focused on Chapter 20
@@ -694,14 +712,17 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     //    while top HUD previous-chapter button lands on page 1 (1 / 6)
     app.press("id:test-switch-ch02").expect("switch to ch-02");
     app.wait_for("1 / 4").expect("ch-02 opens at page 1");
-    app.press("id:test-prev-ch-end").expect("step back to ch-01 at end");
+    app.press("id:test-prev-ch-end")
+        .expect("step back to ch-01 at end");
     app.wait_for("6 / 6")
         .expect("previous chapter transition must land on last page of ch-01");
     assert!(app.screen().shows("第 1 话"));
 
-    app.press("id:test-switch-ch02").expect("switch to ch-02 again");
+    app.press("id:test-switch-ch02")
+        .expect("switch to ch-02 again");
     app.wait_for("1 / 4").expect("ch-02 opens at page 1 again");
-    app.press("id:test-prev-ch-hud").expect("top HUD prev chapter opens at page 1");
+    app.press("id:test-prev-ch-hud")
+        .expect("top HUD prev chapter opens at page 1");
     app.wait_for("1 / 6")
         .expect("top HUD previous-chapter button must land on page 1 of ch-01");
 
@@ -852,7 +873,8 @@ fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export(
     assert!(app.screen().shows("重试此区块"));
 
     // 2. Clicking work card opens Detail instantly with preview hero, chapter skeleton, and reading mode picker
-    app.press("渐进测试漫画 >> nth=0").expect("open Detail preview");
+    app.press("渐进测试漫画 >> nth=0")
+        .expect("open Detail preview");
     assert!(app.screen().id("detail-reading-mode-row").is_ok());
     assert!(app.screen().shows("阅读模式"));
     assert!(app.screen().shows("默认"));
@@ -865,13 +887,20 @@ fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export(
     );
 
     // Select per-manga reading mode = PageFlip
-    app.press("翻页").expect("set per-manga reading mode to PageFlip");
+    app.press("翻页")
+        .expect("set per-manga reading mode to PageFlip");
 
     // Open reader -> verifies automatic PageFlip apply; switching inside reader preserves pref & global default
     app.press("id:test-open-demo-reader")
         .expect("exercise reader mode override");
-    assert_eq!(*MODE_OPEN_CHECK.lock().unwrap(), Some(ReadingMode::PageFlip));
-    assert_eq!(*MODE_AFTER_CHANGE.lock().unwrap(), Some(ReadingMode::Scroll));
+    assert_eq!(
+        *MODE_OPEN_CHECK.lock().unwrap(),
+        Some(ReadingMode::PageFlip)
+    );
+    assert_eq!(
+        *MODE_AFTER_CHANGE.lock().unwrap(),
+        Some(ReadingMode::Scroll)
+    );
     assert_eq!(
         *PREF_AFTER_CHANGE.lock().unwrap(),
         Some(Some(ReadingMode::PageFlip))
@@ -888,7 +917,8 @@ fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export(
     app.press("批量管理").expect("enter batch manage mode");
     assert!(app.screen().shows("保存已选"));
     app.press("完成").expect("exit batch manage mode");
-    app.press("渐进测试漫画").expect("drill into downloaded work");
+    app.press("渐进测试漫画")
+        .expect("drill into downloaded work");
     assert!(app.screen().shows("保存到本地"));
 
     drop(app);
@@ -964,13 +994,22 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
                         chapter_id: cid,
                         chapter_name: format!("第 {i:02} 话"),
                         status,
-                        progress: if status == DownloadStatus::Completed { 10 } else { 0 },
+                        progress: if status == DownloadStatus::Completed {
+                            10
+                        } else {
+                            0
+                        },
                         total: 10,
                         local_dir: dir.path().to_string_lossy().into_owned(),
                         local_files: Vec::new(),
                         novel_blocks_path: None,
-                        total_bytes: if status == DownloadStatus::Completed { 2048 } else { 0 },
-                        error: (status == DownloadStatus::Failed).then(|| "模拟下载失败".to_owned()),
+                        total_bytes: if status == DownloadStatus::Completed {
+                            2048
+                        } else {
+                            0
+                        },
+                        error: (status == DownloadStatus::Failed)
+                            .then(|| "模拟下载失败".to_owned()),
                         created_at: format!("2026-12-09T00:{i:02}:00Z"),
                         updated_at: format!("2026-12-09T00:{i:02}:00Z"),
                     },
@@ -1018,16 +1057,19 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
     assert!(app.screen().shows("测试下载轻小说 B"));
 
     app.press("批量管理").expect("enter Downloads manage mode");
-    app.press("全选").expect("select all visible download groups");
+    app.press("全选")
+        .expect("select all visible download groups");
     assert!(app.screen().shows("3"));
     app.press("取消全选").expect("clear selection");
     app.press("完成").expect("exit manage mode");
 
-    app.press("测试下载漫画 A").expect("open work download detail");
+    app.press("测试下载漫画 A")
+        .expect("open work download detail");
     assert!(app.screen().shows("第 01 话 · 10/10"));
     assert!(app.screen().shows("离线阅读"));
 
-    app.press("失败/已取消").expect("filter detail tasks to Failed");
+    app.press("失败/已取消")
+        .expect("filter detail tasks to Failed");
     assert!(app.screen().shows("第 05 话 · 0/10"));
     assert!(app.screen().shows("模拟下载失败"));
     assert!(!app.screen().shows("第 01 话 · 10/10"));
@@ -1295,8 +1337,8 @@ fn mochi_reader_image_hooks_chapter_cancel_priority_and_background_trim() -> Res
 }
 
 #[test]
-fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
-) -> Result<(), String> {
+fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind()
+-> Result<(), String> {
     let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("matcha-keymap.redb");
@@ -1578,7 +1620,10 @@ fn reader_mount_notification_does_not_invalidate_in_flight_chapter_pages() {
     notify(0);
     let after_mount = store::reader_hook_stats();
     assert_eq!(after_mount.chapter_gate_epoch, before.chapter_gate_epoch);
-    assert_eq!(after_mount.chapter_change_count, before.chapter_change_count);
+    assert_eq!(
+        after_mount.chapter_change_count,
+        before.chapter_change_count
+    );
 
     // A real chapter switch still cancels stale image decodes.
     notify(1);

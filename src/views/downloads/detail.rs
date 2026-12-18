@@ -8,10 +8,10 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, DownloadStatus, DownloadTask};
 use crate::store;
 use crate::ui::{
+    BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
     action_sm, action_sm_disabled, border_color, bottom_scroll_clearance, card_region_button,
     control_color, effective_duration_for, empty_state, page_horizontal_padding, progress_bar,
-    radius_tier, status_badge, surface_color, t, text_color_role, BorderRole, ButtonKind,
-    ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    radius_tier, status_badge, surface_color, t, text_color_role,
 };
 
 use super::grouping::matches_filter;
@@ -28,9 +28,7 @@ fn task_status_meta(status: DownloadStatus) -> (&'static str, ValueTone) {
 }
 
 fn task_actions(task: Memo<Option<DownloadTask>>) -> impl IntoElement {
-    let status = move || {
-        task.with(|opt| opt.as_ref().map_or(DownloadStatus::Queued, |t| t.status))
-    };
+    let status = move || task.with(|opt| opt.as_ref().map_or(DownloadStatus::Queued, |t| t.status));
 
     view()
         .flex_row()
@@ -156,15 +154,15 @@ pub(super) fn render_work_download_detail(
 
     let (pad_l, pad_r) = page_horizontal_padding();
 
-    when(move || tasks.with(Vec::is_empty), move || {
-        view()
-            .px(px(pad))
-            .py_12()
-            .child(empty_state(
+    when(
+        move || tasks.with(Vec::is_empty),
+        move || {
+            view().px(px(pad)).py_12().child(empty_state(
                 move || SharedString::from(t("DownloadsEmpty")),
                 move || SharedString::from(t("DownloadsEmptyDesc")),
             ))
-    })
+        },
+    )
     .otherwise(move || {
         view()
             .w_full()
@@ -243,10 +241,10 @@ pub(super) fn render_work_download_detail(
                                         .child(status_badge(
                                             move || {
                                                 let key = task.with(|opt| {
-                                                    opt.as_ref().map_or(
-                                                        "DownloadStatusQueued",
-                                                        |t| task_status_meta(t.status).0,
-                                                    )
+                                                    opt.as_ref()
+                                                        .map_or("DownloadStatusQueued", |t| {
+                                                            task_status_meta(t.status).0
+                                                        })
                                                 });
                                                 SharedString::from(t(key))
                                             },
@@ -376,11 +374,7 @@ pub(super) fn render_work_download_detail(
                 )
                 .key("downloads-detail-list")
                 .keys(move || {
-                    tasks.with(|list| {
-                        list.iter()
-                            .map(|t| t.id.clone())
-                            .collect::<Vec<String>>()
-                    })
+                    tasks.with(|list| list.iter().map(|t| t.id.clone()).collect::<Vec<String>>())
                 })
                 .row_gap(px(8.0))
                 .estimated_item_size(px(72.0))

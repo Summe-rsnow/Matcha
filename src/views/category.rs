@@ -5,9 +5,9 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action_sm, filter_chip, filter_chips_skeleton, metrics, page_horizontal_padding,
-    paged_work_scroll_container_with_header, screen_toolbar, t, text_color_role, ButtonKind,
-    TextRole,
+    ButtonKind, TextRole, action_sm, filter_chip, filter_chips_skeleton, metrics,
+    page_horizontal_padding, paged_work_scroll_container_with_header, screen_toolbar, t,
+    text_color_role,
 };
 
 const DEFAULT_VISIBLE_THEMES: usize = 16;
@@ -80,7 +80,12 @@ pub fn category_screen() -> impl IntoElement {
             } else {
                 DEFAULT_VISIBLE_THEMES
             };
-            let mut row = view().w_full().flex_row().flex_wrap().items_center().gap_1p5();
+            let mut row = view()
+                .w_full()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1p5();
             for tag in opts.themes.into_iter().take(limit) {
                 let pw = tag.path_word.clone();
                 let active = cur == pw;

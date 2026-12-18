@@ -2,15 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
+use crate::SyncMutex as Mutex;
 use bento::shell::NoticeCenter;
 use bento::ui::ActionSheetItem;
-use bento::{set_bento_locale, BentoLocale};
+use bento::{BentoLocale, set_bento_locale};
 use mochi::ChapterRequestGate;
 use nsh_core::prelude::*;
-use parking_lot::Mutex;
 use redb::Database;
 
 use crate::db::models::{
@@ -474,9 +474,10 @@ pub(super) static LAST_DETAIL_TELEMETRY: LazyLock<Mutex<DetailTransitionTelemetr
     LazyLock::new(|| Mutex::new(DetailTransitionTelemetry::default()));
 pub(super) static VIEWPORT_METRICS: LazyLock<Mutex<HashMap<String, GridViewportMetrics>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-pub(super) static CARD_LAYOUT_Y: LazyLock<
-    Mutex<HashMap<(String, ContentType, String), (f32, f32)>>,
-> = LazyLock::new(|| Mutex::new(HashMap::new()));
+type CardLayoutEntry = (String, ContentType, String);
+
+pub(super) static CARD_LAYOUT_Y: LazyLock<Mutex<HashMap<CardLayoutEntry, (f32, f32)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 pub(super) static SCOPE_VIEWABLE_RANGE: LazyLock<Mutex<HashMap<String, (usize, usize, f32)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 pub(super) static CHAPTER_GATE: LazyLock<ChapterRequestGate> =
@@ -554,7 +555,7 @@ pub(super) fn root_owner() -> Option<Owner> {
 
 pub(super) fn spawn_root<T: 'static>(fut: impl std::future::Future<Output = T> + 'static) {
     if let Some(owner) = root_owner() {
-        let _ = owner.run(|| spawn(fut));
+        std::mem::drop(owner.run(|| spawn(fut)));
     } else {
         log::warn!("spawn_root called before Matcha store root owner initialized");
     }
@@ -562,7 +563,7 @@ pub(super) fn spawn_root<T: 'static>(fut: impl std::future::Future<Output = T> +
 
 pub(super) fn set_timeout_root(delay: std::time::Duration, f: impl FnOnce() + 'static) {
     if let Some(owner) = root_owner() {
-        let _ = owner.run(|| set_timeout(delay, f));
+        std::mem::drop(owner.run(|| set_timeout(delay, f)));
     } else {
         log::warn!("set_timeout_root called before Matcha store root owner initialized");
     }
@@ -613,14 +614,26 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                 let hist = operations::get_history(&database).unwrap_or_default();
                 let mut dls = operations::get_downloads(&database).unwrap_or_default();
                 for t in &mut dls {
-                    if matches!(t.status, DownloadStatus::Downloading | DownloadStatus::Queued) {
+                    if matches!(
+                        t.status,
+                        DownloadStatus::Downloading | DownloadStatus::Queued
+                    ) {
                         t.status = DownloadStatus::Cancelled;
                         t.error = Some("Interrupted".to_owned());
                         let _ = operations::upsert_download(&database, t);
                     }
                 }
-                let manga_modes = operations::get_manga_reading_modes(&database).unwrap_or_default();
-                (loaded_settings, loc, shelf, shelf_covers, hist, dls, manga_modes)
+                let manga_modes =
+                    operations::get_manga_reading_modes(&database).unwrap_or_default();
+                (
+                    loaded_settings,
+                    loc,
+                    shelf,
+                    shelf_covers,
+                    hist,
+                    dls,
+                    manga_modes,
+                )
             };
             let init_cache = match crate::cache::init_global(cache_root.clone()) {
                 Ok(c) => Some(c),

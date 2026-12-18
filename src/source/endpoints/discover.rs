@@ -6,8 +6,7 @@ use crate::db::models::{AppSettings, ContentType, HomeFeed, HomeSection, WorkSum
 
 use super::super::client::{api_get, hot_get};
 use super::super::parser::{cv, parse_paged, s_val};
-use super::{bool_flag, cached_api_fetch, FetchOutcome};
-
+use super::{FetchOutcome, bool_flag, cached_api_fetch};
 
 pub fn get_discover_banners_cached(
     settings: &AppSettings,
@@ -232,7 +231,10 @@ pub fn get_home_cached(
 ) -> Result<FetchOutcome<HomeFeed>, String> {
     cached_api_fetch(
         "home",
-        &[("ct", ct.key_prefix()), ("t2s", bool_flag(settings.convert_t2s))],
+        &[
+            ("ct", ct.key_prefix()),
+            ("t2s", bool_flag(settings.convert_t2s)),
+        ],
         force_refresh,
         || fetch_home_network(settings, ct),
     )

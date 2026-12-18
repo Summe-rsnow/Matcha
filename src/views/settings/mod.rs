@@ -10,8 +10,8 @@ use nsh_core::prelude::*;
 
 use crate::store::{self, SettingsSection};
 use crate::ui::{
-    bottom_scroll_clearance, metrics, page_horizontal_padding, segmented_text_group,
-    segmented_text_item, t, text_color_role, TextRole,
+    TextRole, bottom_scroll_clearance, metrics, page_horizontal_padding, segmented_text_group,
+    segmented_text_item, t, text_color_role,
 };
 
 pub fn settings_screen() -> impl IntoElement {
@@ -113,11 +113,9 @@ pub fn settings_screen() -> impl IntoElement {
                         .pl(px(pad_l))
                         .pr(px(pad_r))
                         .pb(move || px(bottom_scroll_clearance()))
-                        .child(
-                            view()
-                                .w_full()
-                                .max_w(px(m.form_max_width))
-                                .child(dynamic(move || match store::settings_section() {
+                        .child(view().w_full().max_w(px(m.form_max_width)).child(dynamic(
+                            move || {
+                                match store::settings_section() {
                                     SettingsSection::Network => network::network_section(
                                         api_host,
                                         web_host,
@@ -138,8 +136,9 @@ pub fn settings_screen() -> impl IntoElement {
                                     SettingsSection::Appearance => {
                                         appearance::appearance_section().into_element()
                                     }
-                                })),
-                        ),
+                                }
+                            },
+                        ))),
                 ),
         )
 }

@@ -18,5 +18,9 @@
       "style": "hidden",
       "height": 48
     }
+  },
+  "android": {
+    "minSdk": 33,
+    "extractNativeLibs": false
   }
 }

@@ -1,13 +1,13 @@
-﻿//! Settings — Appearance, Language, Accent Color, Reader Status Bar & Desktop Keymap subsection.
+//! Settings — Appearance, Language, Accent Color, Reader Status Bar & Desktop Keymap subsection.
 
-use bento::shell::{is_mobile_platform, ThemeMode};
+use bento::shell::{ThemeMode, is_mobile_platform};
 use nsh_core::prelude::*;
 
 use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
-    accent_color_picker, card, icons, section_title_with_icon, segmented_text_group,
-    segmented_text_item, setting_row, t, text_color_role, toggle_switch, TextRole,
+    TextRole, accent_color_picker, card, icons, section_title_with_icon, segmented_text_group,
+    segmented_text_item, setting_row, t, text_color_role, toggle_switch,
 };
 
 use super::keymap::desktop_keymap_card;

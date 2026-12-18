@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 
 use bento::shell::ThemeMode;
-use bento::updater::{trigger_update_check, UpdateStatus};
-use bento::{set_bento_locale, AppMeta, BentoLocale};
+use bento::updater::{UpdateStatus, trigger_update_check};
+use bento::{AppMeta, BentoLocale, set_bento_locale};
 use nsh_core::prelude::*;
 
 use crate::db::models::{
@@ -200,15 +200,12 @@ pub fn set_content_type(ct: ContentType) {
                 load_ranks(false);
             }
         }
-        Route::Search => {
-            if !cur_query.trim().is_empty() && !has_search {
-                run_search(cur_query, false);
-            }
+        Route::Search if !cur_query.trim().is_empty() && !has_search => {
+            run_search(cur_query, false);
         }
         _ => {}
     }
 }
-
 
 // ── Reader & Network Settings Setters ────────────────────────────────────────
 
@@ -373,8 +370,6 @@ pub fn set_novel_paragraph_spacing(gap: u32) {
 pub fn set_novel_convert_sc(v: bool) {
     update_settings(|s| s.novel_convert_sc = v);
 }
-
-/// Saves the manga page at `page_idx` to disk (Desktop: SaveDialog; Mobile: Pictures/Matcha or download dir).
 
 // ── Cache Management ─────────────────────────────────────────────────────────
 
@@ -569,7 +564,9 @@ pub fn run_speed_test() {
             // Auto-select the fastest healthy API host so ordinary users never need manual config
             let best_api = list
                 .iter()
-                .filter(|r| r.latency_ms.is_some() && source::PRESET_API_HOSTS.contains(&r.host.as_str()))
+                .filter(|r| {
+                    r.latency_ms.is_some() && source::PRESET_API_HOSTS.contains(&r.host.as_str())
+                })
                 .min_by_key(|r| r.latency_ms.unwrap_or(u64::MAX))
                 .or_else(|| {
                     list.iter()

@@ -25,21 +25,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use parking_lot::Mutex;
+use crate::SyncMutex as Mutex;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::paths;
 use policy::{
-    method_fp, CacheCategory, API_LIMIT_DEFAULT, API_LIMIT_MAX, API_LIMIT_MIN,
-    CONTENT_MB_DEFAULT, CONTENT_MB_MAX, CONTENT_MB_MIN, COVER_MB_DEFAULT, COVER_MB_MAX,
-    COVER_MB_MIN,
+    API_LIMIT_DEFAULT, API_LIMIT_MAX, API_LIMIT_MIN, CONTENT_MB_DEFAULT, CONTENT_MB_MAX,
+    CONTENT_MB_MIN, COVER_MB_DEFAULT, COVER_MB_MAX, COVER_MB_MIN, CacheCategory, method_fp,
 };
 
 pub(super) const API_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("api_cache");
-pub(super) const COVER_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("cover_cache");
-pub(super) const CONTENT_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("content_cache");
-pub(super) const CACHE_CONFIG_TABLE: TableDefinition<&str, &str> = TableDefinition::new("cache_config");
+pub(super) const COVER_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("cover_cache");
+pub(super) const CONTENT_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("content_cache");
+pub(super) const CACHE_CONFIG_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("cache_config");
 
 const CFG_API_LIMIT: &str = "api_limit";
 const CFG_COVER_MB_LIMIT: &str = "cover_mb_limit";
@@ -63,10 +65,10 @@ static GLOBAL_CACHE: LazyLock<Mutex<Option<Arc<MatchaCache>>>> = LazyLock::new(|
 /// Initializes (or reuses if already open at the same root) the process-wide cache instance.
 pub fn init_global(cache_root: PathBuf) -> Result<Arc<MatchaCache>, String> {
     let mut guard = GLOBAL_CACHE.lock();
-    if let Some(existing) = guard.as_ref() {
-        if existing.cache_root() == cache_root {
-            return Ok(Arc::clone(existing));
-        }
+    if let Some(existing) = guard.as_ref()
+        && existing.cache_root() == cache_root
+    {
+        return Ok(Arc::clone(existing));
     }
     let instance = Arc::new(MatchaCache::open(cache_root)?);
     *guard = Some(Arc::clone(&instance));
@@ -153,7 +155,6 @@ pub struct MaintenanceReport {
     pub removed_dead_entries: usize,
 }
 
-
 use codec::{
     decode_api_record, decode_header, encode_api_record, read_config_u64, saturating_sub_atomic,
     scan_dir_totals, scan_table_totals,
@@ -212,8 +213,13 @@ impl MatchaCache {
         let (cover_count, cover_bytes) = scan_table_totals(&db, COVER_CACHE_TABLE);
         let (content_count, content_bytes) = scan_table_totals(&db, CONTENT_CACHE_TABLE);
 
-        let api_limit =
-            read_config_u64(&db, CFG_API_LIMIT, API_LIMIT_DEFAULT, API_LIMIT_MIN, API_LIMIT_MAX);
+        let api_limit = read_config_u64(
+            &db,
+            CFG_API_LIMIT,
+            API_LIMIT_DEFAULT,
+            API_LIMIT_MIN,
+            API_LIMIT_MAX,
+        );
         let cover_limit_mb = read_config_u64(
             &db,
             CFG_COVER_MB_LIMIT,
@@ -280,7 +286,8 @@ impl MatchaCache {
 
         self.api_limit.store(api_limit, Ordering::Relaxed);
         self.cover_limit_mb.store(cover_limit_mb, Ordering::Relaxed);
-        self.content_limit_mb.store(content_limit_mb, Ordering::Relaxed);
+        self.content_limit_mb
+            .store(content_limit_mb, Ordering::Relaxed);
 
         if let Ok(tx) = self.db.begin_write() {
             if let Ok(mut table) = tx.open_table(CACHE_CONFIG_TABLE) {
@@ -330,13 +337,21 @@ impl MatchaCache {
         };
         let payload_vec = payload.to_vec();
         let is_fresh = now <= meta.expires_ms;
-        let should_touch = is_fresh && now.saturating_sub(hdr.last_access) >= MIN_ACCESS_INTERVAL_MS;
+        let should_touch =
+            is_fresh && now.saturating_sub(hdr.last_access) >= MIN_ACCESS_INTERVAL_MS;
         drop(guard);
         drop(table);
         drop(tx);
 
         if should_touch {
-            self.touch_record(API_CACHE_TABLE, key, epoch_before, &self.api_epoch, hdr.last_access, now);
+            self.touch_record(
+                API_CACHE_TABLE,
+                key,
+                epoch_before,
+                &self.api_epoch,
+                hdr.last_access,
+                now,
+            );
         }
 
         if is_fresh {
@@ -358,10 +373,10 @@ impl MatchaCache {
 
         if let Ok(tx) = self.db.begin_write() {
             let mut old_size = None;
-            if let Ok(mut table) = tx.open_table(API_CACHE_TABLE) {
-                if let Ok(Some(prev)) = table.insert(key, record.as_slice()) {
-                    old_size = decode_header(prev.value()).map(|h| h.size_bytes);
-                }
+            if let Ok(mut table) = tx.open_table(API_CACHE_TABLE)
+                && let Ok(Some(prev)) = table.insert(key, record.as_slice())
+            {
+                old_size = decode_header(prev.value()).map(|h| h.size_bytes);
             }
             if tx.commit().is_ok() {
                 let new_size = payload.len() as u64;
@@ -390,16 +405,15 @@ impl MatchaCache {
         }
         let fps: HashSet<u32> = methods.iter().map(|m| method_fp(m)).collect();
         let mut to_remove: Vec<String> = Vec::new();
-        if let Ok(tx) = self.db.begin_read() {
-            if let Ok(table) = tx.open_table(API_CACHE_TABLE) {
-                if let Ok(iter) = table.iter() {
-                    for item in iter.flatten() {
-                        if let Some(hdr) = decode_header(item.1.value()) {
-                            if fps.contains(&hdr.method_fp) {
-                                to_remove.push(item.0.value().to_owned());
-                            }
-                        }
-                    }
+        if let Ok(tx) = self.db.begin_read()
+            && let Ok(table) = tx.open_table(API_CACHE_TABLE)
+            && let Ok(iter) = table.iter()
+        {
+            for item in iter.flatten() {
+                if let Some(hdr) = decode_header(item.1.value())
+                    && fps.contains(&hdr.method_fp)
+                {
+                    to_remove.push(item.0.value().to_owned());
                 }
             }
         }
@@ -446,16 +460,15 @@ impl MatchaCache {
             return;
         }
         let mut entries: Vec<(u64, String)> = Vec::new();
-        if let Ok(tx) = self.db.begin_read() {
-            if let Ok(table) = tx.open_table(API_CACHE_TABLE) {
-                if let Ok(iter) = table.iter() {
-                    for item in iter.flatten() {
-                        let ts = decode_header(item.1.value())
-                            .map(|h| h.last_access)
-                            .unwrap_or(0);
-                        entries.push((ts, item.0.value().to_owned()));
-                    }
-                }
+        if let Ok(tx) = self.db.begin_read()
+            && let Ok(table) = tx.open_table(API_CACHE_TABLE)
+            && let Ok(iter) = table.iter()
+        {
+            for item in iter.flatten() {
+                let ts = decode_header(item.1.value())
+                    .map(|h| h.last_access)
+                    .unwrap_or(0);
+                entries.push((ts, item.0.value().to_owned()));
             }
         }
         if (entries.len() as u64) <= limit {

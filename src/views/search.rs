@@ -4,7 +4,7 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    metrics, paged_work_scroll_container, screen_toolbar, t, text_color_role, TextRole,
+    TextRole, metrics, paged_work_scroll_container, screen_toolbar, t, text_color_role,
 };
 
 pub fn search_screen() -> impl IntoElement {
@@ -60,14 +60,14 @@ pub fn search_screen() -> impl IntoElement {
     }
 
     page.child(paged_work_scroll_container(
-            "search",
-            store::search_works,
-            store::search_loading,
-            store::search_error,
-            || store::run_search(untracked(store::search_query), false),
-            Some("SearchEmpty"),
-            false,
-            card_w,
-            || store::run_search(untracked(store::search_query), true),
-        ))
+        "search",
+        store::search_works,
+        store::search_loading,
+        store::search_error,
+        || store::run_search(untracked(store::search_query), false),
+        Some("SearchEmpty"),
+        false,
+        card_w,
+        || store::run_search(untracked(store::search_query), true),
+    ))
 }

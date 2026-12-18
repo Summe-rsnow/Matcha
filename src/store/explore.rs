@@ -1,7 +1,7 @@
 //! Discover, Category, Rank, and Search state & fetching.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nsh_core::prelude::*;
 
@@ -35,7 +35,10 @@ pub fn discover_error() -> Option<String> {
 pub fn seed_discover_slots(slots: DiscoverSlots) {
     let ct = global::<ContentTypeState>().get_untracked().0;
     let loading = slots.is_loading_for(ct);
-    CONTENT_CACHE.lock().discover_slots.insert(ct, slots.clone());
+    CONTENT_CACHE
+        .lock()
+        .discover_slots
+        .insert(ct, slots.clone());
     batch(|| {
         global::<DiscoverSlotsState>().set(DiscoverSlotsState(slots));
         global::<DiscoverLoadingState>().set(DiscoverLoadingState(loading));
@@ -430,7 +433,8 @@ pub fn load_ranks(append: bool) {
         global::<RankLoadingState>().set(RankLoadingState(true));
     });
     spawn_root(async move {
-        let res = blocking(move || source::get_ranks_cached(&cfg, ct, d, a, offset, 24, false)).await;
+        let res =
+            blocking(move || source::get_ranks_cached(&cfg, ct, d, a, offset, 24, false)).await;
         if global::<ContentTypeState>().get_untracked().0 != ct
             || RANK_REQ_SEQ.load(Ordering::Relaxed) != seq
         {
@@ -527,10 +531,9 @@ pub fn run_search(keyword: String, append: bool) {
     });
     spawn_root(async move {
         let kw_bg = keyword.clone();
-        let res = blocking(move || {
-            source::search_works_cached(&cfg, ct, &kw_bg, offset, 24, false)
-        })
-        .await;
+        let res =
+            blocking(move || source::search_works_cached(&cfg, ct, &kw_bg, offset, 24, false))
+                .await;
         if global::<ContentTypeState>().get_untracked().0 != ct
             || SEARCH_REQ_SEQ.load(Ordering::Relaxed) != seq
         {
@@ -587,4 +590,3 @@ pub fn run_search(keyword: String, append: bool) {
         }
     });
 }
-

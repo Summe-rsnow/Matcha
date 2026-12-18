@@ -7,18 +7,18 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::Ordering;
 use std::sync::LazyLock;
+use std::sync::atomic::Ordering;
 
+use crate::SyncMutex as Mutex;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use parking_lot::Mutex;
 
 use crate::image_loader;
 
 use super::state::{
-    root_owner, spawn_root, FailedImagesVersionState, SettingsState, CHAPTER_GATE, FAILED_IMAGES,
-    HOOK_STALE_CANCELS, READER_PREFETCH_PAUSED,
+    CHAPTER_GATE, FAILED_IMAGES, FailedImagesVersionState, HOOK_STALE_CANCELS,
+    READER_PREFETCH_PAUSED, SettingsState, root_owner, spawn_root,
 };
 
 const MAX_UI_IMAGE_CACHE_ENTRIES: usize = 240;
@@ -337,10 +337,12 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind, is_vis
     }
     let u = url.to_owned();
     let cfg = global::<SettingsState>().get_untracked().0;
-    let gate_epoch = (kind == image_loader::CacheImageKind::Content).then(|| CHAPTER_GATE.current());
+    let gate_epoch =
+        (kind == image_loader::CacheImageKind::Content).then(|| CHAPTER_GATE.current());
     spawn_root(async move {
         let u_bg = u.clone();
-        let res = blocking(move || image_loader::fetch_image_src_with_kind(&cfg, &u_bg, kind)).await;
+        let res =
+            blocking(move || image_loader::fetch_image_src_with_kind(&cfg, &u_bg, kind)).await;
         IN_FLIGHT_IMAGES.lock().remove(&u);
         if let Some(epoch) = gate_epoch
             && !CHAPTER_GATE.is_current(epoch)

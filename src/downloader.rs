@@ -42,10 +42,11 @@ impl Drop for ImageSlotGuard {
 fn find_existing_page_file(dir: &Path, page_num: usize) -> Option<String> {
     for ext in ["jpg", "png", "webp", "gif"] {
         let candidate = dir.join(format!("{page_num:03}.{ext}"));
-        if let Ok(meta) = std::fs::metadata(&candidate) {
-            if meta.is_file() && meta.len() > 128 {
-                return Some(candidate.to_string_lossy().into_owned());
-            }
+        if let Ok(meta) = std::fs::metadata(&candidate)
+            && meta.is_file()
+            && meta.len() > 128
+        {
+            return Some(candidate.to_string_lossy().into_owned());
         }
     }
     None
@@ -105,7 +106,8 @@ pub fn ensure_work_cover(settings: &AppSettings, work_dir: &Path, cover_url: &st
     if has_cover {
         return;
     }
-    if let Ok(bytes) = image_loader::fetch_cached_bytes(settings, cover_url, CacheImageKind::Cover) {
+    if let Ok(bytes) = image_loader::fetch_cached_bytes(settings, cover_url, CacheImageKind::Cover)
+    {
         let ext = ext_from_bytes(&bytes);
         let _ = std::fs::write(work_dir.join(format!("cover.{ext}")), &bytes);
     }
@@ -174,10 +176,10 @@ pub fn download_single_manga_page_resilient(
             }
         }
         drop(_slot);
-        if let Some(&delay_ms) = PAGE_RETRY_DELAYS_MS.get(attempt) {
-            if sleep_with_cancel(cancel, delay_ms) {
-                return Err("Cancelled".to_owned());
-            }
+        if let Some(&delay_ms) = PAGE_RETRY_DELAYS_MS.get(attempt)
+            && sleep_with_cancel(cancel, delay_ms)
+        {
+            return Err("Cancelled".to_owned());
         }
     }
     Err(last_err)
@@ -223,7 +225,10 @@ pub fn download_manga_page_batch(
             .collect();
         handles
             .into_iter()
-            .map(|h| h.join().unwrap_or_else(|_| Err("Worker thread panicked".to_owned())))
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("Worker thread panicked".to_owned()))
+            })
             .collect()
     });
 
@@ -401,13 +406,12 @@ pub fn download_novel_volume(
                 let mut saved_src = src.clone();
                 if let Ok(bytes) =
                     image_loader::fetch_cached_bytes(settings, &src, CacheImageKind::Content)
+                    && std::fs::create_dir_all(&assets_dir).is_ok()
                 {
-                    if std::fs::create_dir_all(&assets_dir).is_ok() {
-                        let ext = ext_from_bytes(&bytes);
-                        let img_path = assets_dir.join(format!("{illus_idx:03}.{ext}"));
-                        if std::fs::write(&img_path, &bytes).is_ok() {
-                            saved_src = img_path.to_string_lossy().into_owned();
-                        }
+                    let ext = ext_from_bytes(&bytes);
+                    let img_path = assets_dir.join(format!("{illus_idx:03}.{ext}"));
+                    if std::fs::write(&img_path, &bytes).is_ok() {
+                        saved_src = img_path.to_string_lossy().into_owned();
                     }
                 }
                 local_blocks.push(NovelBlock::Illustration {
@@ -420,8 +424,7 @@ pub fn download_novel_volume(
     }
 
     let txt_path = work_dir.join(format!("{vol_safe}.txt"));
-    std::fs::write(&txt_path, &txt_out)
-        .map_err(|e| format!("Failed to write novel txt: {e}"))?;
+    std::fs::write(&txt_path, &txt_out).map_err(|e| format!("Failed to write novel txt: {e}"))?;
 
     let blocks_json_path = work_dir.join(format!(".matcha_blocks_{vol_safe}.json"));
     let blocks_json = serde_json::to_string(&local_blocks)
@@ -479,8 +482,7 @@ fn copy_dir_files(src_dir: &Path, dest_dir: &Path) -> Result<usize, String> {
             continue;
         }
         let dest = dest_dir.join(&fname);
-        std::fs::copy(&p, &dest)
-            .map_err(|e| format!("Failed to copy {}: {e}", p.display()))?;
+        std::fs::copy(&p, &dest).map_err(|e| format!("Failed to copy {}: {e}", p.display()))?;
         copied += 1;
     }
     Ok(copied)
@@ -516,9 +518,8 @@ pub fn export_tasks_to_dir(
                     exported_files += copy_work_cover_if_present(src_work_dir, &work_dest);
                 }
                 let chapter_dest = work_dest.join(sanitize_filename_segment(&task.chapter_name));
-                std::fs::create_dir_all(&chapter_dest).map_err(|e| {
-                    format!("无法创建章节导出目录 {}: {e}", chapter_dest.display())
-                })?;
+                std::fs::create_dir_all(&chapter_dest)
+                    .map_err(|e| format!("无法创建章节导出目录 {}: {e}", chapter_dest.display()))?;
 
                 let mut ch_files = 0usize;
                 for src_str in &task.local_files {
@@ -609,12 +610,12 @@ pub fn delete_task_files(task: &DownloadTask) {
                 if p.exists() {
                     let _ = std::fs::remove_file(p);
                 }
-                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                    if let Some(parent) = p.parent() {
-                        let assets = parent.join(format!("{stem}_assets"));
-                        if assets.exists() {
-                            let _ = std::fs::remove_dir_all(assets);
-                        }
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                    && let Some(parent) = p.parent()
+                {
+                    let assets = parent.join(format!("{stem}_assets"));
+                    if assets.exists() {
+                        let _ = std::fs::remove_dir_all(assets);
                     }
                 }
             }
@@ -634,7 +635,10 @@ mod tests {
 
     #[test]
     fn sanitize_strips_illegal_path_chars() {
-        assert_eq!(sanitize_filename_segment("第1话: 测试/标题?*"), "第1话_ 测试_标题__");
+        assert_eq!(
+            sanitize_filename_segment("第1话: 测试/标题?*"),
+            "第1话_ 测试_标题__"
+        );
         assert_eq!(sanitize_filename_segment("   ...   "), "untitled");
         assert_eq!(sanitize_filename_segment("CON"), "_CON");
     }
@@ -717,7 +721,17 @@ mod tests {
         assert!(dest_tmp.path().join("测试漫画/第1话/002.webp").is_file());
         assert!(dest_tmp.path().join("测试轻小说/cover.png").is_file());
         assert!(dest_tmp.path().join("测试轻小说/第一卷.txt").is_file());
-        assert!(dest_tmp.path().join("测试轻小说/第一卷_assets/001.jpg").is_file());
-        assert!(!dest_tmp.path().join("测试轻小说/.matcha_blocks_第一卷.json").exists());
+        assert!(
+            dest_tmp
+                .path()
+                .join("测试轻小说/第一卷_assets/001.jpg")
+                .is_file()
+        );
+        assert!(
+            !dest_tmp
+                .path()
+                .join("测试轻小说/.matcha_blocks_第一卷.json")
+                .exists()
+        );
     }
 }

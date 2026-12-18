@@ -10,7 +10,7 @@ mod mobile;
 mod workspace;
 
 use bento::shell::{
-    confirm_close_dialog, is_mobile_platform, mobile_aware_notice_overlay, ViewportClass,
+    ViewportClass, confirm_close_dialog, is_mobile_platform, mobile_aware_notice_overlay,
 };
 use bento::updater::about_dialog_with_tagline;
 use nsh_core::element::desktop::current_window;
@@ -18,9 +18,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
-use crate::ui::{
-    action_sheet, color, surface_color, t, text_color_role, SurfaceRole, TextRole,
-};
+use crate::ui::{SurfaceRole, TextRole, action_sheet, color, surface_color, t, text_color_role};
 use crate::views;
 
 pub fn screen() -> impl IntoElement {
@@ -32,9 +30,7 @@ pub fn screen() -> impl IntoElement {
     let close_confirm_open = signal(false);
 
     let any_modal_open = move || {
-        close_confirm_open.get()
-            || store::about_open()
-            || store::active_action_sheet().is_some()
+        close_confirm_open.get() || store::about_open() || store::active_action_sheet().is_some()
     };
 
     store::notices().install_auto_dismiss();
@@ -119,8 +115,10 @@ pub fn screen() -> impl IntoElement {
                     }
                 })
                 .child(
-                    when(compact_nav, move || mobile::compact_shell(mobile_search_open))
-                        .otherwise(move || desktop::expanded_shell(is_mobile, mobile_search_open)),
+                    when(compact_nav, move || {
+                        mobile::compact_shell(mobile_search_open)
+                    })
+                    .otherwise(move || desktop::expanded_shell(is_mobile, mobile_search_open)),
                 ),
         )
         // Full-bleed immersive reader overlay
@@ -139,13 +137,11 @@ pub fn screen() -> impl IntoElement {
                     }
                 })
                 .child(
-                    nsh_base::nav_page()
-                        .hidden()
-                        .status_bar(
-                            StatusBarSetting::default()
-                                .hidden(true)
-                                .foreground(StatusBarStyle::Light),
-                        ),
+                    nsh_base::nav_page().hidden().status_bar(
+                        StatusBarSetting::default()
+                            .hidden(true)
+                            .foreground(StatusBarStyle::Light),
+                    ),
                 )
                 .child(
                     when(is_novel, move || views::novel_reader_screen(wn.clone()))
@@ -165,10 +161,9 @@ pub fn screen() -> impl IntoElement {
             }
         }))
         // Floating notices overlay (defaults to top-anchored via Bento NoticePosition::Top)
-        .child(mobile_aware_notice_overlay(
-            &store::notices(),
-            move || !any_modal_open() && !is_reader(),
-        ))
+        .child(mobile_aware_notice_overlay(&store::notices(), move || {
+            !any_modal_open() && !is_reader()
+        }))
         // About & updater dialog
         .child(when(store::about_open, || {
             about_dialog_with_tagline(

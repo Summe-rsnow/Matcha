@@ -1,7 +1,7 @@
 //! Concurrent download worker loop, manga/novel task execution, and OS notifications.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use nsh_core::prelude::*;
 
@@ -103,7 +103,12 @@ pub(in crate::store) fn kick_download_worker() {
         task.error = None;
         task.updated_at = chrono::Utc::now().to_rfc3339();
         save_download_task(&task);
-        notify_download_progress(&task.work_title, &task.chapter_name, task.progress, task.total);
+        notify_download_progress(
+            &task.work_title,
+            &task.chapter_name,
+            task.progress,
+            task.total,
+        );
 
         spawn_root(async move {
             let cfg = global::<SettingsState>().get_untracked().0;
@@ -188,11 +193,10 @@ async fn run_manga_download_task(
     let title = task.work_title.clone();
     let cover = task.work_cover.clone();
     let ch_name = task.chapter_name.clone();
-    let chapter_dir = blocking(move || {
-        downloader::prepare_manga_chapter_dir(&cfg_dir, &title, &cover, &ch_name)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let chapter_dir =
+        blocking(move || downloader::prepare_manga_chapter_dir(&cfg_dir, &title, &cover, &ch_name))
+            .await
+            .map_err(|e| e.to_string())??;
 
     // Fetch chapter page list with up to 3 retries for mobile network hiccups
     let mut page_urls_res = Err("Not started".to_owned());
@@ -255,7 +259,12 @@ async fn run_manga_download_task(
         if !ctrl.is_deleted() {
             save_download_task(task);
         }
-        notify_download_progress(&task.work_title, &task.chapter_name, task.progress, task.total);
+        notify_download_progress(
+            &task.work_title,
+            &task.chapter_name,
+            task.progress,
+            task.total,
+        );
     }
 
     task.local_files = local_files;
@@ -307,7 +316,9 @@ async fn run_novel_download_task(
                 let vname = task.chapter_name.clone();
                 let url_i = src.clone();
                 let saved = blocking(move || {
-                    downloader::download_novel_illustration(&cfg_i, &dir_i, &vname, illus_idx, &url_i)
+                    downloader::download_novel_illustration(
+                        &cfg_i, &dir_i, &vname, illus_idx, &url_i,
+                    )
                 })
                 .await
                 .ok()

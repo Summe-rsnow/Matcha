@@ -1,4 +1,4 @@
-﻿//! Settings — Storage, Downloads & 3-tier Disk Cache subsection.
+//! Settings — Storage, Downloads & 3-tier Disk Cache subsection.
 
 use bento::format::format_bytes;
 use nsh_core::prelude::*;
@@ -9,14 +9,14 @@ use crate::cache::policy::{
 };
 use crate::store;
 use crate::ui::{
-    action, action_busy, card, divider, icons, responsive_action_sm, section_title_with_icon,
-    setting_row, slider, t, text_color_role, text_field, toggle_switch, ButtonKind, TextRole,
+    ButtonKind, TextRole, action, action_busy, card, divider, icons, responsive_action_sm,
+    section_title_with_icon, setting_row, slider, t, text_color_role, text_field, toggle_switch,
 };
 
 fn format_mb_limit(mb: u64) -> String {
     if mb == 0 {
         t("SettingsCacheOff").to_owned()
-    } else if mb >= 1024 && mb % 1024 == 0 {
+    } else if mb >= 1024 && mb.is_multiple_of(1024) {
         format!("{} GB", mb / 1024)
     } else {
         format!("{mb} MB")
@@ -174,294 +174,301 @@ pub(super) fn storage_section(
     view()
         .w_full()
         .gap_4()
-            .child(
-                card()
-                    .p_4()
-                    .gap_3p5()
-                    .child(section_title_with_icon(icons::DOWNLOAD, move || {
-                        SharedString::from(t("DownloadsTitle"))
-                    }))
-                    .child(setting_row(
-                        move || SharedString::from(t("SettingsDownloadNotify")),
-                        move || SharedString::from(t("SettingsDownloadNotifyDesc")),
-                        toggle_switch(
-                            || store::settings().download_notifications,
-                            "Download notifications",
-                            None,
-                            store::set_download_notifications,
-                        ),
-                    ))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                text(move || t("SettingsChapterConcurrency"))
-                                    .text_sm()
-                                    .text_color(move || text_color_role(TextRole::Primary)),
-                            )
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(responsive_action_sm(
-                                        ButtonKind::Secondary,
-                                        || SharedString::from("-"),
-                                        || {
-                                            let cur = store::settings().download_chapter_concurrency;
-                                            store::set_download_chapter_concurrency(
-                                                cur.saturating_sub(1).max(1),
-                                            );
-                                        },
-                                    ))
-                                    .child(
-                                        text(move || {
-                                            format!("{}", store::settings().download_chapter_concurrency)
-                                        })
-                                        .w(px(28.0))
-                                        .text_center()
-                                        .text_sm()
-                                        .tabular_nums()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || text_color_role(TextRole::Primary)),
-                                    )
-                                    .child(responsive_action_sm(
-                                        ButtonKind::Secondary,
-                                        || SharedString::from("+"),
-                                        || {
-                                            let cur = store::settings().download_chapter_concurrency;
-                                            store::set_download_chapter_concurrency((cur + 1).min(6));
-                                        },
-                                    )),
-                            ),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                text(move || t("SettingsImageConcurrency"))
-                                    .text_sm()
-                                    .text_color(move || text_color_role(TextRole::Primary)),
-                            )
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(responsive_action_sm(
-                                        ButtonKind::Secondary,
-                                        || SharedString::from("-"),
-                                        || {
-                                            let cur = store::settings().download_image_concurrency;
-                                            store::set_download_image_concurrency(
-                                                cur.saturating_sub(1).max(1),
-                                            );
-                                        },
-                                    ))
-                                    .child(
-                                        text(move || {
-                                            format!("{}", store::settings().download_image_concurrency)
-                                        })
-                                        .w(px(28.0))
-                                        .text_center()
-                                        .text_sm()
-                                        .tabular_nums()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || text_color_role(TextRole::Primary)),
-                                    )
-                                    .child(responsive_action_sm(
-                                        ButtonKind::Secondary,
-                                        || SharedString::from("+"),
-                                        || {
-                                            let cur = store::settings().download_image_concurrency;
-                                            store::set_download_image_concurrency((cur + 1).min(6));
-                                        },
-                                    )),
-                            ),
+        .child(
+            card()
+                .p_4()
+                .gap_3p5()
+                .child(section_title_with_icon(icons::DOWNLOAD, move || {
+                    SharedString::from(t("DownloadsTitle"))
+                }))
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsDownloadNotify")),
+                    move || SharedString::from(t("SettingsDownloadNotifyDesc")),
+                    toggle_switch(
+                        || store::settings().download_notifications,
+                        "Download notifications",
+                        None,
+                        store::set_download_notifications,
                     ),
-            )
-            // Download Storage card (desktop only; Android uses app-private storage)
-            .child(when(
-                || !bento::shell::is_mobile_platform(),
-                move || {
-                    card()
-                        .p_4()
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
                         .gap_3()
-                        .child(section_title_with_icon(icons::FOLDER, move || {
-                            SharedString::from(t("SettingsDownload"))
-                        }))
                         .child(
-                            text(move || {
-                                format!("{}: {}", t("SettingsDownloadEffective"), store::download_dir_display())
-                            })
-                            .text_xs()
-                            .text_color(move || text_color_role(TextRole::Secondary)),
+                            text(move || t("SettingsChapterConcurrency"))
+                                .text_sm()
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
-                        .child(text_field(
-                            move || download_dir.get(),
-                            move || store::download_dir_display(),
-                            move |v: &str| download_dir.set(v.to_owned()),
-                        ))
                         .child(
                             view()
                                 .flex_row()
                                 .items_center()
-                                .gap_2()
-                                .child(action(
-                                    ButtonKind::Primary,
-                                    move || SharedString::from(t("SettingsDownloadSave")),
-                                    move || store::set_download_dir(download_dir.get_untracked()),
-                                ))
-                                .child(action(
+                                .gap_1p5()
+                                .child(responsive_action_sm(
                                     ButtonKind::Secondary,
-                                    move || SharedString::from(t("DownloadOpenFolder")),
-                                    store::open_download_root,
+                                    || SharedString::from("-"),
+                                    || {
+                                        let cur = store::settings().download_chapter_concurrency;
+                                        store::set_download_chapter_concurrency(
+                                            cur.saturating_sub(1).max(1),
+                                        );
+                                    },
                                 ))
-                                .child(action(
-                                    ButtonKind::Ghost,
-                                    move || SharedString::from(t("SettingsDownloadReset")),
-                                    move || {
-                                        download_dir.set(String::new());
-                                        store::set_download_dir(String::new());
+                                .child(
+                                    text(move || {
+                                        format!(
+                                            "{}",
+                                            store::settings().download_chapter_concurrency
+                                        )
+                                    })
+                                    .w(px(28.0))
+                                    .text_center()
+                                    .text_sm()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || text_color_role(TextRole::Primary)),
+                                )
+                                .child(responsive_action_sm(
+                                    ButtonKind::Secondary,
+                                    || SharedString::from("+"),
+                                    || {
+                                        let cur = store::settings().download_chapter_concurrency;
+                                        store::set_download_chapter_concurrency((cur + 1).min(6));
                                     },
                                 )),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            text(move || t("SettingsImageConcurrency"))
+                                .text_sm()
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
-                },
-            ))
-            // Cache Management card
-            .child(
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .child(responsive_action_sm(
+                                    ButtonKind::Secondary,
+                                    || SharedString::from("-"),
+                                    || {
+                                        let cur = store::settings().download_image_concurrency;
+                                        store::set_download_image_concurrency(
+                                            cur.saturating_sub(1).max(1),
+                                        );
+                                    },
+                                ))
+                                .child(
+                                    text(move || {
+                                        format!("{}", store::settings().download_image_concurrency)
+                                    })
+                                    .w(px(28.0))
+                                    .text_center()
+                                    .text_sm()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || text_color_role(TextRole::Primary)),
+                                )
+                                .child(responsive_action_sm(
+                                    ButtonKind::Secondary,
+                                    || SharedString::from("+"),
+                                    || {
+                                        let cur = store::settings().download_image_concurrency;
+                                        store::set_download_image_concurrency((cur + 1).min(6));
+                                    },
+                                )),
+                        ),
+                ),
+        )
+        // Download Storage card (desktop only; Android uses app-private storage)
+        .child(when(
+            || !bento::shell::is_mobile_platform(),
+            move || {
                 card()
                     .p_4()
                     .gap_3()
-                    .child(section_title_with_icon(icons::DATABASE, move || {
-                        SharedString::from(t("SettingsCache"))
+                    .child(section_title_with_icon(icons::FOLDER, move || {
+                        SharedString::from(t("SettingsDownload"))
                     }))
                     .child(
-                        text(move || t("SettingsCacheDesc"))
-                            .text_xs()
-                            .text_color(move || text_color_role(TextRole::Secondary)),
-                    )
-                    .child(cache_tier_row(
-                        "SettingsCacheApi",
-                        move || {
-                            let st = store::cache_stats();
-                            let sz = format_bytes(st.api_bytes);
-                            let count_s = st.api_count.to_string();
-                            let limit_s = (api_limit_sig.get().round() as u64).to_string();
-                            SharedString::from(crate::ui::tf(
-                                "CacheApiSummary",
-                                &[("count", &count_s), ("limit", &limit_s), ("size", &sz)],
-                            ))
-                        },
-                        api_limit_sig,
-                        API_LIMIT_MIN,
-                        API_LIMIT_MAX,
-                        API_LIMIT_STEP,
-                        |v| {
-                            if v == 0 {
-                                t("SettingsCacheOff").to_owned()
-                            } else {
-                                let v_s = v.to_string();
-                                crate::ui::tf("CacheApiLimitValue", &[("value", &v_s)])
-                            }
-                        },
-                        commit_limits,
-                        store::clear_api_cache,
-                    ))
-                    .child(cache_tier_row(
-                        "SettingsCacheCover",
-                        move || {
-                            let st = store::cache_stats();
-                            let sz = format_bytes(st.cover_bytes);
-                            let lim = format_mb_limit(cover_mb_sig.get().round() as u64);
-                            let count_s = st.cover_count.to_string();
-                            SharedString::from(crate::ui::tf(
-                                "CacheCoverSummary",
-                                &[("size", &sz), ("limit", &lim), ("count", &count_s)],
-                            ))
-                        },
-                        cover_mb_sig,
-                        COVER_MB_MIN,
-                        COVER_MB_MAX,
-                        COVER_MB_STEP,
-                        format_mb_limit,
-                        commit_limits,
-                        store::clear_cover_cache,
-                    ))
-                    .child(cache_tier_row(
-                        "SettingsCacheContent",
-                        move || {
-                            let st = store::cache_stats();
-                            let sz = format_bytes(st.content_bytes);
-                            let lim = format_mb_limit(content_mb_sig.get().round() as u64);
-                            let count_s = st.content_count.to_string();
-                            SharedString::from(crate::ui::tf(
-                                "CacheContentSummary",
-                                &[("size", &sz), ("limit", &lim), ("count", &count_s)],
-                            ))
-                        },
-                        content_mb_sig,
-                        CONTENT_MB_MIN,
-                        CONTENT_MB_MAX,
-                        CONTENT_MB_STEP,
-                        format_mb_limit,
-                        commit_limits,
-                        store::clear_content_cache,
-                    ))
-                    .child(divider())
-                    .child(
                         text(move || {
-                            let st = store::cache_stats();
-                            let sz = format_bytes(st.pinned_cover_bytes);
-                            let count_s = st.pinned_cover_count.to_string();
-                            crate::ui::tf(
-                                "SettingsPinnedCovers",
-                                &[("count", &count_s), ("size", &sz)],
+                            format!(
+                                "{}: {}",
+                                t("SettingsDownloadEffective"),
+                                store::download_dir_display()
                             )
                         })
                         .text_xs()
-                        .tabular_nums()
                         .text_color(move || text_color_role(TextRole::Secondary)),
                     )
+                    .child(text_field(
+                        move || download_dir.get(),
+                        store::download_dir_display,
+                        move |v: &str| download_dir.set(v.to_owned()),
+                    ))
                     .child(
                         view()
                             .flex_row()
-                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(action(
-                                ButtonKind::Destructive,
-                                move || SharedString::from(t("SettingsCacheClearAll")),
-                                store::clear_all_caches,
+                                ButtonKind::Primary,
+                                move || SharedString::from(t("SettingsDownloadSave")),
+                                move || store::set_download_dir(download_dir.get_untracked()),
                             ))
-                            .child(action_busy(
+                            .child(action(
                                 ButtonKind::Secondary,
-                                move || {
-                                    SharedString::from(if store::cache_refresh_busy() {
-                                        t("SettingsCacheRefreshing")
-                                    } else {
-                                        t("SettingsCacheRefresh")
-                                    })
-                                },
-                                store::cache_refresh_busy,
-                                store::refresh_cache_stats_manual,
+                                move || SharedString::from(t("DownloadOpenFolder")),
+                                store::open_download_root,
                             ))
-                            .child(when(
-                                || !bento::shell::is_mobile_platform(),
-                                || {
-                                    action(
-                                        ButtonKind::Ghost,
-                                        move || SharedString::from(t("SettingsCacheOpenDir")),
-                                        store::open_cache_root,
-                                    )
+                            .child(action(
+                                ButtonKind::Ghost,
+                                move || SharedString::from(t("SettingsDownloadReset")),
+                                move || {
+                                    download_dir.set(String::new());
+                                    store::set_download_dir(String::new());
                                 },
                             )),
-                    ),
-            )
+                    )
+            },
+        ))
+        // Cache Management card
+        .child(
+            card()
+                .p_4()
+                .gap_3()
+                .child(section_title_with_icon(icons::DATABASE, move || {
+                    SharedString::from(t("SettingsCache"))
+                }))
+                .child(
+                    text(move || t("SettingsCacheDesc"))
+                        .text_xs()
+                        .text_color(move || text_color_role(TextRole::Secondary)),
+                )
+                .child(cache_tier_row(
+                    "SettingsCacheApi",
+                    move || {
+                        let st = store::cache_stats();
+                        let sz = format_bytes(st.api_bytes);
+                        let count_s = st.api_count.to_string();
+                        let limit_s = (api_limit_sig.get().round() as u64).to_string();
+                        SharedString::from(crate::ui::tf(
+                            "CacheApiSummary",
+                            &[("count", &count_s), ("limit", &limit_s), ("size", &sz)],
+                        ))
+                    },
+                    api_limit_sig,
+                    API_LIMIT_MIN,
+                    API_LIMIT_MAX,
+                    API_LIMIT_STEP,
+                    |v| {
+                        if v == 0 {
+                            t("SettingsCacheOff").to_owned()
+                        } else {
+                            let v_s = v.to_string();
+                            crate::ui::tf("CacheApiLimitValue", &[("value", &v_s)])
+                        }
+                    },
+                    commit_limits,
+                    store::clear_api_cache,
+                ))
+                .child(cache_tier_row(
+                    "SettingsCacheCover",
+                    move || {
+                        let st = store::cache_stats();
+                        let sz = format_bytes(st.cover_bytes);
+                        let lim = format_mb_limit(cover_mb_sig.get().round() as u64);
+                        let count_s = st.cover_count.to_string();
+                        SharedString::from(crate::ui::tf(
+                            "CacheCoverSummary",
+                            &[("size", &sz), ("limit", &lim), ("count", &count_s)],
+                        ))
+                    },
+                    cover_mb_sig,
+                    COVER_MB_MIN,
+                    COVER_MB_MAX,
+                    COVER_MB_STEP,
+                    format_mb_limit,
+                    commit_limits,
+                    store::clear_cover_cache,
+                ))
+                .child(cache_tier_row(
+                    "SettingsCacheContent",
+                    move || {
+                        let st = store::cache_stats();
+                        let sz = format_bytes(st.content_bytes);
+                        let lim = format_mb_limit(content_mb_sig.get().round() as u64);
+                        let count_s = st.content_count.to_string();
+                        SharedString::from(crate::ui::tf(
+                            "CacheContentSummary",
+                            &[("size", &sz), ("limit", &lim), ("count", &count_s)],
+                        ))
+                    },
+                    content_mb_sig,
+                    CONTENT_MB_MIN,
+                    CONTENT_MB_MAX,
+                    CONTENT_MB_STEP,
+                    format_mb_limit,
+                    commit_limits,
+                    store::clear_content_cache,
+                ))
+                .child(divider())
+                .child(
+                    text(move || {
+                        let st = store::cache_stats();
+                        let sz = format_bytes(st.pinned_cover_bytes);
+                        let count_s = st.pinned_cover_count.to_string();
+                        crate::ui::tf(
+                            "SettingsPinnedCovers",
+                            &[("count", &count_s), ("size", &sz)],
+                        )
+                    })
+                    .text_xs()
+                    .tabular_nums()
+                    .text_color(move || text_color_role(TextRole::Secondary)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(action(
+                            ButtonKind::Destructive,
+                            move || SharedString::from(t("SettingsCacheClearAll")),
+                            store::clear_all_caches,
+                        ))
+                        .child(action_busy(
+                            ButtonKind::Secondary,
+                            move || {
+                                SharedString::from(if store::cache_refresh_busy() {
+                                    t("SettingsCacheRefreshing")
+                                } else {
+                                    t("SettingsCacheRefresh")
+                                })
+                            },
+                            store::cache_refresh_busy,
+                            store::refresh_cache_stats_manual,
+                        ))
+                        .child(when(
+                            || !bento::shell::is_mobile_platform(),
+                            || {
+                                action(
+                                    ButtonKind::Ghost,
+                                    move || SharedString::from(t("SettingsCacheOpenDir")),
+                                    store::open_cache_root,
+                                )
+                            },
+                        )),
+                ),
+        )
 }

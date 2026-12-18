@@ -5,10 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use mochi::image_cache::{cached_image_from_bytes, ImageLruCache};
-pub use mochi::ImageCacheStats;
+use mochi::image_cache::cached_image_from_bytes;
+pub use mochi::{BoundedImageCache, ImageCacheStats};
 use nsh_core::element::ImageSrc;
-use parking_lot::Mutex;
 
 use crate::cache;
 use crate::cache::policy::{content_image_cache_key, url_hash_64_hex};
@@ -16,17 +15,7 @@ use crate::db::models::AppSettings;
 use crate::paths;
 use crate::source;
 
-const CACHE_MAX_ENTRIES: usize = 96;
-const CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
-const CACHE_MAX_DECODED_BYTES: usize = 256 * 1024 * 1024;
-
-static CACHE: LazyLock<Mutex<ImageLruCache>> = LazyLock::new(|| {
-    Mutex::new(ImageLruCache::with_decoded_budget(
-        CACHE_MAX_ENTRIES,
-        CACHE_MAX_BYTES,
-        CACHE_MAX_DECODED_BYTES,
-    ))
-});
+static CACHE: LazyLock<BoundedImageCache> = LazyLock::new(BoundedImageCache::standard);
 
 /// Classifies which disk cache tier an image belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,26 +40,22 @@ fn pinned_cover_path(url: &str) -> PathBuf {
 
 /// Clears the L1 in-memory decoded image LRU cache (e.g. when user clears disk cache).
 pub fn clear_memory_cache() {
-    *CACHE.lock() = ImageLruCache::with_decoded_budget(
-        CACHE_MAX_ENTRIES,
-        CACHE_MAX_BYTES,
-        CACHE_MAX_DECODED_BYTES,
-    );
+    CACHE.clear();
 }
 
 /// Trims the L1 in-memory image cache down to one-third of its current footprint on backgrounding.
 pub fn trim_on_background() {
-    CACHE.lock().trim_fraction(1, 3);
+    CACHE.trim_on_background();
 }
 
 /// Returns a snapshot of current L1 image cache entries, encoded bytes, and estimated decoded RGBA bytes.
 pub fn cache_stats() -> ImageCacheStats {
-    CACHE.lock().stats()
+    CACHE.stats()
 }
 
 /// Returns the number of cached entries in the L1 image cache.
 pub fn cache_len() -> usize {
-    CACHE.lock().len()
+    CACHE.len()
 }
 
 #[cfg(test)]
@@ -80,7 +65,7 @@ pub(crate) fn seed_test_cache_entry(key: &str, width: f32, height: f32, payload_
         width,
         height,
     };
-    CACHE.lock().insert(key.to_owned(), cached);
+    CACHE.insert(key.to_owned(), cached);
 }
 
 /// Fetches raw image bytes using the unified cache hierarchy:
@@ -107,15 +92,15 @@ pub fn fetch_cached_bytes(
 
     match kind {
         CacheImageKind::Cover => {
-            if let Ok(bytes) = std::fs::read(pinned_cover_path(url)) {
-                if !bytes.is_empty() {
-                    return Ok(bytes);
-                }
+            if let Ok(bytes) = std::fs::read(pinned_cover_path(url))
+                && !bytes.is_empty()
+            {
+                return Ok(bytes);
             }
-            if let Some(c) = cache::global() {
-                if let Some(bytes) = c.get_cover(url) {
-                    return Ok(bytes);
-                }
+            if let Some(c) = cache::global()
+                && let Some(bytes) = c.get_cover(url)
+            {
+                return Ok(bytes);
             }
             let bytes = source::fetch_bytes(settings, url)?;
             if let Some(c) = cache::global() {
@@ -125,10 +110,10 @@ pub fn fetch_cached_bytes(
         }
         CacheImageKind::Content => {
             let key = content_image_cache_key(url);
-            if let Some(c) = cache::global() {
-                if let Some(bytes) = c.get_content(&key) {
-                    return Ok(bytes);
-                }
+            if let Some(c) = cache::global()
+                && let Some(bytes) = c.get_content(&key)
+            {
+                return Ok(bytes);
             }
             let bytes = source::fetch_bytes(settings, url)?;
             if let Some(c) = cache::global() {
@@ -148,13 +133,13 @@ pub fn fetch_image_src_with_kind(
     if url.trim().is_empty() {
         return Err("Empty image URL".to_owned());
     }
-    if let Some(hit) = CACHE.lock().get(url) {
+    if let Some(hit) = CACHE.get(url) {
         return Ok(hit.to_image_src());
     }
     let bytes = fetch_cached_bytes(settings, url, kind)?;
     let cached = cached_image_from_bytes(&bytes);
     let src = cached.to_image_src();
-    CACHE.lock().insert(url.to_owned(), cached);
+    CACHE.insert(url.to_owned(), cached);
     Ok(src)
 }
 
@@ -174,15 +159,14 @@ pub fn cache_cover_to_disk(
         return Err("Empty image URL".to_owned());
     }
     let pinned_path = pinned_cover_path(url);
-    if !force_refresh {
-        if let Ok(bytes) = std::fs::read(&pinned_path) {
-            if !bytes.is_empty() {
-                let cached = cached_image_from_bytes(&bytes);
-                let src = cached.to_image_src();
-                CACHE.lock().insert(url.to_owned(), cached);
-                return Ok(src);
-            }
-        }
+    if !force_refresh
+        && let Ok(bytes) = std::fs::read(&pinned_path)
+        && !bytes.is_empty()
+    {
+        let cached = cached_image_from_bytes(&bytes);
+        let src = cached.to_image_src();
+        CACHE.insert(url.to_owned(), cached);
+        return Ok(src);
     }
     let bytes = if !force_refresh {
         if let Some(c) = cache::global() {
@@ -203,7 +187,7 @@ pub fn cache_cover_to_disk(
     }
     let cached = cached_image_from_bytes(&bytes);
     let src = cached.to_image_src();
-    CACHE.lock().insert(url.to_owned(), cached);
+    CACHE.insert(url.to_owned(), cached);
     Ok(src)
 }
 
@@ -237,7 +221,12 @@ mod tests {
     fn image_lru_decoded_budget_and_background_trim() {
         clear_memory_cache();
         for idx in 0..6 {
-            seed_test_cache_entry(&format!("https://example.test/page-{idx}.png"), 100.0, 200.0, 64);
+            seed_test_cache_entry(
+                &format!("https://example.test/page-{idx}.png"),
+                100.0,
+                200.0,
+                64,
+            );
         }
         let before = cache_stats();
         assert_eq!(before.entries, 6);

@@ -10,13 +10,12 @@ use crate::db::models::{WorkSummary, WorkViewMode};
 use crate::store;
 
 use super::{
-    border_color, card_long_press_region, color, concentric_radius,
-    content_type_badge_icon_only, content_type_badge_with_text, control_color,
-    effective_duration_for, format_short_datetime, hint_tooltip, icons, open_work_summary_sheet,
-    radius_tier, remote_cover_image, shared_element_slot, shared_element_transition,
-    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
-    text_color_role, work_status_badge, BorderRole, ControlRole, MotionToken, RadiusTier,
-    SurfaceRole, TextRole,
+    BorderRole, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, border_color,
+    card_long_press_region, color, concentric_radius, content_type_badge_icon_only,
+    content_type_badge_with_text, control_color, effective_duration_for, format_short_datetime,
+    hint_tooltip, icons, open_work_summary_sheet, radius_tier, remote_cover_image,
+    shared_element_slot, shared_element_transition, styled_context_menu, styled_menu_item,
+    styled_menu_separator, surface_color, t, text_color_role, work_status_badge,
 };
 
 /// Optional §06 Shared Element scope descriptor `(scope_name, item_index, duplicate_count)`.
@@ -65,8 +64,7 @@ pub fn work_card_sized_scoped(
 
     let pw_lift = work.path_word.clone();
     let is_lifted = move || {
-        shared_scope
-            .is_some_and(|(scope, _, _)| store::is_shared_cover_lifted(scope, ct, &pw_lift))
+        shared_scope.is_some_and(|(scope, _, _)| store::is_shared_cover_lifted(scope, ct, &pw_lift))
     };
     let pw_shared = work.path_word.clone();
     let cover_shared = cover.clone();
@@ -150,7 +148,9 @@ pub fn work_card_sized_scoped(
                     .items_center()
                     .justify_center()
                     .bg(move || theme().primary)
-                    .tooltip(hint_tooltip(move || SharedString::from(t("BookshelfAdded"))))
+                    .tooltip(hint_tooltip(move || {
+                        SharedString::from(t("BookshelfAdded"))
+                    }))
                     .child(icons::svg_icon(icons::BOOKMARK, 12.0, move || {
                         theme().primary_foreground
                     }))
@@ -302,8 +302,7 @@ pub fn work_list_card_scoped(
 
     let pw_lift = work.path_word.clone();
     let is_lifted = move || {
-        shared_scope
-            .is_some_and(|(scope, _, _)| store::is_shared_cover_lifted(scope, ct, &pw_lift))
+        shared_scope.is_some_and(|(scope, _, _)| store::is_shared_cover_lifted(scope, ct, &pw_lift))
     };
     let pw_shared = work.path_word.clone();
     let cover_shared = cover.clone();
@@ -342,21 +341,19 @@ pub fn work_list_card_scoped(
             .relative()
             .overflow_hidden()
             .bg(move || surface_color(SurfaceRole::Inset))
-            .child(
-                view().absolute().inset_0().child(shared_element_slot(when(
-                    move || !is_lifted(),
-                    move || {
-                        let c = cover.clone();
-                        let sk = shared_key.clone();
-                        view()
-                            .w_full()
-                            .h_full()
-                            .shared_element(move || sk())
-                            .shared_transition(shared_element_transition)
-                            .child(remote_cover_image(c, ResizeMode::Cover))
-                    },
-                ))),
-            )
+            .child(view().absolute().inset_0().child(shared_element_slot(when(
+                move || !is_lifted(),
+                move || {
+                    let c = cover.clone();
+                    let sk = shared_key.clone();
+                    view()
+                        .w_full()
+                        .h_full()
+                        .shared_element(move || sk())
+                        .shared_transition(shared_element_transition)
+                        .child(remote_cover_image(c, ResizeMode::Cover))
+                },
+            ))))
             .child(when(
                 move || rank_badge.is_some(),
                 move || {
@@ -589,8 +586,6 @@ pub fn work_item_view_scoped(
         WorkViewMode::Grid => {
             work_card_sized_scoped(work, rank_badge, card_w, shared_scope).into_element()
         }
-        WorkViewMode::List => {
-            work_list_card_scoped(work, rank_badge, shared_scope).into_element()
-        }
+        WorkViewMode::List => work_list_card_scoped(work, rank_badge, shared_scope).into_element(),
     }
 }

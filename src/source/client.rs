@@ -5,7 +5,7 @@ use std::io::Read;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
+use crate::SyncMutex as Mutex;
 use serde_json::Value;
 
 use crate::db::models::{AppSettings, NodeSpeedResult, ProxyMode};
@@ -81,17 +81,23 @@ fn ordered_candidates(primary: &str, presets: &[&str]) -> Vec<String> {
     let mut healthy = Vec::new();
     let mut cooling = Vec::new();
     for h in all {
-        if let Some(st) = map.get(&h) {
-            if st.cooldown_until.is_some_and(|until| until > now) {
-                cooling.push(h);
-                continue;
-            }
+        if let Some(st) = map.get(&h)
+            && st.cooldown_until.is_some_and(|until| until > now)
+        {
+            cooling.push(h);
+            continue;
         }
         healthy.push(h);
     }
     healthy.sort_by_key(|h| {
         map.get(h)
-            .map(|s| if s.latency_ms == 0 { u64::MAX / 2 } else { s.latency_ms })
+            .map(|s| {
+                if s.latency_ms == 0 {
+                    u64::MAX / 2
+                } else {
+                    s.latency_ms
+                }
+            })
             .unwrap_or(u64::MAX / 2)
     });
     healthy.extend(cooling);
@@ -374,14 +380,11 @@ pub(super) fn fetch_web_html(settings: &AppSettings, path: &str) -> Result<Strin
             .header("User-Agent", WEB_UA)
             .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .call()
+            && r.status().as_u16() < 400
+            && let Ok(html) = r.body_mut().read_to_string()
+            && html.len() > 500
         {
-            if r.status().as_u16() < 400 {
-                if let Ok(html) = r.body_mut().read_to_string() {
-                    if html.len() > 500 {
-                        return Ok(html);
-                    }
-                }
-            }
+            return Ok(html);
         }
     }
     Err("无法访问拷贝网页端".to_owned())
@@ -392,10 +395,13 @@ pub fn test_all_nodes(settings: &AppSettings) -> Vec<NodeSpeedResult> {
     let agent = get_agent(settings, 6);
     let mut targets: Vec<(&'static str, String, &'static str)> = Vec::new();
     for &h in HOT_MANGA_HOSTS {
-        targets.push(("HOT 镜像", h.to_owned(), "/api/v3/comics?free_type=1&limit=1&offset=0"));
+        targets.push((
+            "HOT 镜像",
+            h.to_owned(),
+            "/api/v3/comics?free_type=1&limit=1&offset=0",
+        ));
     }
-    if !settings.api_host.trim().is_empty()
-        && !PRESET_API_HOSTS.contains(&settings.api_host.trim())
+    if !settings.api_host.trim().is_empty() && !PRESET_API_HOSTS.contains(&settings.api_host.trim())
     {
         targets.push((
             "主站 API",
@@ -404,7 +410,11 @@ pub fn test_all_nodes(settings: &AppSettings) -> Vec<NodeSpeedResult> {
         ));
     }
     for &h in PRESET_API_HOSTS {
-        targets.push(("主站 API", h.to_owned(), "/api/v3/books?limit=1&offset=0&platform=3"));
+        targets.push((
+            "主站 API",
+            h.to_owned(),
+            "/api/v3/books?limit=1&offset=0&platform=3",
+        ));
     }
 
     let handles: Vec<_> = targets
@@ -471,10 +481,8 @@ pub fn test_all_nodes(settings: &AppSettings) -> Vec<NodeSpeedResult> {
         })
         .collect();
 
-    let mut results: Vec<NodeSpeedResult> = handles
-        .into_iter()
-        .filter_map(|h| h.join().ok())
-        .collect();
+    let mut results: Vec<NodeSpeedResult> =
+        handles.into_iter().filter_map(|h| h.join().ok()).collect();
     results.sort_by_key(|r| r.latency_ms.unwrap_or(u64::MAX));
     results
 }
@@ -485,41 +493,55 @@ mod tests {
 
     #[test]
     fn agent_pool_reuses_by_normalized_proxy_and_timeout_with_bound() {
-        let mut s1 = AppSettings::default();
-        s1.proxy_mode = ProxyMode::None;
-        s1.proxy_host = "ignored.example".to_owned();
-        s1.proxy_port = 1080;
+        let s1 = AppSettings {
+            proxy_mode: ProxyMode::None,
+            proxy_host: "ignored.example".to_owned(),
+            proxy_port: 1080,
+            ..Default::default()
+        };
 
-        let mut s2 = AppSettings::default();
-        s2.proxy_mode = ProxyMode::None;
-        s2.proxy_host = String::new();
-        s2.proxy_port = 7890;
+        let s2 = AppSettings {
+            proxy_mode: ProxyMode::None,
+            proxy_host: String::new(),
+            proxy_port: 7890,
+            ..Default::default()
+        };
 
         let a1 = get_or_build_agent_arc(&s1, 15);
         let a2 = get_or_build_agent_arc(&s2, 15);
-        assert!(Arc::ptr_eq(&a1, &a2), "direct mode should normalize proxy fields");
+        assert!(
+            Arc::ptr_eq(&a1, &a2),
+            "direct mode should normalize proxy fields"
+        );
 
         let a_other_timeout = get_or_build_agent_arc(&s1, 25);
         assert!(!Arc::ptr_eq(&a1, &a_other_timeout));
 
-        let mut s_http = AppSettings::default();
-        s_http.proxy_mode = ProxyMode::Http;
-        s_http.proxy_host = " 127.0.0.1 ".to_owned();
-        s_http.proxy_port = 7890;
+        let s_http = AppSettings {
+            proxy_mode: ProxyMode::Http,
+            proxy_host: " 127.0.0.1 ".to_owned(),
+            proxy_port: 7890,
+            ..Default::default()
+        };
 
         let mut s_http_trimmed = s_http.clone();
         s_http_trimmed.proxy_host = "127.0.0.1".to_owned();
 
         let p1 = get_or_build_agent_arc(&s_http, 15);
         let p2 = get_or_build_agent_arc(&s_http_trimmed, 15);
-        assert!(Arc::ptr_eq(&p1, &p2), "trimmed proxy host should share pooled agent");
+        assert!(
+            Arc::ptr_eq(&p1, &p2),
+            "trimmed proxy host should share pooled agent"
+        );
         assert!(!Arc::ptr_eq(&a1, &p1));
 
         for idx in 0..=MAX_CACHED_AGENTS + 4 {
-            let mut s = AppSettings::default();
-            s.proxy_mode = ProxyMode::Socks5;
-            s.proxy_host = format!("127.0.0.{}", (idx % 200) + 1);
-            s.proxy_port = 10000 + idx as u16;
+            let s = AppSettings {
+                proxy_mode: ProxyMode::Socks5,
+                proxy_host: format!("127.0.0.{}", (idx % 200) + 1),
+                proxy_port: 10000 + idx as u16,
+                ..Default::default()
+            };
             let _ = get_or_build_agent_arc(&s, 15);
         }
         assert!(AGENT_POOL.lock().len() <= MAX_CACHED_AGENTS);

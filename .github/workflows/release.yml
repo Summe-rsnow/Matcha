@@ -11,186 +11,21 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Guard against local Cargo [patch] and path overrides
-        shell: pwsh
-        run: |
-          if (Select-String -Path Cargo.toml -Pattern '^\s*\[patch\.' -Quiet) {
-            throw "Uncommented [patch] block found in Cargo.toml"
-          }
-          if (Select-String -Path Cargo.toml -Pattern '^[ \t]*(bento|mochi)\s*=\s*\{[^}]*\bpath\s*=' -Quiet) {
-            throw "Uncommented local path dependency for bento/mochi found in Cargo.toml"
-          }
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install nsh
-        shell: pwsh
-        env:
-          NSH_VERSION: v0.9.0
-        run: |
-          irm https://nsh.dev/install.ps1 | iex
-          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & "$env:LOCALAPPDATA\nsh\bin\nsh.exe" --version
-
-      - name: Install Inno Setup 6
-        shell: pwsh
-        run: choco install innosetup -y
-
-      - name: Package Windows installer
-        shell: pwsh
-        run: nsh package --target windows
-
-      - name: Customize Windows installer (admin, dir page, autostart cleanup)
-        shell: pwsh
-        run: |
-          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
-          if (-not $iscc) {
-            $iscc = @(
-              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          if (-not $iscc) {
-            throw "Inno Setup 6 (ISCC.exe) not found; cannot rebuild setup installer"
-          }
-
-          $uninstallCode = @'
-          procedure NshDeleteRunValueIfMatches(const ValueName, Exe: String);
-          var
-            Command: String;
-          begin
-            if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', ValueName, Command) then
-              Exit;
-            if (CompareText(NshProgram(Command), Exe) = 0)
-              or (CompareText(NshProgram(NshExpand(Command)), Exe) = 0) then
-              RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', ValueName);
-          end;
-
-          procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-          var
-            Exe: String;
-          begin
-            if CurUninstallStep <> usUninstall then
-              Exit;
-            Exe := ExpandConstant('{app}') + '\Matcha.exe';
-            NshDeleteRunValueIfMatches('com.xcmm.matcha', Exe);
-            NshDeleteRunValueIfMatches('Matcha', Exe);
-          end;
-          '@
-
-          $issFiles = @(Get-ChildItem ".nsh/out/*.iss")
-          if ($issFiles.Count -eq 0) {
-            throw "No .iss files found under .nsh/out/"
-          }
-
-          $issFiles | ForEach-Object {
-            $issContent = Get-Content $_.FullName -Raw
-            if ($issContent -notmatch '(?m)^PrivilegesRequired=lowest\r?$') {
-              throw "Expected PrivilegesRequired=lowest in $($_.FullName)"
-            }
-            if ($issContent -notmatch '(?m)^DisableDirPage=auto\r?$') {
-              throw "Expected DisableDirPage=auto in $($_.FullName)"
-            }
-            $uninstallPattern = '(?ms)^procedure CurUninstallStepChanged\(CurUninstallStep: TUninstallStep\);.*?^end;\s*$'
-            if ($issContent -notmatch $uninstallPattern) {
-              throw "Expected CurUninstallStepChanged procedure in $($_.FullName)"
-            }
-
-            $issContent = $issContent -replace '(?m)^PrivilegesRequired=lowest\r?$', "PrivilegesRequired=admin"
-            $issContent = $issContent -replace '(?m)^DisableDirPage=auto\r?$', "DisableDirPage=no"
-            $issContent = [regex]::Replace($issContent, $uninstallPattern, $uninstallCode)
-            Set-Content -Path $_.FullName -Value $issContent -Encoding UTF8
-
-            & $iscc "/O.nsh/out" $_.FullName
-            if ($LASTEXITCODE -ne 0) {
-              throw "ISCC.exe failed for $($_.FullName) with exit code $LASTEXITCODE"
-            }
-          }
-
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            .nsh/out/*.exe
-            .nsh/out/*.zip
-          generate_release_notes: true
+    uses: Summe-rsnow/Bento/.github/workflows/reusable-release-windows.yml@v2.1.2
+    with:
+      exe-name: Matcha.exe
+      autostart-id: com.xcmm.matcha
+      autostart-name: Matcha
+      nsh-version: v0.10.0
+      customize-innosetup: true
+      min-windows: "10.0.19041"
+      upload-release: true
 
   android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Guard against local Cargo [patch] and path overrides
-        shell: bash
-        run: |
-          if grep -Eq '^[[:space:]]*\[patch\.' Cargo.toml; then
-            echo "::error::Uncommented [patch] block found in Cargo.toml"
-            exit 1
-          fi
-          if grep -Eq '^[[:space:]]*(bento|mochi)[[:space:]]*=[[:space:]]*\{([^}]*[[:space:],])?path[[:space:]]*=' Cargo.toml; then
-            echo "::error::Uncommented local path dependency for bento/mochi found in Cargo.toml"
-            exit 1
-          fi
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-
-      - name: Install Linux host build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libglib2.0-dev librsvg2-dev
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Setup Android NDK
-        run: |
-          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_NDK_LATEST_HOME:-}" ]; then
-            echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-            echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          fi
-          echo "ANDROID_HOME=${ANDROID_HOME:-}"
-          echo "ANDROID_NDK_LATEST_HOME=${ANDROID_NDK_LATEST_HOME:-}"
-
-      - name: Install nsh
-        env:
-          NSH_VERSION: v0.9.0
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.nsh/bin:$HOME/.local/bin:$PATH"
-          nsh --version
-
-      - name: Package Android APK
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
-            trap 'rm -f /tmp/release.jks' EXIT
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > /tmp/release.jks
-            nsh package --target android --keystore /tmp/release.jks --key-alias "$ANDROID_KEY_ALIAS" --keystore-password "$NSH_KEYSTORE_PASSWORD"
-          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD). Refusing to sign a tagged release with an ephemeral debug key."
-            exit 1
-          else
-            echo "::warning::Signing non-tag workflow_dispatch APK with debug key (secrets not configured)."
-            nsh package --target android
-          fi
-          ls -lh .nsh/out/
-
-      - name: Upload Android Release Assets
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            .nsh/out/*.apk
-          generate_release_notes: true
+    uses: Summe-rsnow/Bento/.github/workflows/reusable-release-android.yml@v2.1.2
+    with:
+      nsh-version: v0.10.0
+      abi: arm64-v8a
+      rust-target: aarch64-linux-android
+      upload-release: true
+    secrets: inherit

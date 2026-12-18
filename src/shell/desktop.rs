@@ -11,7 +11,7 @@ use bento::shell::{
 use bento::updater::UpdateStatus;
 use mochi::hud::bind_frameless_reader_chrome;
 use nsh_base::theme;
-use nsh_core::element::desktop::{quit, set_tray, tray, MenuItem, WindowRef};
+use nsh_core::element::desktop::{MenuItem, WindowRef, quit, set_tray, tray};
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
@@ -123,7 +123,9 @@ pub(super) fn install_desktop_hooks(
                 }
             }
             keymap_actions::NAVIGATION_BACK => match store::route() {
-                Route::MangaReader { .. } | Route::NovelReader { .. } => store::go_back_from_reader(),
+                Route::MangaReader { .. } | Route::NovelReader { .. } => {
+                    store::go_back_from_reader()
+                }
                 Route::Detail { .. } => store::go_back_from_detail(),
                 Route::Bookshelf => {}
                 _ => store::navigate(Route::Bookshelf),
@@ -141,10 +143,8 @@ pub(super) fn install_desktop_hooks(
                     store::manga_step_page(-1);
                 }
             }
-            keymap_actions::READER_TOGGLE_HUD => {
-                if store::route().is_reader() {
-                    store::toggle_reader_hud();
-                }
+            keymap_actions::READER_TOGGLE_HUD if store::route().is_reader() => {
+                store::toggle_reader_hud();
             }
             _ => {}
         },
@@ -154,10 +154,10 @@ pub(super) fn install_desktop_hooks(
 fn title_bar() -> impl IntoElement {
     let left = title_bar_brand_clickable(crate::APP_META, || store::set_about_open(true));
     let search_ref = element_ref();
-    let sr_effect = search_ref.clone();
+    let sr_effect = search_ref;
     effect(move || {
         if store::search_focus_seq() > 0 {
-            let sr = sr_effect.clone();
+            let sr = sr_effect;
             spawn(async move {
                 sr.focus();
             });
@@ -172,20 +172,18 @@ fn title_bar() -> impl IntoElement {
         .child(when(|| store::route().is_explore(), content_type_switcher))
         .child(view_mode_toggle_button())
         .child(
-            view()
-                .w(px(260.0))
-                .child(
-                    search_input_with_submit(
-                        store::search_query,
-                        move || t("SearchPlaceholder").to_owned(),
-                        move || SharedString::from(t("SearchPlaceholder")),
-                        |v: &str| store::set_search_query(v),
-                        |_: &str| store::submit_search(),
-                        || store::set_search_query(""),
-                    )
-                    .element_ref(&search_ref)
-                    .test_id("desktop-search-input"),
-                ),
+            view().w(px(260.0)).child(
+                search_input_with_submit(
+                    store::search_query,
+                    move || t("SearchPlaceholder").to_owned(),
+                    move || SharedString::from(t("SearchPlaceholder")),
+                    |v: &str| store::set_search_query(v),
+                    |_: &str| store::submit_search(),
+                    || store::set_search_query(""),
+                )
+                .element_ref(&search_ref)
+                .test_id("desktop-search-input"),
+            ),
         );
 
     let right_actions = view()
@@ -226,11 +224,7 @@ fn sidebar() -> impl IntoElement {
                     Some(u)
                 } else {
                     let total = store::bookshelf().len();
-                    if total > 0 {
-                        Some(total)
-                    } else {
-                        None
-                    }
+                    if total > 0 { Some(total) } else { None }
                 }
             },
             || store::navigate(Route::Bookshelf),
@@ -266,11 +260,7 @@ fn sidebar() -> impl IntoElement {
                     Some(active)
                 } else {
                     let total = store::downloads().len();
-                    if total > 0 {
-                        Some(total)
-                    } else {
-                        None
-                    }
+                    if total > 0 { Some(total) } else { None }
                 }
             },
             || store::navigate(Route::Downloads),
@@ -292,7 +282,10 @@ fn sidebar() -> impl IntoElement {
         ))
 }
 
-pub(super) fn expanded_shell(is_mobile: bool, mobile_search_open: Signal<bool>) -> impl IntoElement {
+pub(super) fn expanded_shell(
+    is_mobile: bool,
+    mobile_search_open: Signal<bool>,
+) -> impl IntoElement {
     view()
         .flex_1()
         .child(when(move || !is_mobile, title_bar))

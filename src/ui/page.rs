@@ -1,7 +1,7 @@
 //! Shared page layout primitives, scroll containers, async state shells, and
 //! mobile action-sheet helpers to keep all Matcha screens DRY and platform-tuned.
 
-use bento::shell::{effective_safe_insets, is_mobile_platform, LayoutMetrics, SafeInsets};
+use bento::shell::{LayoutMetrics, SafeInsets, effective_safe_insets, is_mobile_platform};
 use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -11,9 +11,9 @@ use crate::db::models::{PagedWorks, WorkSummary, WorkViewMode};
 use crate::store;
 
 use super::{
-    action, border_color, empty_state, grid_gap, icons, is_reduced_motion, radius_tier, t,
-    text_color_role, work_grid_skeleton, work_item_view_scoped, BorderRole, ButtonKind, RadiusTier,
-    TextRole,
+    BorderRole, ButtonKind, RadiusTier, TextRole, action, border_color, empty_state, grid_gap,
+    icons, is_reduced_motion, radius_tier, t, text_color_role, work_grid_skeleton,
+    work_item_view_scoped,
 };
 
 /// Current platform layout metrics (delegated to `bento::shell::LayoutMetrics`).
@@ -112,6 +112,7 @@ pub use bento::ui::async_state_shell;
 /// - remembers and restores scroll position under `scroll_key`
 /// - drives mobile floating dock auto-hide/reveal on scroll
 /// - updates `card_w` (and optional `container_w`) from live layout width
+///
 /// Publishes accurate grid/list viewport metrics (including measured header height and
 /// list-mode single-column row height) for shared-element `X` visibility planning.
 fn publish_work_viewport_metrics(
@@ -172,7 +173,7 @@ pub fn work_scroll_container_with_header(
     content: impl IntoElement,
 ) -> impl IntoElement {
     let scroll_ref = element_ref();
-    let scroll_ref_top = scroll_ref.clone();
+    let scroll_ref_top = scroll_ref;
     let restored = stored(false);
     let last_top_tick = stored(0u64);
     let m = metrics();
@@ -325,7 +326,7 @@ pub fn paged_work_scroll_container_with_header(
     on_load_more: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
     let scroll_ref = element_ref();
-    let scroll_ref_top = scroll_ref.clone();
+    let scroll_ref_top = scroll_ref;
     let restored = stored(false);
     let last_top_tick = stored(0u64);
     let m = metrics();
@@ -344,7 +345,7 @@ pub fn paged_work_scroll_container_with_header(
         &[-300.0, -160.0, -80.0, 0.0, 40.0],
         &[-76.0, -56.0, -34.0, 0.0, 0.0],
     );
-    let pull_reduced = raw_pull_y.clone();
+    let pull_reduced = raw_pull_y;
     effect(move || {
         if is_reduced_motion() {
             pull_reduced.set(0.0);
@@ -360,7 +361,7 @@ pub fn paged_work_scroll_container_with_header(
         !p.items.is_empty() && p.items.len() < p.total
     };
 
-    let py_end = raw_pull_y.clone();
+    let py_end = raw_pull_y;
 
     let inner_content = dynamic(move || {
         let data = paged();

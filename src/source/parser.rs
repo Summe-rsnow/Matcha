@@ -41,7 +41,11 @@ pub(super) fn parse_summary(obj: &Value, ct: ContentType, t2s: bool) -> Option<W
             arr.iter()
                 .filter_map(|a| {
                     let n = s_val(a, "name");
-                    if n.is_empty() { None } else { Some(cv(&n, t2s)) }
+                    if n.is_empty() {
+                        None
+                    } else {
+                        Some(cv(&n, t2s))
+                    }
                 })
                 .collect()
         })
@@ -68,11 +72,19 @@ pub(super) fn parse_summary(obj: &Value, ct: ContentType, t2s: bool) -> Option<W
     let last_chapter_name = last_obj
         .and_then(|o| {
             let n = s_val(o, "name");
-            if n.is_empty() { None } else { Some(cv(&n, t2s)) }
+            if n.is_empty() {
+                None
+            } else {
+                Some(cv(&n, t2s))
+            }
         })
         .or_else(|| {
             let n = s_val(obj, "last_chapter_name");
-            if n.is_empty() { None } else { Some(cv(&n, t2s)) }
+            if n.is_empty() {
+                None
+            } else {
+                Some(cv(&n, t2s))
+            }
         });
     Some(WorkSummary {
         content_type: ct,

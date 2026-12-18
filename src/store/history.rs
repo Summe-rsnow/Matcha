@@ -17,8 +17,11 @@ pub fn history() -> Vec<HistoryItem> {
 }
 
 pub fn history_for(ct: ContentType, path_word: &str) -> Option<HistoryItem> {
-    global::<HistoryState>()
-        .with(|h| h.0.iter().find(|x| x.content_type == ct && x.path_word == path_word).cloned())
+    global::<HistoryState>().with(|h| {
+        h.0.iter()
+            .find(|x| x.content_type == ct && x.path_word == path_word)
+            .cloned()
+    })
 }
 
 pub fn clear_all_history() {
@@ -54,13 +57,14 @@ pub(super) fn record_history(
     let g = db_arc.lock();
     let _ = operations::upsert_history(&g, &item);
     // Clear update red dot if user opened this work
-    if let Ok(mut shelf) = operations::get_bookshelf(&g) {
-        if let Some(s) = shelf.iter_mut().find(|x| x.content_type == ct && x.path_word == path_word && x.has_update) {
-            s.has_update = false;
-            let _ = operations::upsert_bookshelf(&g, s);
-        }
+    if let Ok(mut shelf) = operations::get_bookshelf(&g)
+        && let Some(s) = shelf
+            .iter_mut()
+            .find(|x| x.content_type == ct && x.path_word == path_word && x.has_update)
+    {
+        s.has_update = false;
+        let _ = operations::upsert_bookshelf(&g, s);
     }
     drop(g);
     reload_shelf_and_history();
 }
-

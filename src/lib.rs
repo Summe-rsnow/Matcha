@@ -20,6 +20,19 @@ use nsh_core::prelude::*;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MATCHA_THEME_JSON: &str = include_str!("../theme.json");
 
+/// Lightweight poison-recovering wrapper around [`std::sync::Mutex`] replacing `parking_lot`.
+pub(crate) struct SyncMutex<T>(std::sync::Mutex<T>);
+
+impl<T> SyncMutex<T> {
+    pub(crate) const fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 pub const APP_META: AppMeta = AppMeta {
     name: "Matcha",
     version: APP_VERSION,

@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use redb::{Database, ReadableDatabase, ReadableTable};
 
 use crate::db::models::{
-    AppSettings, BookshelfItem, CachedWorkMeta, ContentType, DownloadStatus, DownloadTask,
-    HistoryItem, ReadingMode, BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE,
-    MANGA_READING_MODES_TABLE, SETTINGS_TABLE, SHELF_META_TABLE,
+    AppSettings, BOOKSHELF_TABLE, BookshelfItem, CachedWorkMeta, ContentType, DOWNLOADS_TABLE,
+    DownloadStatus, DownloadTask, HISTORY_TABLE, HistoryItem, MANGA_READING_MODES_TABLE,
+    ReadingMode, SETTINGS_TABLE, SHELF_META_TABLE,
 };
 
 fn map_err(e: impl std::fmt::Display) -> String {
@@ -51,9 +51,7 @@ pub fn save_keymap_json(db: &Database, json: &str) -> Result<(), String> {
     let tx = db.begin_write().map_err(map_err)?;
     {
         let mut table = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
-        table
-            .insert("matcha.keymap.v1", json)
-            .map_err(map_err)?;
+        table.insert("matcha.keymap.v1", json).map_err(map_err)?;
     }
     tx.commit().map_err(map_err)?;
     Ok(())
@@ -69,7 +67,11 @@ pub fn get_bookshelf(db: &Database) -> Result<Vec<BookshelfItem>, String> {
             items.push(item);
         }
     }
-    items.sort_by(|a, b| b.has_update.cmp(&a.has_update).then_with(|| b.added_at.cmp(&a.added_at)));
+    items.sort_by(|a, b| {
+        b.has_update
+            .cmp(&a.has_update)
+            .then_with(|| b.added_at.cmp(&a.added_at))
+    });
     Ok(items)
 }
 
@@ -85,7 +87,11 @@ pub fn upsert_bookshelf(db: &Database, item: &BookshelfItem) -> Result<(), Strin
     Ok(())
 }
 
-pub fn remove_bookshelf(db: &Database, content_type: ContentType, path_word: &str) -> Result<(), String> {
+pub fn remove_bookshelf(
+    db: &Database,
+    content_type: ContentType,
+    path_word: &str,
+) -> Result<(), String> {
     let key = content_type.work_key(path_word);
     let tx = db.begin_write().map_err(map_err)?;
     {
@@ -292,9 +298,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = open_at(&dir.path().join("test.redb")).unwrap();
 
-        let mut settings = AppSettings::default();
-        settings.cdn_region = 0;
-        settings.proxy_mode = crate::db::models::ProxyMode::Socks5;
+        let settings = AppSettings {
+            cdn_region: 0,
+            proxy_mode: crate::db::models::ProxyMode::Socks5,
+            ..Default::default()
+        };
         save_settings(&db, &settings).unwrap();
         let loaded = get_settings(&db).unwrap();
         assert_eq!(loaded.cdn_region, 0);
@@ -331,11 +339,17 @@ mod tests {
             cached_at: "2026-01-01T00:00:00Z".into(),
         };
         upsert_shelf_meta(&db, &meta).unwrap();
-        let loaded_meta = get_shelf_meta(&db, ContentType::Manga, "demo").unwrap().unwrap();
+        let loaded_meta = get_shelf_meta(&db, ContentType::Manga, "demo")
+            .unwrap()
+            .unwrap();
         assert_eq!(loaded_meta.detail.title, "Demo Manga");
         assert_eq!(loaded_meta.chapters.len(), 1);
         remove_shelf_meta(&db, ContentType::Manga, "demo").unwrap();
-        assert!(get_shelf_meta(&db, ContentType::Manga, "demo").unwrap().is_none());
+        assert!(
+            get_shelf_meta(&db, ContentType::Manga, "demo")
+                .unwrap()
+                .is_none()
+        );
 
         remove_bookshelf(&db, ContentType::Manga, "demo").unwrap();
         assert!(get_bookshelf(&db).unwrap().is_empty());
@@ -361,7 +375,11 @@ mod tests {
         };
         upsert_download(&db, &dl).unwrap();
         assert_eq!(get_downloads(&db).unwrap().len(), 1);
-        assert!(get_download(&db, ContentType::Manga, "demo", "ch1").unwrap().is_some());
+        assert!(
+            get_download(&db, ContentType::Manga, "demo", "ch1")
+                .unwrap()
+                .is_some()
+        );
         remove_download(&db, &dl.id).unwrap();
         assert!(get_downloads(&db).unwrap().is_empty());
 
@@ -373,6 +391,6 @@ mod tests {
             Some(&ReadingMode::PageFlip)
         );
         set_manga_reading_mode(&db, "demo", None).unwrap();
-        assert!(get_manga_reading_modes(&db).unwrap().get("demo").is_none());
+        assert!(!get_manga_reading_modes(&db).unwrap().contains_key("demo"));
     }
 }

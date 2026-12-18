@@ -35,7 +35,7 @@ pub use navigation::*;
 pub use reader::*;
 pub use settings::*;
 pub use state::{
-    init_with_db_path, load, notices, DetailTransitionFallback, DetailTransitionKind,
-    DetailTransitionTelemetry, DiscoverSlot, DiscoverSlotKind, DiscoverSlots, DownloadFilter,
-    MobileActionSheetPayload, Route, SettingsSection, ShelfFilter,
+    DetailTransitionFallback, DetailTransitionKind, DetailTransitionTelemetry, DiscoverSlot,
+    DiscoverSlotKind, DiscoverSlots, DownloadFilter, MobileActionSheetPayload, Route,
+    SettingsSection, ShelfFilter, init_with_db_path, load, notices,
 };

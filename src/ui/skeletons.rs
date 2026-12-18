@@ -3,8 +3,8 @@
 use nsh_core::prelude::*;
 
 use super::{
-    border_color, card, grid_gap, metrics, radius_tier, surface_color, BorderRole, RadiusTier,
-    SurfaceRole,
+    BorderRole, RadiusTier, SurfaceRole, border_color, card, grid_gap, metrics, radius_tier,
+    surface_color,
 };
 
 // ── Unified Semantic Skeleton Primitives ─────────────────────────────────────
@@ -26,9 +26,7 @@ pub fn banner_skeleton(is_mobile: bool, container_w: f32) -> impl IntoElement {
     let card_h = if is_mobile { 148.0_f32 } else { 172.0_f32 };
     let cover_w = if is_mobile { 108.0_f32 } else { 126.0_f32 };
     let slot_gap = 12.0_f32;
-    let slot_w = ((container_w
-        - slot_gap * (visible_slots.saturating_sub(1) as f32)
-        - 2.0)
+    let slot_w = ((container_w - slot_gap * (visible_slots.saturating_sub(1) as f32) - 2.0)
         / (visible_slots as f32))
         .max(240.0)
         .floor();

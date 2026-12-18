@@ -1,8 +1,8 @@
 //! Desktop Keymap registry, `matcha.keymap.v1` persistence, and recording state for Matcha.
 
 use bento::keymap::{
-    actions, DesktopKeymap, KeymapAction, KeymapRebindError, KeymapRegistry, KeymapScope,
-    PersistedKeymap,
+    DesktopKeymap, KeymapAction, KeymapRebindError, KeymapRegistry, KeymapScope, PersistedKeymap,
+    actions,
 };
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -96,8 +96,8 @@ pub fn desktop_keymap() -> DesktopKeymap {
 
 pub(super) fn load_persisted_keymap(db: Option<&Database>) {
     desktop_keymap().reset_all();
-    let raw = Storage::get_item(KEYMAP_STORAGE_KEY)
-        .or_else(|| db.and_then(operations::get_keymap_json));
+    let raw =
+        Storage::get_item(KEYMAP_STORAGE_KEY).or_else(|| db.and_then(operations::get_keymap_json));
     let Some(raw) = raw else {
         return;
     };
@@ -199,10 +199,7 @@ mod tests {
             reg.effective_shortcut(actions::NAVIGATION_BACK),
             Some("alt+left")
         );
-        assert_eq!(
-            reg.effective_shortcut(actions::READER_NEXT_PAGE),
-            Some("n")
-        );
+        assert_eq!(reg.effective_shortcut(actions::READER_NEXT_PAGE), Some("n"));
         assert_eq!(
             reg.effective_shortcut(actions::READER_PREVIOUS_PAGE),
             Some("p")
@@ -220,9 +217,10 @@ mod tests {
     #[test]
     fn matcha_keymap_rejects_f11_detects_conflicts_and_persists_json() {
         let mut reg = build_matcha_keymap_registry();
-        assert!(reg
-            .rebind(actions::WINDOW_FULLSCREEN, "F11", Os::Windows)
-            .is_err());
+        assert!(
+            reg.rebind(actions::WINDOW_FULLSCREEN, "F11", Os::Windows)
+                .is_err()
+        );
         assert!(matches!(
             reg.rebind(actions::APP_REFRESH, "ctrl+,", Os::Windows),
             Err(KeymapRebindError::Conflict { .. })

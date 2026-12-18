@@ -9,15 +9,14 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, WorkSummary, WorkViewMode};
 use crate::store::{self, DiscoverSlot, DiscoverSlotKind};
 use crate::ui::{
+    BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole,
     action_busy, action_sm, banner_skeleton, border_color, card, card_long_press_region,
     carousel_arrow_button, carousel_dot_button, content_type_badge_with_text, control_color,
-    effective_duration_for, grid_gap, hint_tooltip,
-    icons, metrics, open_work_summary_sheet, page_horizontal_padding, radius_tier,
-    remote_cover_image, screen_toolbar, shared_element_slot, shared_element_transition,
-    work_status_badge,
-    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
-    text_color_role, work_grid_skeleton, work_item_view_scoped, work_scroll_container, BorderRole,
-    ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole,
+    effective_duration_for, grid_gap, hint_tooltip, icons, metrics, open_work_summary_sheet,
+    page_horizontal_padding, radius_tier, remote_cover_image, screen_toolbar, shared_element_slot,
+    shared_element_transition, styled_context_menu, styled_menu_item, styled_menu_separator,
+    surface_color, t, text_color_role, work_grid_skeleton, work_item_view_scoped,
+    work_scroll_container, work_status_badge,
 };
 
 const DISCOVER_SCOPE: &str = "discover";
@@ -43,9 +42,7 @@ fn render_spotlight_carousel(
             1usize
         };
         let slot_gap = 12.0_f32;
-        let slot_w = ((cw
-            - slot_gap * (visible_slots.saturating_sub(1) as f32)
-            - 2.0)
+        let slot_w = ((cw - slot_gap * (visible_slots.saturating_sub(1) as f32) - 2.0)
             / (visible_slots as f32))
             .max(240.0)
             .floor();
@@ -225,12 +222,9 @@ fn render_spotlight_carousel(
                                 {
                                     let lc = last_ch;
                                     move || {
-                                        text(lc.clone())
-                                            .number_of_lines(1)
-                                            .text_xs()
-                                            .text_color(move || {
-                                                text_color_role(TextRole::Secondary)
-                                            })
+                                        text(lc.clone()).number_of_lines(1).text_xs().text_color(
+                                            move || text_color_role(TextRole::Secondary),
+                                        )
                                     }
                                 },
                             )),
@@ -329,7 +323,9 @@ fn render_discover_section(
         .flex_row()
         .items_center()
         .gap_2()
-        .child(icons::svg_icon(icons::COMPASS, 15.0, move || theme().primary))
+        .child(icons::svg_icon(icons::COMPASS, 15.0, move || {
+            theme().primary
+        }))
         .child(
             text(move || t(title_key))
                 .text_base()
@@ -354,11 +350,7 @@ fn render_discover_section(
             let mut grid = if is_list {
                 view().w_full().gap_2p5()
             } else {
-                view()
-                    .w_full()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(grid_gap()))
+                view().w_full().flex_row().flex_wrap().gap(px(grid_gap()))
             };
             for (i, item) in items.into_iter().enumerate() {
                 let dup = store::discover_work_occurrence_count(item.content_type, &item.path_word);
@@ -512,13 +504,11 @@ pub fn discover_screen() -> impl IntoElement {
                 }
                 ContentType::Novel => {
                     let banner_el: AnyElement = match &slots.novel_popular {
-                        DiscoverSlot::Ready(pop) if !pop.is_empty() => {
-                            render_spotlight_carousel(
-                                pop.iter().take(6).cloned().collect(),
-                                is_mobile,
-                                container_w,
-                            )
-                        }
+                        DiscoverSlot::Ready(pop) if !pop.is_empty() => render_spotlight_carousel(
+                            pop.iter().take(6).cloned().collect(),
+                            is_mobile,
+                            container_w,
+                        ),
                         DiscoverSlot::Idle | DiscoverSlot::Loading => {
                             banner_skeleton(is_mobile, container_w.get()).into_element()
                         }

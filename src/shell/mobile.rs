@@ -12,14 +12,15 @@ use bento::shell::{
 };
 use bento::updater::UpdateStatus;
 use nsh_base::theme;
-use nsh_core::prelude::*;
 use nsh_core::PanActivation;
+use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
 use crate::ui::{
-    border_color, content_type_switcher, explore_subtab_button, icons, is_reduced_motion,
-    mobile_refresh_button, radius_tier, safe_insets, search_input_with_submit, surface_color, t,
-    text_color_role, view_mode_toggle_button, BorderRole, RadiusTier, SurfaceRole, TextRole,
+    BorderRole, RadiusTier, SurfaceRole, TextRole, border_color, content_type_switcher,
+    explore_subtab_button, icons, is_reduced_motion, mobile_refresh_button, radius_tier,
+    safe_insets, search_input_with_submit, surface_color, t, text_color_role,
+    view_mode_toggle_button,
 };
 
 use super::workspace;
@@ -54,9 +55,10 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
     });
 
     let right = vec![
-        when(|| matches!(store::route(), Route::Discover), || {
-            mobile_refresh_button(store::discover_loading, store::refresh_discover)
-        })
+        when(
+            || matches!(store::route(), Route::Discover),
+            || mobile_refresh_button(store::discover_loading, store::refresh_discover),
+        )
         .into_element(),
         view_mode_toggle_button().into_element(),
         mobile_touch_icon(
@@ -73,16 +75,19 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
             || store::navigate(Route::History),
         )
         .into_element(),
-        when(|| matches!(store::route(), Route::Settings), || {
-            about_icon_button(
-                crate::APP_META,
-                || match store::update_status() {
-                    UpdateStatus::Available(info) => Some(info.version),
-                    _ => None,
-                },
-                || store::set_about_open(true),
-            )
-        })
+        when(
+            || matches!(store::route(), Route::Settings),
+            || {
+                about_icon_button(
+                    crate::APP_META,
+                    || match store::update_status() {
+                        UpdateStatus::Available(info) => Some(info.version),
+                        _ => None,
+                    },
+                    || store::set_about_open(true),
+                )
+            },
+        )
         .into_element(),
     ];
 
@@ -255,7 +260,7 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
         &[-52.0, -28.0, 0.0, 28.0, 52.0],
     );
 
-    let pan_reduced = raw_pan_x.clone();
+    let pan_reduced = raw_pan_x;
     effect(move || {
         if is_reduced_motion() {
             pan_reduced.set(0.0);
@@ -264,7 +269,7 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
 
     // Smoothly spring the flowing underline whenever the active Explore tab changes
     {
-        let ind = indicator_base_x.clone();
+        let ind = indicator_base_x;
         effect(move || {
             let r = store::route();
             if !r.is_explore() {
@@ -281,7 +286,7 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
 
     let ind_subtabs = indicator_x;
     let ind_end = indicator_base_x;
-    let pan_end = raw_pan_x.clone();
+    let pan_end = raw_pan_x;
 
     let content_inner = view()
         .flex_1()
@@ -293,9 +298,11 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
     view()
         .flex_1()
         .relative()
-        .child(when(show_top_bar, move || mobile_top_bar(mobile_search_open)))
+        .child(when(show_top_bar, move || {
+            mobile_top_bar(mobile_search_open)
+        }))
         .child(when(show_explore_subtabs, move || {
-            mobile_explore_subtabs(ind_subtabs.clone())
+            mobile_explore_subtabs(ind_subtabs)
         }))
         .child(
             view()
@@ -333,7 +340,8 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
                     if let Some(target) = next {
                         let idx = explore_tab_index(&cur);
                         let progress = (-dx / 240.0).clamp(-1.0, 1.0);
-                        let visual_x = explore_indicator_target_x(idx) + progress * EXPLORE_TAB_STEP;
+                        let visual_x =
+                            explore_indicator_target_x(idx) + progress * EXPLORE_TAB_STEP;
                         ind_end.set(visual_x);
                         pan_end.set(0.0);
                         spawn(async move { store::navigate(target) });

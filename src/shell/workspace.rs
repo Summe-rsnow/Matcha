@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
-use crate::ui::{surface_color, SurfaceRole};
+use crate::ui::{SurfaceRole, surface_color};
 use crate::views;
 
 pub(super) fn workspace() -> impl IntoElement {

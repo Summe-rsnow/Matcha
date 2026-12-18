@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::SyncMutex as Mutex;
 use bento::ui::ActionSheetItem;
 use nsh_core::prelude::*;
-use parking_lot::Mutex;
 
 use crate::db::models::ContentType;
 
@@ -19,8 +19,8 @@ use super::state::{
     MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState, RankLoadingState,
     RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState, ReaderHudState,
     ReaderLoadingState, ReaderQsOpenState, ReaderReturnRouteState, Route, RouteStackState,
-    RouteState, ScrollTopTickState, SearchFocusSeqState, SettingsSection, SettingsSectionState,
-    ShelfFilter, ShelfFilterState, SCROLL_TOP_SEQ,
+    RouteState, SCROLL_TOP_SEQ, ScrollTopTickState, SearchFocusSeqState, SettingsSection,
+    SettingsSectionState, ShelfFilter, ShelfFilterState,
 };
 
 static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
@@ -214,7 +214,11 @@ fn trigger_lazy_load_for_route(next: &Route) {
             }
         }
         Route::Rank => {
-            if global::<RankWorksState>().get_untracked().0.items.is_empty()
+            if global::<RankWorksState>()
+                .get_untracked()
+                .0
+                .items
+                .is_empty()
                 && !global::<RankLoadingState>().get_untracked().0
             {
                 super::explore::load_ranks(false);
@@ -269,7 +273,9 @@ pub fn navigate(next: Route) {
     let cur = global::<RouteState>().get_untracked().0;
     let cur_ct = global::<ContentTypeState>().get_untracked().0;
 
-    if !cur.is_reader() && !matches!(cur, Route::Detail { .. }) && matches!(next, Route::Detail { .. })
+    if !cur.is_reader()
+        && !matches!(cur, Route::Detail { .. })
+        && matches!(next, Route::Detail { .. })
     {
         batch(|| {
             global::<PrevRouteState>().set(PrevRouteState(cur.clone()));
@@ -344,7 +350,10 @@ pub fn refresh_current_view() {
         }
         Route::Detail { .. } => super::detail::refresh_detail(),
         Route::Settings => super::settings::refresh_cache_stats_manual(),
-        Route::Downloads | Route::History | Route::MangaReader { .. } | Route::NovelReader { .. } => {}
+        Route::Downloads
+        | Route::History
+        | Route::MangaReader { .. }
+        | Route::NovelReader { .. } => {}
     }
 }
 

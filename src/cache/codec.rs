@@ -89,7 +89,11 @@ pub(super) fn decode_api_record(bytes: &[u8]) -> Option<(EntryHeader, ApiEntryMe
     Some((hdr, meta, &bytes[meta_end..]))
 }
 
-pub(super) fn encode_disk_record(last_access: u64, size_bytes: u64, meta: &DiskEntryMeta) -> Vec<u8> {
+pub(super) fn encode_disk_record(
+    last_access: u64,
+    size_bytes: u64,
+    meta: &DiskEntryMeta,
+) -> Vec<u8> {
     let meta_bytes = serde_json::to_vec(meta).unwrap_or_default();
     let header = encode_header(last_access, 0, size_bytes);
     let mut out = Vec::with_capacity(HEADER_LEN + meta_bytes.len());
@@ -119,7 +123,10 @@ pub(super) fn saturating_sub_atomic(atom: &AtomicU64, delta: u64) {
     });
 }
 
-pub(super) fn scan_table_totals(db: &Database, table_def: TableDefinition<&str, &[u8]>) -> (u64, u64) {
+pub(super) fn scan_table_totals(
+    db: &Database,
+    table_def: TableDefinition<&str, &[u8]>,
+) -> (u64, u64) {
     let Ok(tx) = db.begin_read() else {
         return (0, 0);
     };
@@ -147,11 +154,11 @@ pub(super) fn scan_dir_totals(dir: &Path) -> (u64, u64) {
     let mut count = 0u64;
     let mut bytes = 0u64;
     for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                count += 1;
-                bytes = bytes.saturating_add(meta.len());
-            }
+        if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            count += 1;
+            bytes = bytes.saturating_add(meta.len());
         }
     }
     (count, bytes)

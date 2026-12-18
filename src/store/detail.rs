@@ -1,7 +1,7 @@
 //! Work detail & chapter list state, loading, and §06 Shared Element (`X`) transition planning.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bento::motion::is_reduced_motion;
@@ -266,7 +266,8 @@ pub(super) fn plan_and_begin_detail_transition(
                     .filter(|(c, pw)| *c == ct && pw == path_word)
                     .count(),
             );
-            let cover_ok = !cover_url.trim().is_empty() && !untracked(|| is_image_failed(cover_url));
+            let cover_ok =
+                !cover_url.trim().is_empty() && !untracked(|| is_image_failed(cover_url));
             let visible = is_card_visible_in_scope(scope, ct, path_word, index);
 
             if is_reduced_motion() {
@@ -608,61 +609,66 @@ pub fn detail_error() -> Option<String> {
 /// or first chapter if unread), bypassing the Detail screen.
 /// Uses cached work metadata or local downloads immediately when available; otherwise fetches
 /// the chapter list in the background and enters the reader automatically.
-pub fn quick_continue_reading(
-    ct: ContentType,
-    path_word: String,
-    title: String,
-    cover: String,
-) {
+pub fn quick_continue_reading(ct: ContentType, path_word: String, title: String, cover: String) {
     let hist = history_for(ct, &path_word);
-    let open_with_chapters = |chapters: Vec<ChapterItem>,
-                              detail_opt: Option<(WorkDetail, String)>| {
-        if chapters.is_empty() {
-            open_detail(ct, path_word.clone());
-            return;
-        }
-        if let Some((detail, default_group)) = detail_opt {
-            batch(|| {
-                global::<DetailState>().set(DetailState(Some(detail)));
-                global::<DetailGroupState>().set(DetailGroupState(default_group));
-                global::<DetailChaptersState>().set(DetailChaptersState(chapters.clone()));
-            });
-        }
-        let target_id = hist
-            .as_ref()
-            .and_then(|h| {
-                chapters
-                    .iter()
-                    .any(|c| c.id == h.chapter_id)
-                    .then(|| h.chapter_id.clone())
-            })
-            .or_else(|| chapters.first().map(|c| c.id.clone()));
-        let pos = hist
-            .as_ref()
-            .filter(|h| target_id.as_deref() == Some(h.chapter_id.as_str()))
-            .map(|h| h.position)
-            .unwrap_or(0);
-        if let Some(cid) = target_id {
-            match ct {
-                ContentType::Manga => {
-                    open_manga_reader(path_word.clone(), title.clone(), cover.clone(), chapters, cid, pos)
-                }
-                ContentType::Novel => {
-                    open_novel_reader(path_word.clone(), title.clone(), cover.clone(), chapters, cid, pos)
+    let open_with_chapters =
+        |chapters: Vec<ChapterItem>, detail_opt: Option<(WorkDetail, String)>| {
+            if chapters.is_empty() {
+                open_detail(ct, path_word.clone());
+                return;
+            }
+            if let Some((detail, default_group)) = detail_opt {
+                batch(|| {
+                    global::<DetailState>().set(DetailState(Some(detail)));
+                    global::<DetailGroupState>().set(DetailGroupState(default_group));
+                    global::<DetailChaptersState>().set(DetailChaptersState(chapters.clone()));
+                });
+            }
+            let target_id = hist
+                .as_ref()
+                .and_then(|h| {
+                    chapters
+                        .iter()
+                        .any(|c| c.id == h.chapter_id)
+                        .then(|| h.chapter_id.clone())
+                })
+                .or_else(|| chapters.first().map(|c| c.id.clone()));
+            let pos = hist
+                .as_ref()
+                .filter(|h| target_id.as_deref() == Some(h.chapter_id.as_str()))
+                .map(|h| h.position)
+                .unwrap_or(0);
+            if let Some(cid) = target_id {
+                match ct {
+                    ContentType::Manga => open_manga_reader(
+                        path_word.clone(),
+                        title.clone(),
+                        cover.clone(),
+                        chapters,
+                        cid,
+                        pos,
+                    ),
+                    ContentType::Novel => open_novel_reader(
+                        path_word.clone(),
+                        title.clone(),
+                        cover.clone(),
+                        chapters,
+                        cid,
+                        pos,
+                    ),
                 }
             }
-        }
-    };
+        };
 
     // 1. Try cached work metadata in DB (drop lock BEFORE opening reader to avoid re-entrant deadlock)
     let cached_opt = current_db()
         .and_then(|db_arc| operations::get_shelf_meta(&db_arc.lock(), ct, &path_word).ok())
         .flatten();
-    if let Some(cached) = cached_opt {
-        if !cached.chapters.is_empty() {
-            open_with_chapters(cached.chapters, Some((cached.detail, cached.default_group)));
-            return;
-        }
+    if let Some(cached) = cached_opt
+        && !cached.chapters.is_empty()
+    {
+        open_with_chapters(cached.chapters, Some((cached.detail, cached.default_group)));
+        return;
     }
 
     // 2. Try completed offline downloads for this work
@@ -697,17 +703,19 @@ pub fn quick_continue_reading(
     spawn_root(async move {
         let cfg_bg = cfg.clone();
         let pw_bg = path_word.clone();
-        let res = blocking(move || -> Result<(WorkDetail, String, Vec<ChapterItem>), String> {
-            let detail = source::get_work_detail_cached(&cfg_bg, ct, &pw_bg, false)?.data;
-            let default_group = detail
-                .groups
-                .first()
-                .map(|g| g.path_word.clone())
-                .unwrap_or_else(|| "default".to_owned());
-            let chapters =
-                source::get_chapters_cached(&cfg_bg, ct, &pw_bg, &default_group, false)?.data;
-            Ok((detail, default_group, chapters))
-        })
+        let res = blocking(
+            move || -> Result<(WorkDetail, String, Vec<ChapterItem>), String> {
+                let detail = source::get_work_detail_cached(&cfg_bg, ct, &pw_bg, false)?.data;
+                let default_group = detail
+                    .groups
+                    .first()
+                    .map(|g| g.path_word.clone())
+                    .unwrap_or_else(|| "default".to_owned());
+                let chapters =
+                    source::get_chapters_cached(&cfg_bg, ct, &pw_bg, &default_group, false)?.data;
+                Ok((detail, default_group, chapters))
+            },
+        )
         .await;
 
         match res {
@@ -1081,11 +1089,7 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
                             global::<DetailLoadingState>().set(DetailLoadingState(false));
                             global::<DetailChaptersLoadingState>()
                                 .set(DetailChaptersLoadingState(false));
-                            if global::<DetailChaptersState>()
-                                .get_untracked()
-                                .0
-                                .is_empty()
-                            {
+                            if global::<DetailChaptersState>().get_untracked().0.is_empty() {
                                 global::<DetailChaptersErrorState>()
                                     .set(DetailChaptersErrorState(Some(e.clone())));
                             }
@@ -1111,11 +1115,7 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
                             global::<DetailLoadingState>().set(DetailLoadingState(false));
                             global::<DetailChaptersLoadingState>()
                                 .set(DetailChaptersLoadingState(false));
-                            if global::<DetailChaptersState>()
-                                .get_untracked()
-                                .0
-                                .is_empty()
-                            {
+                            if global::<DetailChaptersState>().get_untracked().0.is_empty() {
                                 global::<DetailChaptersErrorState>()
                                     .set(DetailChaptersErrorState(Some(msg.clone())));
                             }
@@ -1161,42 +1161,39 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
                 }
                 let chs = ch_out.data;
                 // Keep bookshelf metadata & cover cache fresh if this work is shelved
-                if is_in_bookshelf(ct, &path_word) {
-                    if let Some(db_arc) = db_opt {
-                        let meta = CachedWorkMeta {
-                            detail: detail.clone(),
-                            default_group: default_group.clone(),
-                            chapters: chs.clone(),
-                            cached_at: chrono::Utc::now().to_rfc3339(),
-                        };
-                        let g = db_arc.lock();
-                        let _ = operations::upsert_shelf_meta(&g, &meta);
-                        if let Ok(mut shelf) = operations::get_bookshelf(&g) {
-                            if let Some(s) = shelf
-                                .iter_mut()
-                                .find(|x| x.content_type == ct && x.path_word == path_word)
-                            {
-                                let cover_changed =
-                                    !detail.cover.is_empty() && detail.cover != s.cover;
-                                if cover_changed && !s.cover.is_empty() {
-                                    image_loader::remove_cached_cover(&s.cover);
-                                }
-                                s.title = detail.title.clone();
-                                s.cover = detail.cover.clone();
-                                s.authors =
-                                    detail.authors.iter().map(|a| a.name.clone()).collect();
-                                s.status_display = detail.status_display.clone();
-                                if detail.last_chapter_id.is_some() {
-                                    s.last_known_chapter_id = detail.last_chapter_id.clone();
-                                    s.last_known_chapter_name = detail.last_chapter_name.clone();
-                                }
-                                let _ = operations::upsert_bookshelf(&g, s);
-                                pin_cover_image(detail.cover.clone(), cover_changed);
-                            }
+                if is_in_bookshelf(ct, &path_word)
+                    && let Some(db_arc) = db_opt
+                {
+                    let meta = CachedWorkMeta {
+                        detail: detail.clone(),
+                        default_group: default_group.clone(),
+                        chapters: chs.clone(),
+                        cached_at: chrono::Utc::now().to_rfc3339(),
+                    };
+                    let g = db_arc.lock();
+                    let _ = operations::upsert_shelf_meta(&g, &meta);
+                    if let Ok(mut shelf) = operations::get_bookshelf(&g)
+                        && let Some(s) = shelf
+                            .iter_mut()
+                            .find(|x| x.content_type == ct && x.path_word == path_word)
+                    {
+                        let cover_changed = !detail.cover.is_empty() && detail.cover != s.cover;
+                        if cover_changed && !s.cover.is_empty() {
+                            image_loader::remove_cached_cover(&s.cover);
                         }
-                        drop(g);
-                        reload_shelf_and_history();
+                        s.title = detail.title.clone();
+                        s.cover = detail.cover.clone();
+                        s.authors = detail.authors.iter().map(|a| a.name.clone()).collect();
+                        s.status_display = detail.status_display.clone();
+                        if detail.last_chapter_id.is_some() {
+                            s.last_known_chapter_id = detail.last_chapter_id.clone();
+                            s.last_known_chapter_name = detail.last_chapter_name.clone();
+                        }
+                        let _ = operations::upsert_bookshelf(&g, s);
+                        pin_cover_image(detail.cover.clone(), cover_changed);
                     }
+                    drop(g);
+                    reload_shelf_and_history();
                 }
                 if still_viewing_ch {
                     batch(|| {
@@ -1230,12 +1227,7 @@ fn fetch_detail_async(ct: ContentType, path_word: String, has_cached: bool, forc
     });
 }
 
-fn fetch_detail_chapters_only(
-    ct: ContentType,
-    pw: String,
-    group: String,
-    force_refresh: bool,
-) {
+fn fetch_detail_chapters_only(ct: ContentType, pw: String, group: String, force_refresh: bool) {
     let seq = DETAIL_GROUP_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     batch(|| {
         global::<DetailGroupState>().set(DetailGroupState(group.clone()));
@@ -1315,10 +1307,19 @@ mod tests {
         // Real measured card layout overrides formula estimation completely (e.g. tall wrapped card):
         set_card_layout_y(scope, ContentType::Manga, "tall-card", 420.0, 260.0);
         // Real span: [96 + 420, 96 + 420 + 260] = [516, 776], inside viewport [300, 900]:
-        assert!(is_card_visible_in_scope(scope, ContentType::Manga, "tall-card", 99));
+        assert!(is_card_visible_in_scope(
+            scope,
+            ContentType::Manga,
+            "tall-card",
+            99
+        ));
         // Scroll past its real bottom (scroll_y = 780):
         set_grid_viewport_metrics(scope, 780.0, 600.0, 3, 200.0, 12.0, 96.0);
-        assert!(!is_card_visible_in_scope(scope, ContentType::Manga, "tall-card", 0));
+        assert!(!is_card_visible_in_scope(
+            scope,
+            ContentType::Manga,
+            "tall-card",
+            0
+        ));
     }
 }
-

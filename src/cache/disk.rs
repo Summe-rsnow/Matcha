@@ -9,13 +9,13 @@ use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use crate::paths;
 
 use super::codec::{
-    decode_api_record, decode_disk_record, decode_header, encode_disk_record,
-    patch_header_last_access, saturating_sub_atomic, scan_table_totals, DiskEntryMeta,
+    DiskEntryMeta, decode_api_record, decode_disk_record, decode_header, encode_disk_record,
+    patch_header_last_access, saturating_sub_atomic, scan_table_totals,
 };
 use super::policy::{self, url_hash_64_hex};
 use super::{
-    now_ms, MaintenanceReport, MatchaCache, API_CACHE_TABLE, BYTES_PER_MB, CONTENT_CACHE_TABLE,
-    COVER_CACHE_TABLE, MIN_ACCESS_INTERVAL_MS, STALE_RETENTION_MS,
+    API_CACHE_TABLE, BYTES_PER_MB, CONTENT_CACHE_TABLE, COVER_CACHE_TABLE, MIN_ACCESS_INTERVAL_MS,
+    MaintenanceReport, MatchaCache, STALE_RETENTION_MS, now_ms,
 };
 
 impl MatchaCache {
@@ -179,13 +179,27 @@ impl MatchaCache {
         match std::fs::read(&path) {
             Ok(data) if !data.is_empty() => {
                 if now.saturating_sub(hdr.last_access) >= MIN_ACCESS_INTERVAL_MS {
-                    self.touch_record(table_def, key, epoch_before, epoch_atom, hdr.last_access, now);
+                    self.touch_record(
+                        table_def,
+                        key,
+                        epoch_before,
+                        epoch_atom,
+                        hdr.last_access,
+                        now,
+                    );
                 }
                 Some(data)
             }
             _ => {
                 // Dead link: disk file missing or empty; remove stale index entry.
-                self.remove_dead_disk_key(table_def, key, epoch_before, epoch_atom, count_atom, bytes_atom);
+                self.remove_dead_disk_key(
+                    table_def,
+                    key,
+                    epoch_before,
+                    epoch_atom,
+                    count_atom,
+                    bytes_atom,
+                );
                 None
             }
         }
@@ -233,12 +247,11 @@ impl MatchaCache {
 
         if let Ok(tx) = self.db.begin_write() {
             let mut old_info: Option<(u64, String)> = None;
-            if let Ok(mut table) = tx.open_table(table_def) {
-                if let Ok(Some(prev)) = table.insert(key, record.as_slice()) {
-                    if let Some((prev_hdr, prev_meta)) = decode_disk_record(prev.value()) {
-                        old_info = Some((prev_hdr.size_bytes, prev_meta.file_name));
-                    }
-                }
+            if let Ok(mut table) = tx.open_table(table_def)
+                && let Ok(Some(prev)) = table.insert(key, record.as_slice())
+                && let Some((prev_hdr, prev_meta)) = decode_disk_record(prev.value())
+            {
+                old_info = Some((prev_hdr.size_bytes, prev_meta.file_name));
             }
             if tx.commit().is_ok() {
                 match old_info {
@@ -304,17 +317,16 @@ impl MatchaCache {
         }
         let mut entries: Vec<(u64, u64, String)> = Vec::new();
         let mut total_bytes = 0u64;
-        if let Ok(tx) = self.db.begin_read() {
-            if let Ok(table) = tx.open_table(table_def) {
-                if let Ok(iter) = table.iter() {
-                    for item in iter.flatten() {
-                        let (ts, sz) = decode_header(item.1.value())
-                            .map(|h| (h.last_access, h.size_bytes))
-                            .unwrap_or((0, 0));
-                        total_bytes = total_bytes.saturating_add(sz);
-                        entries.push((ts, sz, item.0.value().to_owned()));
-                    }
-                }
+        if let Ok(tx) = self.db.begin_read()
+            && let Ok(table) = tx.open_table(table_def)
+            && let Ok(iter) = table.iter()
+        {
+            for item in iter.flatten() {
+                let (ts, sz) = decode_header(item.1.value())
+                    .map(|h| (h.last_access, h.size_bytes))
+                    .unwrap_or((0, 0));
+                total_bytes = total_bytes.saturating_add(sz);
+                entries.push((ts, sz, item.0.value().to_owned()));
             }
         }
         if total_bytes <= limit_bytes {
@@ -381,11 +393,7 @@ impl MatchaCache {
             return;
         }
         let updated = if let Ok(mut table) = tx.open_table(table_def) {
-            let current = table
-                .get(key)
-                .ok()
-                .flatten()
-                .map(|g| g.value().to_vec());
+            let current = table.get(key).ok().flatten().map(|g| g.value().to_vec());
             match current {
                 Some(raw)
                     if decode_header(&raw)
@@ -421,16 +429,20 @@ impl MatchaCache {
         }
         if let Ok(tx) = self.db.begin_write() {
             let mut removed_sz = None;
-            if let Ok(mut table) = tx.open_table(table_def) {
-                if let Ok(Some(prev)) = table.remove(key) {
-                    removed_sz = Some(decode_header(prev.value()).map(|h| h.size_bytes).unwrap_or(0));
-                }
+            if let Ok(mut table) = tx.open_table(table_def)
+                && let Ok(Some(prev)) = table.remove(key)
+            {
+                removed_sz = Some(
+                    decode_header(prev.value())
+                        .map(|h| h.size_bytes)
+                        .unwrap_or(0),
+                );
             }
-            if let Some(sz) = removed_sz {
-                if tx.commit().is_ok() {
-                    saturating_sub_atomic(count_atom, 1);
-                    saturating_sub_atomic(bytes_atom, sz);
-                }
+            if let Some(sz) = removed_sz
+                && tx.commit().is_ok()
+            {
+                saturating_sub_atomic(count_atom, 1);
+                saturating_sub_atomic(bytes_atom, sz);
             }
         }
     }
@@ -480,20 +492,19 @@ impl MatchaCache {
         // 2. Purge ancient expired API entries (keep recent expired ones for Stale-If-Error)
         let now = now_ms();
         let mut expired_api_keys = Vec::new();
-        if let Ok(tx) = self.db.begin_read() {
-            if let Ok(table) = tx.open_table(API_CACHE_TABLE) {
-                if let Ok(iter) = table.iter() {
-                    for item in iter.flatten() {
-                        match decode_api_record(item.1.value()) {
-                            Some((_, meta, _))
-                                if now > meta.expires_ms.saturating_add(STALE_RETENTION_MS) =>
-                            {
-                                expired_api_keys.push(item.0.value().to_owned());
-                            }
-                            None => expired_api_keys.push(item.0.value().to_owned()),
-                            _ => {}
-                        }
+        if let Ok(tx) = self.db.begin_read()
+            && let Ok(table) = tx.open_table(API_CACHE_TABLE)
+            && let Ok(iter) = table.iter()
+        {
+            for item in iter.flatten() {
+                match decode_api_record(item.1.value()) {
+                    Some((_, meta, _))
+                        if now > meta.expires_ms.saturating_add(STALE_RETENTION_MS) =>
+                    {
+                        expired_api_keys.push(item.0.value().to_owned());
                     }
+                    None => expired_api_keys.push(item.0.value().to_owned()),
+                    _ => {}
                 }
             }
         }

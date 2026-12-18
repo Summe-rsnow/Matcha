@@ -9,14 +9,14 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, DownloadStatus};
 use crate::store;
 use crate::ui::{
+    BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
     action_sm_disabled, border_color, bottom_scroll_clearance, card_region_button,
     content_type_badge_with_text_reactive, control_color, effective_duration_for, empty_state,
     icons, page_horizontal_padding, progress_bar, radius_tier, remote_cover_image_reactive,
-    status_badge, surface_color, t, text_color_role, BorderRole, ButtonKind, ControlRole,
-    MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    status_badge, surface_color, t, text_color_role,
 };
 
-use super::grouping::{group_downloads, matches_filter, WorkDownloadGroup};
+use super::grouping::{WorkDownloadGroup, group_downloads, matches_filter};
 use super::select_check_badge;
 
 fn group_status_label(g: &WorkDownloadGroup, paused: bool) -> String {
@@ -102,15 +102,15 @@ pub(super) fn render_grouped_work_list(
 
     let (pad_l, pad_r) = page_horizontal_padding();
 
-    when(move || groups.with(Vec::is_empty), move || {
-        view()
-            .px(px(pad))
-            .py_12()
-            .child(empty_state(
+    when(
+        move || groups.with(Vec::is_empty),
+        move || {
+            view().px(px(pad)).py_12().child(empty_state(
                 move || SharedString::from(t("DownloadsEmpty")),
                 move || SharedString::from(t("DownloadsEmptyDesc")),
             ))
-    })
+        },
+    )
     .otherwise(move || {
         view()
             .w_full()
@@ -211,9 +211,8 @@ pub(super) fn render_grouped_work_list(
                             .child(when(show_progress, move || {
                                 progress_bar(
                                     move || {
-                                        group.with(|opt| {
-                                            opt.as_ref().map_or(0.0, |g| g.overall_pct)
-                                        })
+                                        group
+                                            .with(|opt| opt.as_ref().map_or(0.0, |g| g.overall_pct))
                                     },
                                     None,
                                 )
@@ -357,11 +356,7 @@ pub(super) fn render_grouped_work_list(
                 )
                 .key("downloads-group-list")
                 .keys(move || {
-                    groups.with(|list| {
-                        list.iter()
-                            .map(|g| g.key.clone())
-                            .collect::<Vec<String>>()
-                    })
+                    groups.with(|list| list.iter().map(|g| g.key.clone()).collect::<Vec<String>>())
                 })
                 .row_gap(px(10.0))
                 .estimated_item_size(px(104.0))

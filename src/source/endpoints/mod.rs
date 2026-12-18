@@ -10,8 +10,8 @@ pub use detail::*;
 pub use discover::*;
 pub use reader::*;
 
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::cache::policy::api_cache_key;
 use crate::cache::{self, ApiCacheLookup};
@@ -56,10 +56,10 @@ where
 
     match fetcher() {
         Ok(data) => {
-            if let Some(c) = cache::global() {
-                if let Ok(bytes) = serde_json::to_vec(&data) {
-                    c.put_api(method, &key, &bytes);
-                }
+            if let Some(c) = cache::global()
+                && let Ok(bytes) = serde_json::to_vec(&data)
+            {
+                c.put_api(method, &key, &bytes);
             }
             Ok(FetchOutcome {
                 data,
@@ -67,13 +67,13 @@ where
             })
         }
         Err(err) => {
-            if let Some(bytes) = stale_fallback {
-                if let Ok(data) = serde_json::from_slice::<T>(&bytes) {
-                    return Ok(FetchOutcome {
-                        data,
-                        from_stale_cache: true,
-                    });
-                }
+            if let Some(bytes) = stale_fallback
+                && let Ok(data) = serde_json::from_slice::<T>(&bytes)
+            {
+                return Ok(FetchOutcome {
+                    data,
+                    from_stale_cache: true,
+                });
             }
             Err(err)
         }

@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use aes::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
+use aes::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
 use regex_lite::Regex;
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
@@ -11,9 +11,8 @@ static NUMERIC_REF_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));").expect("valid numeric ref regex")
 });
 
-static WEB_CCT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"var\s+cct\s*=\s*['"]([^'"]+)['"]"#).expect("valid cct regex")
-});
+static WEB_CCT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"var\s+cct\s*=\s*['"]([^'"]+)['"]"#).expect("valid cct regex"));
 
 static WEB_CONTENT_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"var\s+contentKey\s*=\s*['"]([^'"]+)['"]"#).expect("valid contentKey regex")
@@ -30,7 +29,7 @@ pub fn decrypt_copy_web_aes(raw: &str, key: &str) -> Result<String, String> {
     }
     let iv_bytes = &raw.as_bytes()[..16];
     let hex = &raw[16..];
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err("Invalid hex ciphertext length".to_owned());
     }
     let mut buf = Vec::with_capacity(hex.len() / 2);
@@ -72,7 +71,10 @@ pub(super) fn decode_numeric_refs(input: &str) -> String {
             let cp = caps
                 .get(1)
                 .and_then(|m| m.as_str().parse::<u32>().ok())
-                .or_else(|| caps.get(2).and_then(|m| u32::from_str_radix(m.as_str(), 16).ok()));
+                .or_else(|| {
+                    caps.get(2)
+                        .and_then(|m| u32::from_str_radix(m.as_str(), 16).ok())
+                });
             match cp.and_then(char::from_u32) {
                 Some(c) if (c as u32) >= 0x20 => c.to_string(),
                 _ => caps.get(0).map(|m| m.as_str()).unwrap_or("").to_owned(),
@@ -112,7 +114,8 @@ mod tests {
 
     #[test]
     fn extracts_web_vars_and_decodes_numeric_refs() {
-        let html = r#"<script>var cct='abc123';var contentKey="0123456789abcdefdeadbeef";</script>"#;
+        let html =
+            r#"<script>var cct='abc123';var contentKey="0123456789abcdefdeadbeef";</script>"#;
         let (cct, ck) = extract_web_chapter_aes_vars(html).expect("vars found");
         assert_eq!(cct, "abc123");
         assert_eq!(ck, "0123456789abcdefdeadbeef");

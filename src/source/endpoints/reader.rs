@@ -8,9 +8,11 @@ use crate::db::models::AppSettings;
 use crate::novel::NovelBlock;
 
 use super::super::client::{api_get, encode_query_component, fetch_bytes, fetch_web_html, hot_get};
-use super::super::crypto::{decode_numeric_refs, decrypt_copy_web_aes, extract_web_chapter_aes_vars};
+use super::super::crypto::{
+    decode_numeric_refs, decrypt_copy_web_aes, extract_web_chapter_aes_vars,
+};
 use super::super::parser::{i_val, s_val};
-use super::{cached_api_fetch, peek_fresh_api_cache, FetchOutcome};
+use super::{FetchOutcome, cached_api_fetch, peek_fresh_api_cache};
 
 pub fn peek_manga_chapter_pages_cached(
     settings: &AppSettings,
@@ -105,9 +107,18 @@ fn fetch_manga_chapter_pages_network(
     }
 
     // 2) Copy API v3
-    if let Ok(r) = api_get(settings, &format!("/api/v3/comic/{enc}/chapter2/{chap}"), &[])
-        .or_else(|_| api_get(settings, &format!("/api/v3/comic/{enc}/chapter/{chap}"), &[]))
-    {
+    if let Ok(r) = api_get(
+        settings,
+        &format!("/api/v3/comic/{enc}/chapter2/{chap}"),
+        &[],
+    )
+    .or_else(|_| {
+        api_get(
+            settings,
+            &format!("/api/v3/comic/{enc}/chapter/{chap}"),
+            &[],
+        )
+    }) {
         let pages = parse_pages(&r);
         if !pages.is_empty() {
             return Ok(pages);
@@ -135,25 +146,23 @@ fn fetch_manga_chapter_pages_network(
     Ok(pages)
 }
 
-
 pub fn get_novel_volume_content(
     settings: &AppSettings,
     path_word: &str,
     volume_id: &str,
 ) -> Result<Vec<NovelBlock>, String> {
     let cache_key = novel_volume_cache_key(path_word, volume_id, settings.convert_t2s);
-    if let Some(c) = cache::global() {
-        if let Some(bytes) = c.get_content(&cache_key) {
-            if let Ok(blocks) = serde_json::from_slice::<Vec<NovelBlock>>(&bytes) {
-                return Ok(blocks);
-            }
-        }
+    if let Some(c) = cache::global()
+        && let Some(bytes) = c.get_content(&cache_key)
+        && let Ok(blocks) = serde_json::from_slice::<Vec<NovelBlock>>(&bytes)
+    {
+        return Ok(blocks);
     }
     let blocks = fetch_novel_volume_content_network(settings, path_word, volume_id)?;
-    if let Some(c) = cache::global() {
-        if let Ok(bytes) = serde_json::to_vec(&blocks) {
-            c.put_content(&cache_key, "json", &bytes);
-        }
+    if let Some(c) = cache::global()
+        && let Ok(bytes) = serde_json::to_vec(&blocks)
+    {
+        c.put_content(&cache_key, "json", &bytes);
     }
     Ok(blocks)
 }
