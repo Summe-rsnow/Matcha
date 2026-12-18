@@ -313,6 +313,8 @@ pub(super) fn detail_hero_card(
     };
 
     let meta_row_el = view()
+        .w_full()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .flex_wrap()
@@ -342,7 +344,7 @@ pub(super) fn detail_hero_card(
                     })
                     .unwrap_or_default()
             })
-            .flex_shrink(1.0)
+            .w_full()
             .min_w(px(0.0))
             .number_of_lines(2)
             .text_xs()

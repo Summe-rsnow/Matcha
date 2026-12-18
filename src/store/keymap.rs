@@ -107,6 +107,11 @@ pub(super) fn load_persisted_keymap(db: Option<&Database>) {
     }
 }
 
+/// Persists the current desktop keymap snapshot under `matcha.keymap.v1` in `Storage` & `redb`.
+pub fn persist_desktop_keymap() {
+    persist_keymap();
+}
+
 fn persist_keymap() {
     match desktop_keymap().to_persisted().to_json_string() {
         Ok(json) => {
@@ -242,5 +247,8 @@ mod tests {
             Some("ctrl+,")
         );
         assert_eq!(restored.effective_shortcut(actions::APP_SETTINGS), None);
+
+        assert!(restored.unbind(actions::APP_REFRESH).is_ok());
+        assert_eq!(restored.effective_shortcut(actions::APP_REFRESH), None);
     }
 }

@@ -10,6 +10,8 @@ pub const BOOKSHELF_TABLE: TableDefinition<&str, &str> = TableDefinition::new("b
 pub const SHELF_META_TABLE: TableDefinition<&str, &str> = TableDefinition::new("shelf_meta");
 pub const DOWNLOADS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("downloads");
 pub const HISTORY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("history");
+pub const SEARCH_HISTORY_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("search_history");
 pub const SETTINGS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("settings");
 pub const MANGA_READING_MODES_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("manga_reading_modes");
@@ -246,6 +248,12 @@ pub struct HistoryItem {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHistoryEntry {
+    pub query: String,
+    pub searched_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeSpeedResult {
     pub host: String,
@@ -259,6 +267,7 @@ pub struct NodeSpeedResult {
 pub struct AppSettings {
     pub language: String,
     pub theme: ThemeMode,
+    pub motion_preference: bento::motion::MotionPreference,
     pub accent_color: String,
     pub close_behavior: CloseBehavior,
     pub convert_t2s: bool,
@@ -300,6 +309,7 @@ impl Default for AppSettings {
         Self {
             language: "zh-CN".to_owned(),
             theme: ThemeMode::System,
+            motion_preference: bento::motion::MotionPreference::System,
             accent_color: "matcha".to_owned(),
             close_behavior: CloseBehavior::Ask,
             convert_t2s: true,

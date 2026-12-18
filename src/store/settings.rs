@@ -49,6 +49,15 @@ pub fn set_theme_mode(mode: ThemeMode) {
     mode.apply();
 }
 
+pub fn motion_preference() -> bento::motion::MotionPreference {
+    global::<SettingsState>().get().0.motion_preference
+}
+
+pub fn set_motion_preference(pref: bento::motion::MotionPreference) {
+    update_settings(|s| s.motion_preference = pref);
+    bento::motion::set_motion_preference(pref);
+}
+
 pub fn bookshelf_mobile_cols() -> u32 {
     if global::<SettingsState>().get().0.bookshelf_mobile_cols == 2 {
         2

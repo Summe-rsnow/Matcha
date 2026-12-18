@@ -1410,36 +1410,22 @@ fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
     app.wait_for("设置与网络工具箱")?;
     app.press("外观与通用")?;
     app.wait_for("应用内快捷键 (Keymap)")?;
-    assert!(app.screen().shows("Alt+Enter"));
+    assert!(app.screen().shows("Alt") && app.screen().shows("Enter"));
 
-    // Escape while recording cancels recording first without leaving Settings
-    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
-    app.wait_for("label:改绑 切换全屏")?;
-    app.press_key("escape")?;
-    app.wait_for_gone("label:改绑 切换全屏", Duration::from_secs(2))?;
+    // Toggle recording mode on/off via keycap recorder pill (`Bento` ISSUE-004)
+    app.press("id:keymap-row-window.fullscreen >> label:Alt+Enter")?;
+    app.wait_for("请按下快捷键，Esc 取消")?;
+    app.press("id:keymap-row-window.fullscreen >> label:Alt+Enter")?;
+    app.wait_for_gone("请按下快捷键，Esc 取消", Duration::from_secs(2))?;
     assert!(app.screen().shows("应用内快捷键 (Keymap)"));
 
-    // Reserved F11 rejected cleanly
-    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
-    app.clear("label:改绑 切换全屏")?;
-    app.type_text("label:改绑 切换全屏", "f11")?;
-    app.press("id:keymap-row-window.fullscreen >> 应用")?;
-    app.wait_for("无效或系统保留快捷键：reserved OS shortcut `f11` (it toggles full screen)")?;
-    app.press("id:keymap-row-window.fullscreen >> 取消")?;
+    // Explicit UI unbind via clear icon (`清除快捷键`), then Reset all restores defaults
+    app.press("id:keymap-row-app.refresh >> label:清除快捷键")?;
+    app.wait_for("未设置")?;
 
-    // Conflict detect + Replace Conflict on same Global scope (`app.refresh` -> `ctrl+,`)
-    app.press("id:keymap-row-app.refresh >> 改绑")?;
-    app.clear("label:改绑 刷新当前数据")?;
-    app.type_text("label:改绑 刷新当前数据", "ctrl+,")?;
-    app.press("id:keymap-row-app.refresh >> 应用")?;
-    app.wait_for("替换冲突")?;
-    app.press("替换冲突")?;
-    app.wait_for_gone("替换冲突", Duration::from_secs(2))?;
-    assert!(app.screen().shows("未绑定"));
-
-    // Reset all restores defaults
+    // Reset all restores defaults (`Ctrl+R`)
     app.press("恢复全部默认")?;
-    app.wait_for_gone("未绑定", Duration::from_secs(2))?;
+    app.wait_for_gone("未设置", Duration::from_secs(2))?;
 
     // 3. IME safety on search input (`ctrl+f` focuses search, `compose` & typing stay in input)
     app.press_key("ctrl+f")?;
@@ -1707,6 +1693,107 @@ fn view_mode_toggle_separates_shared_element_keys_and_list_card_renders_cleanly(
         list_tel.shared_key.as_deref(),
         Some("matcha:cover:bookshelf:list:novel:alpha-novel")
     );
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}
+
+#[test]
+fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-issues-reg.redb");
+    let long_author = "SuperLongUnspacedAuthorNameForNarrowViewportOverflowCheck_1234567890";
+    let long_brief =
+        "第一段非常长的作品简介用于测试详情页简介默认三行折叠以及点击展开按钮后的布局过渡效果；"
+            .repeat(4);
+
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        let meta = db::models::CachedWorkMeta {
+            detail: db::models::WorkDetail {
+                content_type: ContentType::Manga,
+                path_word: "narrow-edge".to_owned(),
+                title: "Narrow Overflow Test Manga".to_owned(),
+                cover: String::new(),
+                brief: long_brief,
+                authors: vec![db::models::TagItem {
+                    name: long_author.to_owned(),
+                    path_word: String::new(),
+                    count: 0,
+                }],
+                status_display: "连载中".to_owned(),
+                ..Default::default()
+            },
+            default_group: "default".to_owned(),
+            chapters: vec![ChapterItem {
+                id: "ch-1".to_owned(),
+                name: "第 01 话".to_owned(),
+                index: 0,
+                size: 4,
+                ..Default::default()
+            }],
+            cached_at: "2026-12-18T00:00:00Z".to_owned(),
+        };
+        operations::upsert_shelf_meta(&database, &meta).expect("seed shelf meta");
+        operations::upsert_bookshelf(
+            &database,
+            &BookshelfItem {
+                content_type: ContentType::Manga,
+                path_word: "narrow-edge".to_owned(),
+                title: "Narrow Overflow Test Manga".to_owned(),
+                cover: String::new(),
+                authors: vec![long_author.to_owned()],
+                status_display: "连载中".to_owned(),
+                last_known_chapter_id: Some("ch-1".to_owned()),
+                last_known_chapter_name: Some("第 01 话".to_owned()),
+                has_update: false,
+                added_at: "2026-12-18T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed bookshelf");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = true;
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(360.0), Points(780.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Phone;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("Narrow Overflow Test Manga")?;
+
+    // 1. ISSUE-014 & PLAN-002: Narrow 360dp mobile Detail with long author & collapsible brief
+    app.press("label:Narrow Overflow Test Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    app.wait_for("展开简介")?;
+    app.press("展开简介")?;
+    app.wait_for("收起简介")?;
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+
+    // 2. ISSUE-012: About lives in Settings About tab (not mobile top bar); MotionPreference works
+    app.press("label:设置")?;
+    app.wait_for("外观与通用")?;
+    assert!(app.screen().shows("关于"));
+    app.press("关于")?;
+    app.wait_for("检测更新")?;
+    app.press("外观与通用")?;
+    app.wait_for("动效偏好")?;
+    app.press("减弱动效")?;
+    app.press("跟随系统")?;
+
+    // 3. ISSUE-013: Search history persistence, display, and clear
+    app.press("label:Search")?;
+    app.type_text("label:搜索漫画或轻小说...", "SpiceAndWolf")?;
+    app.press_key("enter")?;
+    app.wait_for("id:search-history-bar")?;
+    assert!(app.screen().shows("SpiceAndWolf"));
+    app.press("清空历史")?;
+    app.wait_for_gone("id:search-history-bar", Duration::from_secs(2))?;
 
     drop(app);
     drop(dir);

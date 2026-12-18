@@ -432,6 +432,8 @@ pub fn work_list_card_scoped(
                             let a = authors.clone();
                             move || {
                                 text(a.clone())
+                                    .w_full()
+                                    .min_w(px(0.0))
                                     .number_of_lines(1)
                                     .text_xs()
                                     .text_color(move || text_color_role(TextRole::Secondary))

@@ -503,12 +503,61 @@ pub fn search_loading() -> bool {
 pub fn search_error() -> Option<String> {
     global::<SearchErrorState>().get().0
 }
+pub fn search_history() -> Vec<crate::db::models::SearchHistoryEntry> {
+    global::<SearchHistoryState>().get().0
+}
+
+fn record_search_query_history(keyword: &str) {
+    let trimmed = keyword.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let ts = chrono::Utc::now().to_rfc3339();
+    if let Some(db_arc) = current_db()
+        && let Ok(items) =
+            crate::db::operations::record_search_history(&db_arc.lock(), trimmed, &ts)
+    {
+        global::<SearchHistoryState>().set(SearchHistoryState(items));
+        return;
+    }
+    global::<SearchHistoryState>().update(|s| {
+        s.0.retain(|e| e.query != trimmed);
+        s.0.insert(
+            0,
+            crate::db::models::SearchHistoryEntry {
+                query: trimmed.to_owned(),
+                searched_at: ts,
+            },
+        );
+        s.0.truncate(20);
+    });
+}
+
+pub fn remove_search_history(query: &str) {
+    let trimmed = query.trim();
+    if let Some(db_arc) = current_db()
+        && let Ok(items) =
+            crate::db::operations::remove_search_history_item(&db_arc.lock(), trimmed)
+    {
+        global::<SearchHistoryState>().set(SearchHistoryState(items));
+        return;
+    }
+    global::<SearchHistoryState>().update(|s| s.0.retain(|e| e.query != trimmed));
+}
+
+pub fn clear_search_history() {
+    if let Some(db_arc) = current_db() {
+        let _ = crate::db::operations::clear_search_history(&db_arc.lock());
+    }
+    global::<SearchHistoryState>().set(SearchHistoryState(Vec::new()));
+}
 
 pub fn submit_search() {
     let q = global::<SearchQueryState>().get_untracked().0;
     if q.trim().is_empty() {
         return;
     }
+    record_search_query_history(&q);
     navigate(Route::Search);
     run_search(q, false);
 }

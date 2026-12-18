@@ -1,6 +1,7 @@
 //! Settings — Appearance, Language, Accent Color, Reader Status Bar & Desktop Keymap subsection.
 
 use bento::shell::{ThemeMode, is_mobile_platform};
+use bento::ui::motion_preference_picker;
 use nsh_core::prelude::*;
 
 use crate::i18n::Locale;
@@ -68,6 +69,14 @@ pub(super) fn appearance_section() -> impl IntoElement {
                             move || SharedString::from(t("SettingsThemeDark")),
                             || store::set_theme_mode(ThemeMode::Dark),
                         )),
+                ))
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsMotionPref")),
+                    move || SharedString::from(t("SettingsMotionPrefDesc")),
+                    motion_preference_picker(
+                        store::motion_preference,
+                        store::set_motion_preference,
+                    ),
                 ))
                 .child(
                     view()

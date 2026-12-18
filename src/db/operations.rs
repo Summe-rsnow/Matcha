@@ -7,7 +7,7 @@ use redb::{Database, ReadableDatabase, ReadableTable};
 use crate::db::models::{
     AppSettings, BOOKSHELF_TABLE, BookshelfItem, CachedWorkMeta, ContentType, DOWNLOADS_TABLE,
     DownloadStatus, DownloadTask, HISTORY_TABLE, HistoryItem, MANGA_READING_MODES_TABLE,
-    ReadingMode, SETTINGS_TABLE, SHELF_META_TABLE,
+    ReadingMode, SEARCH_HISTORY_TABLE, SETTINGS_TABLE, SHELF_META_TABLE, SearchHistoryEntry,
 };
 
 fn map_err(e: impl std::fmt::Display) -> String {
@@ -288,6 +288,97 @@ pub fn set_manga_reading_mode(
     Ok(())
 }
 
+const MAX_SEARCH_HISTORY: usize = 20;
+
+pub fn get_search_history(db: &Database) -> Result<Vec<SearchHistoryEntry>, String> {
+    let tx = db.begin_read().map_err(map_err)?;
+    let Ok(table) = tx.open_table(SEARCH_HISTORY_TABLE) else {
+        return Ok(Vec::new());
+    };
+    let mut items = Vec::new();
+    for entry in table.iter().map_err(map_err)? {
+        let (_, v) = entry.map_err(map_err)?;
+        if let Ok(item) = serde_json::from_str::<SearchHistoryEntry>(v.value()) {
+            items.push(item);
+        }
+    }
+    items.sort_by(|a, b| b.searched_at.cmp(&a.searched_at));
+    items.truncate(MAX_SEARCH_HISTORY);
+    Ok(items)
+}
+
+pub fn record_search_history(
+    db: &Database,
+    query: &str,
+    searched_at: &str,
+) -> Result<Vec<SearchHistoryEntry>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return get_search_history(db);
+    }
+    let mut items = get_search_history(db)?;
+    items.retain(|e| e.query != trimmed);
+    items.insert(
+        0,
+        SearchHistoryEntry {
+            query: trimmed.to_owned(),
+            searched_at: searched_at.to_owned(),
+        },
+    );
+    items.truncate(MAX_SEARCH_HISTORY);
+
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(SEARCH_HISTORY_TABLE).map_err(map_err)?;
+        let keys: Vec<String> = table
+            .iter()
+            .map_err(map_err)?
+            .filter_map(|r| r.ok().map(|(k, _)| k.value().to_owned()))
+            .collect();
+        for k in keys {
+            let _ = table.remove(k.as_str());
+        }
+        for item in &items {
+            let json = serde_json::to_string(item).map_err(map_err)?;
+            table
+                .insert(item.query.as_str(), json.as_str())
+                .map_err(map_err)?;
+        }
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(items)
+}
+
+pub fn remove_search_history_item(
+    db: &Database,
+    query: &str,
+) -> Result<Vec<SearchHistoryEntry>, String> {
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(SEARCH_HISTORY_TABLE).map_err(map_err)?;
+        let _ = table.remove(query.trim());
+    }
+    tx.commit().map_err(map_err)?;
+    get_search_history(db)
+}
+
+pub fn clear_search_history(db: &Database) -> Result<(), String> {
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(SEARCH_HISTORY_TABLE).map_err(map_err)?;
+        let keys: Vec<String> = table
+            .iter()
+            .map_err(map_err)?
+            .filter_map(|r| r.ok().map(|(k, _)| k.value().to_owned()))
+            .collect();
+        for k in keys {
+            table.remove(k.as_str()).map_err(map_err)?;
+        }
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +483,31 @@ mod tests {
         );
         set_manga_reading_mode(&db, "demo", None).unwrap();
         assert!(!get_manga_reading_modes(&db).unwrap().contains_key("demo"));
+
+        // Search history dedupe, 20-entry cap, single remove & clear
+        for i in 0..25 {
+            record_search_history(
+                &db,
+                &format!("query-{i:02}"),
+                &format!("2026-01-01T00:00:{i:02}Z"),
+            )
+            .unwrap();
+        }
+        let hist = get_search_history(&db).unwrap();
+        assert_eq!(hist.len(), 20);
+        assert_eq!(hist[0].query, "query-24");
+
+        // Re-submitting existing query promotes it to index 0 without growing length
+        let deduped = record_search_history(&db, "query-10", "2026-01-02T00:00:00Z").unwrap();
+        assert_eq!(deduped.len(), 20);
+        assert_eq!(deduped[0].query, "query-10");
+        assert_eq!(deduped.iter().filter(|e| e.query == "query-10").count(), 1);
+
+        let after_rm = remove_search_history_item(&db, "query-10").unwrap();
+        assert_eq!(after_rm.len(), 19);
+        assert!(after_rm.iter().all(|e| e.query != "query-10"));
+
+        clear_search_history(&db).unwrap();
+        assert!(get_search_history(&db).unwrap().is_empty());
     }
 }

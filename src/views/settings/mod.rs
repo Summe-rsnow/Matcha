@@ -6,12 +6,15 @@ mod keymap;
 mod network;
 mod storage;
 
+use bento::shell::horizontal_fading_scroll;
+use bento::ui::page_scroll_body_adaptive;
+use bento::updater::about_panel_with_tagline;
 use nsh_core::prelude::*;
 
 use crate::store::{self, SettingsSection};
 use crate::ui::{
-    TextRole, bottom_scroll_clearance, metrics, page_horizontal_padding, segmented_text_group,
-    segmented_text_item, t, text_color_role,
+    TextRole, metrics, page_horizontal_padding, segmented_text_group, segmented_text_item, t,
+    text_color_role,
 };
 
 pub fn settings_screen() -> impl IntoElement {
@@ -82,63 +85,69 @@ pub fn settings_screen() -> impl IntoElement {
                             },
                         ))
                         .child(
-                            segmented_text_group()
-                                .child(segmented_text_item(
-                                    || store::settings_section() == SettingsSection::Network,
-                                    move || SharedString::from(t("SettingsTabNetwork")),
-                                    || store::set_settings_section(SettingsSection::Network),
-                                ))
-                                .child(segmented_text_item(
-                                    || store::settings_section() == SettingsSection::Storage,
-                                    move || SharedString::from(t("SettingsTabStorage")),
-                                    || store::set_settings_section(SettingsSection::Storage),
-                                ))
-                                .child(segmented_text_item(
-                                    || store::settings_section() == SettingsSection::Appearance,
-                                    move || SharedString::from(t("SettingsTabAppearance")),
-                                    || store::set_settings_section(SettingsSection::Appearance),
-                                )),
+                            horizontal_fading_scroll(12.0).child(
+                                segmented_text_group()
+                                    .child(segmented_text_item(
+                                        || store::settings_section() == SettingsSection::Network,
+                                        move || SharedString::from(t("SettingsTabNetwork")),
+                                        || store::set_settings_section(SettingsSection::Network),
+                                    ))
+                                    .child(segmented_text_item(
+                                        || store::settings_section() == SettingsSection::Storage,
+                                        move || SharedString::from(t("SettingsTabStorage")),
+                                        || store::set_settings_section(SettingsSection::Storage),
+                                    ))
+                                    .child(segmented_text_item(
+                                        || store::settings_section() == SettingsSection::Appearance,
+                                        move || SharedString::from(t("SettingsTabAppearance")),
+                                        || store::set_settings_section(SettingsSection::Appearance),
+                                    ))
+                                    .child(segmented_text_item(
+                                        || store::settings_section() == SettingsSection::About,
+                                        move || SharedString::from(t("SettingsTabAbout")),
+                                        || store::set_settings_section(SettingsSection::About),
+                                    )),
+                            ),
                         ),
                 ),
         )
         .child(
-            scroll()
-                .flex_1()
-                .h_full()
-                .on_scroll(|e: &ScrollEvent| store::set_scroll_offset("settings", e.offset.y.0))
-                .child(
+            page_scroll_body_adaptive(
+                view().w_full().items_center().child(
                     view()
                         .w_full()
-                        .items_center()
-                        .pl(px(pad_l))
-                        .pr(px(pad_r))
-                        .pb(move || px(bottom_scroll_clearance()))
-                        .child(view().w_full().max_w(px(m.form_max_width)).child(dynamic(
-                            move || {
-                                match store::settings_section() {
-                                    SettingsSection::Network => network::network_section(
-                                        api_host,
-                                        web_host,
-                                        cdn_region,
-                                        proxy_mode,
-                                        proxy_host,
-                                        proxy_port,
-                                        net_advanced_open,
-                                    )
-                                    .into_element(),
-                                    SettingsSection::Storage => storage::storage_section(
-                                        download_dir,
-                                        api_limit_sig,
-                                        cover_mb_sig,
-                                        content_mb_sig,
-                                    )
-                                    .into_element(),
-                                    SettingsSection::Appearance => {
-                                        appearance::appearance_section().into_element()
-                                    }
-                                }
-                            },
-                        ))),
+                        .max_w(px(m.form_max_width))
+                        .child(dynamic(move || match store::settings_section() {
+                            SettingsSection::Network => network::network_section(
+                                api_host,
+                                web_host,
+                                cdn_region,
+                                proxy_mode,
+                                proxy_host,
+                                proxy_port,
+                                net_advanced_open,
+                            )
+                            .into_element(),
+                            SettingsSection::Storage => storage::storage_section(
+                                download_dir,
+                                api_limit_sig,
+                                cover_mb_sig,
+                                content_mb_sig,
+                            )
+                            .into_element(),
+                            SettingsSection::Appearance => {
+                                appearance::appearance_section().into_element()
+                            }
+                            SettingsSection::About => about_panel_with_tagline(
+                                crate::APP_META,
+                                move || SharedString::from(t("AppTagline")),
+                                store::update_status,
+                                || store::check_for_updates(crate::APP_META),
+                            )
+                            .into_element(),
+                        })),
                 ),
+            )
+            .on_scroll(|e: &ScrollEvent| store::set_scroll_offset("settings", e.offset.y.0)),
         )
 }

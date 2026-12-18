@@ -198,3 +198,13 @@ Responsible owner for all Matcha-side entries: `matcha` (shared controls delegat
   - `window.fullscreen` (`alt+enter`, `Global` — `F11` intentionally never bound and rejected if entered)
   - `reader.next_page` (`n`, `Page("reader")`), `reader.previous_page` (`p`, `Page("reader")`), `reader.toggle_hud` (`h`, `Page("reader")`)
 - `When::Auto` guarantees IME composition and text editing isolation; `any_modal_open` suspends commands beneath dialogs/sheets; `Escape` cancels shortcut recording before any page/modal navigation; overrides persist under `"matcha.keymap.v1"` in `redb` + `Storage`.
+
+---
+
+## 8. NSH 0.10.0 & Motion 2.1 Upgrade Notes (`v1.7.0`)
+
+- **Native Navigation Stack (`ISSUE` / `PLAN-002`)**: `shell/workspace.rs` uses `nsh_base::{nav_stack, nav_page}` for `Detail` push/pop with `.animation(shared_screen_animation())` (`ScreenAnimation::Shared`), predictive swipe-back (`on_dismiss`), and `bind_aux_navigation` (desktop `AuxClickButton::Back`).
+- **Mobile & Bottom Sheets (`PLAN-003`)**: Top-right mobile action count is capped at `<= 3`; Detail uses `48dp` circular back/refresh controls, a collapsible `line_clamp(3)` brief with `MotionToken::Layout` spring transitions, and `bento::ui::bottom_sheet` for secondary actions & category filters; Bookshelf supports 2/3-column mobile grid toggles (`bookshelf_mobile_cols`); horizontal filter strips use `horizontal_fading_scroll`.
+- **Virtualization & Responsive Grids (`ISSUE-003`)**: `ui/page.rs` (`paged_work_scroll_container_with_header`) and `bookshelf` use virtualized `list()` backed by `bento::responsive::CardGridSpec::media`.
+- **Settings, Keymap & Search History (`ISSUE-004/011/012/013/014`)**: `bento::ui::shortcut_recorder_button` handles live keycap capture, `Escape` cancel, `F11` reserved reject, conflict replacement, and unbinding; `page_scroll_body_adaptive` keeps scrollbars flush; Settings includes `About` (`about_panel_with_tagline`) and `motion_preference_picker`; `redb` `SEARCH_HISTORY_TABLE` persists deduplicated recent searches (max 20).
+- **Readers & Android Intent (`mochi v2.1.1`)**: Immersive readers bind `mochi::reader_immersive_status_bar` and `mochi::reader_orientation_lock().supported_orientations()`; `App` forwards OS share-sheet text (`next_open_text().await`) straight into search.

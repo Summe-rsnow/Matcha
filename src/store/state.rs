@@ -16,7 +16,7 @@ use redb::Database;
 use crate::db::models::{
     AppSettings, AudienceType, BookshelfItem, ChapterItem, ContentType, DownloadStatus,
     DownloadTask, FilterOptions, HistoryItem, HomeFeed, NodeSpeedResult, PagedWorks, RankDateType,
-    ReadingMode, WorkDetail, WorkSummary,
+    ReadingMode, SearchHistoryEntry, WorkDetail, WorkSummary,
 };
 use crate::db::{self, operations};
 use crate::i18n::Locale;
@@ -96,6 +96,7 @@ pub enum SettingsSection {
     Network,
     Storage,
     Appearance,
+    About,
 }
 
 /// Payload rendered by the global mobile bottom action sheet (`bento::ui::action_sheet`).
@@ -285,6 +286,8 @@ pub(super) struct SearchWorksState(pub(super) PagedWorks);
 pub(super) struct SearchLoadingState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct SearchErrorState(pub(super) Option<String>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchHistoryState(pub(super) Vec<SearchHistoryEntry>);
 
 // Bookshelf, Downloads & History
 #[derive(Default, Clone, PartialEq)]
@@ -605,13 +608,14 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
     };
     match opened {
         Ok(arc) => {
-            let (loaded_settings, loc, shelf, shelf_covers, hist, dls, manga_modes) = {
+            let (loaded_settings, loc, shelf, shelf_covers, hist, search_hist, dls, manga_modes) = {
                 let database = arc.lock();
                 let loaded_settings = operations::get_settings(&database).unwrap_or_default();
                 let loc = Locale::from_code(&loaded_settings.language);
                 let shelf = operations::get_bookshelf(&database).unwrap_or_default();
                 let shelf_covers: Vec<String> = shelf.iter().map(|s| s.cover.clone()).collect();
                 let hist = operations::get_history(&database).unwrap_or_default();
+                let search_hist = operations::get_search_history(&database).unwrap_or_default();
                 let mut dls = operations::get_downloads(&database).unwrap_or_default();
                 for t in &mut dls {
                     if matches!(
@@ -631,6 +635,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                     shelf,
                     shelf_covers,
                     hist,
+                    search_hist,
                     dls,
                     manga_modes,
                 )
@@ -674,10 +679,12 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                 global::<BookshelfState>().set(BookshelfState(shelf));
                 global::<DownloadsState>().set(DownloadsState(dls));
                 global::<HistoryState>().set(HistoryState(hist));
+                global::<SearchHistoryState>().set(SearchHistoryState(search_hist));
                 global::<ReaderHudState>().set(ReaderHudState(true));
                 global::<CacheStatsState>().set(CacheStatsState(init_stats));
             });
             loaded_settings.theme.apply();
+            bento::motion::set_motion_preference(loaded_settings.motion_preference);
             let _ = bento::theme_accent::apply_accent_theme(
                 crate::MATCHA_THEME_JSON,
                 &loaded_settings.accent_color,
