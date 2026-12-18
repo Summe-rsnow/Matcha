@@ -10,9 +10,9 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, WorkViewMode};
 use crate::store::{self, Route, ShelfFilter};
 use crate::ui::{
-    ButtonKind, TextRole, ValueTone, action, action_busy, empty_state, filter_chip, grid_gap,
-    metrics, page_horizontal_padding, screen_toolbar, status_badge, t, text_color_role,
-    work_scroll_container_with_header,
+    ButtonKind, TextRole, ValueTone, action, action_busy, empty_state, filter_chip,
+    grid_columns_and_width, metrics, page_horizontal_padding, screen_toolbar, status_badge, t,
+    text_color_role, work_scroll_container_with_header,
 };
 
 use banner::last_read_banner;
@@ -53,16 +53,7 @@ pub fn bookshelf_screen() -> impl IntoElement {
             .collect::<Vec<_>>()
     });
 
-    let cols = computed(move || {
-        let w = container_w.get();
-        let gap = grid_gap();
-        let compact = is_mobile || w < 540.0;
-        if compact {
-            ((w + gap) / (112.0 + gap)).floor().max(3.0) as u32
-        } else {
-            ((w + gap) / (168.0 + gap)).floor().max(2.0) as u32
-        }
-    });
+    let cols = computed(move || grid_columns_and_width(container_w.get()).0 as u32);
 
     let check_updates_btn = || {
         action_busy(

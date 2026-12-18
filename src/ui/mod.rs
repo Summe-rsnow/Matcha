@@ -229,14 +229,23 @@ pub fn format_short_datetime(raw: &str) -> String {
     trimmed.to_owned()
 }
 
-/// Shared horizontal & vertical gap for work grids (delegated to `bento::shell::LayoutMetrics`).
+/// Shared horizontal & vertical gap for work grids (delegated to `bento::responsive::CardGridSpec`).
 pub fn grid_gap() -> f32 {
-    metrics().grid_gap
+    bento::responsive::CardGridSpec::media(bento::shell::is_mobile_platform()).gap
 }
 
-/// Computes a responsive card width via `bento::shell::LayoutMetrics`.
+/// Computes `(columns, card_width)` via `bento::responsive::CardGridSpec::media`.
+pub fn grid_columns_and_width(container_w: f32) -> (usize, f32) {
+    let is_mobile = bento::shell::is_mobile_platform();
+    bento::responsive::grid_columns_and_width_for(
+        container_w,
+        bento::responsive::CardGridSpec::media(is_mobile),
+    )
+}
+
+/// Computes a responsive card width via `bento::responsive::CardGridSpec::media`.
 pub fn compute_card_width(container_w: f32) -> f32 {
-    metrics().compute_card_width(container_w)
+    grid_columns_and_width(container_w).1
 }
 
 /// Renders an asynchronously fetched remote cover image with distinct loading vs

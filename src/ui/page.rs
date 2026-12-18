@@ -1,6 +1,9 @@
 //! Shared page layout primitives, scroll containers, async state shells, and
 //! mobile action-sheet helpers to keep all Matcha screens DRY and platform-tuned.
 
+use std::collections::HashMap;
+
+use bento::responsive::{CardGridSpec, grid_columns_and_width_for};
 use bento::shell::{LayoutMetrics, SafeInsets, effective_safe_insets, is_mobile_platform};
 use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_base::theme;
@@ -252,7 +255,7 @@ pub fn work_scroll_container_with_header(
                 {
                     cw_sig.set(inner_w);
                 }
-                let next = m.compute_card_width(inner_w);
+                let next = grid_columns_and_width_for(inner_w, CardGridSpec::media(m.is_mobile)).1;
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
@@ -310,8 +313,32 @@ pub fn paged_work_scroll_container(
     )
 }
 
+fn paged_item_keys(items: &[WorkSummary]) -> Vec<String> {
+    let mut seen: HashMap<(crate::db::models::ContentType, &str), usize> =
+        HashMap::with_capacity(items.len());
+    items
+        .iter()
+        .map(|item| {
+            let entry = seen
+                .entry((item.content_type, item.path_word.as_str()))
+                .or_insert(0);
+            *entry += 1;
+            if *entry == 1 {
+                format!("{}:{}", item.content_type.key_prefix(), item.path_word)
+            } else {
+                format!(
+                    "{}:{}#{}",
+                    item.content_type.key_prefix(),
+                    item.path_word,
+                    *entry
+                )
+            }
+        })
+        .collect()
+}
+
 /// Paginated works scroll container with an optional scrollable `header` placed
-/// directly above the grid/list (e.g. Category filter bars scrolling naturally with content).
+/// directly above a virtualized grid/list (`list()` + `CardGridSpec::media`).
 #[allow(clippy::too_many_arguments)]
 pub fn paged_work_scroll_container_with_header(
     scroll_key: &'static str,
@@ -331,6 +358,12 @@ pub fn paged_work_scroll_container_with_header(
     let last_top_tick = stored(0u64);
     let m = metrics();
     let is_mobile = m.is_mobile;
+    let spec = CardGridSpec::media(is_mobile);
+    let cols_sig = signal(if is_mobile {
+        spec.compact_min_cols
+    } else {
+        spec.min_cols.max(4)
+    });
 
     effect(move || {
         let tick = store::scroll_top_tick(scroll_key);
@@ -352,34 +385,43 @@ pub fn paged_work_scroll_container_with_header(
         }
     });
 
-    let has_more_tracked = move || {
-        let p = paged();
-        !p.items.is_empty() && p.items.len() < p.total
-    };
-    let has_more_untracked = move || {
-        let p = untracked(paged);
-        !p.items.is_empty() && p.items.len() < p.total
-    };
+    let paged_memo = computed(paged);
+    let has_more_tracked =
+        move || paged_memo.with(|p| !p.items.is_empty() && p.items.len() < p.total);
+    let has_more_untracked =
+        move || paged_memo.with_untracked(|p| !p.items.is_empty() && p.items.len() < p.total);
+    let empty_state_kind = computed(move || {
+        if paged_memo.with(|p| !p.items.is_empty()) {
+            3u8
+        } else if loading() {
+            0u8
+        } else if error().is_some() {
+            1u8
+        } else {
+            2u8
+        }
+    });
 
     let py_end = raw_pull_y;
 
     let inner_content = dynamic(move || {
-        let data = paged();
-        let is_loading = loading();
+        let kind = empty_state_kind.get();
         let is_list = store::work_view_mode() == WorkViewMode::List;
+        let cols = if is_list { 1 } else { cols_sig.get().max(1) };
         let (pad_l, pad_r) = page_horizontal_padding();
 
-        if is_loading && data.items.is_empty() {
-            let count = if is_mobile { 6 } else { 12 };
-            return view()
-                .w_full()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
-                .child(work_grid_skeleton(is_list, card_w.get(), count))
-                .into_element();
-        }
-        if data.items.is_empty() {
-            if let Some(err_msg) = error() {
+        match kind {
+            0 => {
+                let count = if is_mobile { 6 } else { 12 };
+                return view()
+                    .w_full()
+                    .pl(px(pad_l))
+                    .pr(px(pad_r))
+                    .child(work_grid_skeleton(is_list, card_w.get(), count))
+                    .into_element();
+            }
+            1 => {
+                let err_msg = error().unwrap_or_default();
                 return view()
                     .test_id("paged-error-state")
                     .w_full()
@@ -400,59 +442,79 @@ pub fn paged_work_scroll_container_with_header(
                     ))
                     .into_element();
             }
-            return if let Some(hint_key) = empty_hint_key {
-                view()
-                    .py_12()
-                    .child(empty_state(
-                        move || SharedString::from(t("NoResults")),
-                        move || SharedString::from(t(hint_key)),
-                    ))
-                    .into_element()
-            } else {
-                view()
-                    .py_12()
-                    .items_center()
-                    .child(
-                        text(move || t("NoResults"))
-                            .text_sm()
-                            .text_color(move || theme().muted_foreground),
-                    )
-                    .into_element()
-            };
+            2 => {
+                return if let Some(hint_key) = empty_hint_key {
+                    view()
+                        .py_12()
+                        .child(empty_state(
+                            move || SharedString::from(t("NoResults")),
+                            move || SharedString::from(t(hint_key)),
+                        ))
+                        .into_element()
+                } else {
+                    view()
+                        .py_12()
+                        .items_center()
+                        .child(
+                            text(move || t("NoResults"))
+                                .text_sm()
+                                .text_color(move || theme().muted_foreground),
+                        )
+                        .into_element()
+                };
+            }
+            _ => {}
         }
 
-        let has_more = data.items.len() < data.total;
-        let mut grid = if is_list {
-            view().w_full().pl(px(pad_l)).pr(px(pad_r)).gap_2p5()
+        let gap = spec.gap;
+        let mut virtual_list = list(
+            move || paged_memo.with(|p| p.items.len()),
+            move |at| {
+                let cell_data = computed(move || {
+                    paged_memo.with(|p| {
+                        let item = p.items.get(at.index()).cloned()?;
+                        let dup = p
+                            .items
+                            .iter()
+                            .filter(|x| {
+                                x.content_type == item.content_type && x.path_word == item.path_word
+                            })
+                            .count();
+                        Some((item, dup))
+                    })
+                });
+                dynamic(move || {
+                    let Some((item, dup)) = cell_data.get() else {
+                        return view().into_element();
+                    };
+                    let badge = if ranked { Some(at.index() + 1) } else { None };
+                    work_item_view_scoped(
+                        item,
+                        badge,
+                        move || card_w.get(),
+                        Some((scroll_key, at.index(), dup)),
+                    )
+                })
+            },
+        )
+        .key(format!("{scroll_key}-paged-{cols}-{is_list}"))
+        .keys(move || paged_memo.with(|p| paged_item_keys(&p.items)))
+        .viewport(ListViewport::Parent)
+        .on_viewable_items_change(move |v: &ViewableItems| {
+            store::set_scope_viewable_range(scroll_key, v.viewable);
+        });
+
+        virtual_list = if is_list {
+            virtual_list
+                .row_gap(px(10.0))
+                .estimated_item_size(px(140.0))
         } else {
-            view()
-                .w_full()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
-                .flex_row()
-                .flex_wrap()
-                .gap(px(grid_gap()))
+            virtual_list
+                .columns(cols as u32)
+                .column_gap(px(gap))
+                .row_gap(px(gap))
+                .estimated_item_size(px(if is_mobile { 208.0 } else { 286.0 }))
         };
-        let mut counts: std::collections::HashMap<(crate::db::models::ContentType, String), usize> =
-            std::collections::HashMap::new();
-        for item in &data.items {
-            *counts
-                .entry((item.content_type, item.path_word.clone()))
-                .or_insert(0) += 1;
-        }
-        for (idx, item) in data.items.into_iter().enumerate() {
-            let badge = if ranked { Some(idx + 1) } else { None };
-            let dup = counts
-                .get(&(item.content_type, item.path_word.clone()))
-                .copied()
-                .unwrap_or(1);
-            grid = grid.child(work_item_view_scoped(
-                item,
-                badge,
-                move || card_w.get(),
-                Some((scroll_key, idx, dup)),
-            ));
-        }
 
         let footer = if is_mobile {
             view()
@@ -462,7 +524,7 @@ pub fn paged_work_scroll_container_with_header(
                 .justify_center()
                 .gap_1p5()
                 .child(when(
-                    move || has_more && !loading(),
+                    move || has_more_tracked() && !loading(),
                     move || {
                         view()
                             .items_center()
@@ -482,7 +544,7 @@ pub fn paged_work_scroll_container_with_header(
                     },
                 ))
                 .child(when(
-                    move || has_more && loading(),
+                    move || has_more_tracked() && loading(),
                     || {
                         text(move || t("LoadingMore"))
                             .text_xs()
@@ -490,7 +552,7 @@ pub fn paged_work_scroll_container_with_header(
                     },
                 ))
                 .child(when(
-                    move || !has_more,
+                    move || !has_more_tracked(),
                     || {
                         text(move || t("AllLoaded"))
                             .text_xs()
@@ -498,33 +560,39 @@ pub fn paged_work_scroll_container_with_header(
                     },
                 ))
                 .into_element()
-        } else if has_more {
-            view()
-                .w_full()
-                .items_center()
-                .child(action(
-                    ButtonKind::Secondary,
-                    move || SharedString::from(t("LoadMore")),
-                    on_load_more,
-                ))
-                .into_element()
         } else {
             view()
                 .w_full()
-                .py_2()
-                .items_center()
-                .child(
-                    text(move || t("AllLoaded"))
-                        .text_xs()
-                        .text_color(move || text_color_role(TextRole::Secondary)),
-                )
+                .child(when(has_more_tracked, move || {
+                    view().w_full().items_center().child(action(
+                        ButtonKind::Secondary,
+                        move || SharedString::from(t("LoadMore")),
+                        on_load_more,
+                    ))
+                }))
+                .child(when(
+                    move || !has_more_tracked(),
+                    || {
+                        view().w_full().py_2().items_center().child(
+                            text(move || t("AllLoaded"))
+                                .text_xs()
+                                .text_color(move || text_color_role(TextRole::Secondary)),
+                        )
+                    },
+                ))
                 .into_element()
         };
 
         view()
             .w_full()
             .gap_4()
-            .child(grid)
+            .child(
+                view()
+                    .w_full()
+                    .pl(px(pad_l))
+                    .pr(px(pad_r))
+                    .child(virtual_list),
+            )
             .child(footer)
             .into_element()
     });
@@ -590,7 +658,10 @@ pub fn paged_work_scroll_container_with_header(
             let (pad_l, pad_r) = page_horizontal_padding();
             let inner_w = (b.size.width.0 - pad_l - pad_r).max(0.0);
             if inner_w > 100.0 {
-                let next = m.compute_card_width(inner_w);
+                let (next_cols, next) = grid_columns_and_width_for(inner_w, spec);
+                if cols_sig.get_untracked() != next_cols {
+                    cols_sig.set(next_cols);
+                }
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
