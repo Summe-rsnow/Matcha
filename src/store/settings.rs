@@ -363,14 +363,16 @@ pub fn set_download_image_concurrency(n: u8) {
     update_settings(|s| s.download_image_concurrency = clamped);
 }
 pub fn set_accent_color(accent: String) {
-    let trimmed = accent.trim().to_owned();
+    let trimmed = accent.trim();
     if trimmed.is_empty() {
         return;
     }
-    let resolved = if bento::theme_accent::resolve_accent_hex(&trimmed).is_some()
-        || trimmed.eq_ignore_ascii_case("default")
-    {
-        trimmed
+    let resolved = if trimmed.eq_ignore_ascii_case("default") {
+        "default".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("system") {
+        "system".to_owned()
+    } else if bento::theme_accent::resolve_accent_hex(trimmed).is_some() {
+        trimmed.to_owned()
     } else {
         return;
     };

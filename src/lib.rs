@@ -50,6 +50,9 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     store::load();
+    bento::theme_accent::bind_accent_theme(crate::MATCHA_THEME_JSON, || {
+        store::settings().accent_color
+    });
 
     // Forward OS / Android share-sheet text (`Application.on("openText")`) directly into search
     spawn(async move {

@@ -1756,7 +1756,7 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
         .expect("seed bookshelf");
     }
 
-    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_DB.lock().unwrap() = Some(db_path.clone());
     *PENDING_MOBILE.lock().unwrap() = true;
     let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
     let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
@@ -1772,10 +1772,15 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.wait_for("展开简介")?;
     app.press("展开简介")?;
     app.wait_for("收起简介")?;
+    // Verify `更多操作` bottom sheet renders body content (not blank) and controls are clickable.
+    app.press("label:更多操作")?;
+    app.wait_for("选择章节下载")?;
+    app.press("选择章节下载")?;
+    app.wait_for_gone("选择章节下载", Duration::from_secs(2))?;
     app.press("返回")?;
     app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
 
-    // 2. ISSUE-012: About lives in Settings About tab (not mobile top bar); MotionPreference works
+    // 2. ISSUE-012: About lives in Settings About tab (not mobile top bar); MotionPreference & System Accent work
     app.press("label:设置")?;
     app.wait_for("外观与通用")?;
     assert!(app.screen().shows("关于"));
@@ -1784,6 +1789,7 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.press("外观与通用")?;
     app.wait_for("动效偏好")?;
     app.press("减弱动效")?;
+    app.press("id:accent-chip-system")?;
     app.press("跟随系统")?;
 
     // 3. ISSUE-013: Search history persistence, display, and clear
@@ -1796,6 +1802,11 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.wait_for_gone("id:search-history-bar", Duration::from_secs(2))?;
 
     drop(app);
+    {
+        let database = db::open_at(&db_path).expect("reopen db");
+        let saved = operations::get_settings(&database).expect("read saved settings");
+        assert_eq!(saved.accent_color, "system");
+    }
     drop(dir);
     drop(guard);
     Ok(())
