@@ -58,17 +58,21 @@ pub fn set_motion_preference(pref: bento::motion::MotionPreference) {
     bento::motion::set_motion_preference(pref);
 }
 
-pub fn bookshelf_mobile_cols() -> u32 {
-    if global::<SettingsState>().get().0.bookshelf_mobile_cols == 2 {
-        2
-    } else {
-        3
-    }
+pub fn card_size() -> bento::responsive::CardSize {
+    global::<SettingsState>().get().0.card_size
 }
 
-pub fn set_bookshelf_mobile_cols(cols: u32) {
-    let clamped = if cols == 2 { 2 } else { 3 };
-    update_settings(|s| s.bookshelf_mobile_cols = clamped);
+pub fn set_card_size(size: bento::responsive::CardSize) {
+    update_settings(|s| s.card_size = size);
+}
+
+pub fn haptics_enabled() -> bool {
+    global::<SettingsState>().get().0.haptics_enabled
+}
+
+pub fn set_haptics_enabled(enabled: bool) {
+    update_settings(|s| s.haptics_enabled = enabled);
+    bento::motion::set_haptics_enabled(enabled);
 }
 
 pub fn reader_orientation_lock() -> mochi::ReaderOrientationLock {

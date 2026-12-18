@@ -685,6 +685,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             });
             loaded_settings.theme.apply();
             bento::motion::set_motion_preference(loaded_settings.motion_preference);
+            bento::motion::set_haptics_enabled(loaded_settings.haptics_enabled);
             let _ = bento::theme_accent::apply_accent_theme(
                 crate::MATCHA_THEME_JSON,
                 &loaded_settings.accent_color,

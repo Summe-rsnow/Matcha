@@ -236,6 +236,26 @@ pub fn work_scroll_container_with_header(
             .child(content),
     );
 
+    effect(move || {
+        let sz = store::card_size();
+        let (vh, iw, _) = last_metrics.get();
+        if iw > 100.0 {
+            let next = grid_columns_and_width_for(iw, CardGridSpec::media_sized(m.is_mobile, sz)).1;
+            if (card_w.get_untracked() - next).abs() > 1.5 {
+                card_w.set(next);
+            }
+            publish_work_viewport_metrics(
+                scroll_key,
+                untracked(|| store::scroll_offset(scroll_key)),
+                vh,
+                iw,
+                next,
+                header_h.get(),
+                124.0,
+            );
+        }
+    });
+
     scroll()
         .element_ref(&scroll_ref)
         .flex_1()
@@ -255,7 +275,11 @@ pub fn work_scroll_container_with_header(
                 {
                     cw_sig.set(inner_w);
                 }
-                let next = grid_columns_and_width_for(inner_w, CardGridSpec::media(m.is_mobile)).1;
+                let next = grid_columns_and_width_for(
+                    inner_w,
+                    CardGridSpec::media_sized(m.is_mobile, untracked(store::card_size)),
+                )
+                .1;
                 if (card_w.get_untracked() - next).abs() > 1.5 {
                     card_w.set(next);
                 }
@@ -358,7 +382,7 @@ pub fn paged_work_scroll_container_with_header(
     let last_top_tick = stored(0u64);
     let m = metrics();
     let is_mobile = m.is_mobile;
-    let spec = CardGridSpec::media(is_mobile);
+    let spec = CardGridSpec::media_sized(is_mobile, untracked(store::card_size));
     let cols_sig = signal(if is_mobile {
         spec.compact_min_cols
     } else {
@@ -644,6 +668,30 @@ pub fn paged_work_scroll_container_with_header(
             .child(inner_content),
     );
 
+    effect(move || {
+        let sz = store::card_size();
+        let (vh, iw, _) = last_paged_metrics.get();
+        if iw > 100.0 {
+            let live_spec = CardGridSpec::media_sized(m.is_mobile, sz);
+            let (next_cols, next) = grid_columns_and_width_for(iw, live_spec);
+            if cols_sig.get_untracked() != next_cols {
+                cols_sig.set(next_cols);
+            }
+            if (card_w.get_untracked() - next).abs() > 1.5 {
+                card_w.set(next);
+            }
+            publish_work_viewport_metrics(
+                scroll_key,
+                untracked(|| store::scroll_offset(scroll_key)),
+                vh,
+                iw,
+                next,
+                paged_header_h.get(),
+                140.0,
+            );
+        }
+    });
+
     let scroll_el = scroll()
         .element_ref(&scroll_ref)
         .flex_1()
@@ -658,7 +706,8 @@ pub fn paged_work_scroll_container_with_header(
             let (pad_l, pad_r) = page_horizontal_padding();
             let inner_w = (b.size.width.0 - pad_l - pad_r).max(0.0);
             if inner_w > 100.0 {
-                let (next_cols, next) = grid_columns_and_width_for(inner_w, spec);
+                let live_spec = CardGridSpec::media_sized(m.is_mobile, untracked(store::card_size));
+                let (next_cols, next) = grid_columns_and_width_for(inner_w, live_spec);
                 if cols_sig.get_untracked() != next_cols {
                     cols_sig.set(next_cols);
                 }

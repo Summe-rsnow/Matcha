@@ -1767,6 +1767,7 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.wait_for("Narrow Overflow Test Manga")?;
 
     // 1. ISSUE-014 & PLAN-002: Narrow 360dp mobile Detail with long author & collapsible brief
+    assert!(!app.screen().shows("2 列") && !app.screen().shows("3 列"));
     app.press("label:Narrow Overflow Test Manga")?;
     app.wait_for("id:detail-hero-cover")?;
     app.wait_for("展开简介")?;
@@ -1788,6 +1789,10 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.wait_for("检测更新")?;
     app.press("外观与通用")?;
     app.wait_for("动效偏好")?;
+    app.wait_for("卡片大小")?;
+    assert!(app.screen().shows("触感震动反馈"));
+    app.press("大")?;
+    app.press("label:Haptic feedback")?;
     app.press("减弱动效")?;
     app.press("id:accent-chip-system")?;
     app.press("跟随系统")?;
@@ -1806,6 +1811,8 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
         let database = db::open_at(&db_path).expect("reopen db");
         let saved = operations::get_settings(&database).expect("read saved settings");
         assert_eq!(saved.accent_color, "system");
+        assert_eq!(saved.card_size, bento::responsive::CardSize::Large);
+        assert!(saved.haptics_enabled);
     }
     drop(dir);
     drop(guard);

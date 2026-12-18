@@ -234,12 +234,12 @@ pub fn grid_gap() -> f32 {
     bento::responsive::CardGridSpec::media(bento::shell::is_mobile_platform()).gap
 }
 
-/// Computes `(columns, card_width)` via `bento::responsive::CardGridSpec::media`.
+/// Computes `(columns, card_width)` via `bento::responsive::CardGridSpec::media_sized`.
 pub fn grid_columns_and_width(container_w: f32) -> (usize, f32) {
     let is_mobile = bento::shell::is_mobile_platform();
     bento::responsive::grid_columns_and_width_for(
         container_w,
-        bento::responsive::CardGridSpec::media(is_mobile),
+        bento::responsive::CardGridSpec::media_sized(is_mobile, store::card_size()),
     )
 }
 

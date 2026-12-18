@@ -1,5 +1,6 @@
 //! Settings — Appearance, Language, Accent Color, Reader Status Bar & Desktop Keymap subsection.
 
+use bento::responsive::CardSize;
 use bento::shell::{ThemeMode, is_mobile_platform};
 use bento::ui::motion_preference_picker;
 use nsh_core::prelude::*;
@@ -93,6 +94,31 @@ pub(super) fn appearance_section() -> impl IntoElement {
                             store::set_accent_color,
                         )),
                 )
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsCardSize")),
+                    move || SharedString::from(t("SettingsCardSizeDesc")),
+                    segmented_text_group()
+                        .child(segmented_text_item(
+                            || store::card_size() == CardSize::Small,
+                            move || SharedString::from(t("SettingsCardSizeSmall")),
+                            || store::set_card_size(CardSize::Small),
+                        ))
+                        .child(segmented_text_item(
+                            || store::card_size() == CardSize::Large,
+                            move || SharedString::from(t("SettingsCardSizeLarge")),
+                            || store::set_card_size(CardSize::Large),
+                        )),
+                ))
+                .child(setting_row(
+                    move || SharedString::from(t("SettingsHaptics")),
+                    move || SharedString::from(t("SettingsHapticsDesc")),
+                    toggle_switch(
+                        store::haptics_enabled,
+                        "Haptic feedback",
+                        None,
+                        store::set_haptics_enabled,
+                    ),
+                ))
                 .child(setting_row(
                     move || SharedString::from(t("ReaderStatusBarSetting")),
                     move || SharedString::from(t("ReaderStatusBarSettingDesc")),
