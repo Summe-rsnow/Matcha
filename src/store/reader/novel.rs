@@ -65,22 +65,8 @@ pub fn open_novel_reader(
     READER_PREFETCH_PAUSED.store(false, Ordering::Release);
 
     let preloaded_blocks: Option<Vec<NovelBlock>> = {
-        let mut found = None;
-        if let Some(db_arc) = current_db()
-            && let Ok(Some(dl)) =
-                operations::get_download(&db_arc.lock(), ContentType::Novel, &path_word, &volume_id)
-            && dl.status == DownloadStatus::Completed
-            && let Some(ref blocks_path) = dl.novel_blocks_path
-            && let Ok(raw) = std::fs::read_to_string(blocks_path)
-            && let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw)
-        {
-            found = Some(blocks);
-        }
-        if found.is_none() {
-            let cfg = global::<SettingsState>().get_untracked().0;
-            found = source::peek_novel_volume_content_cached(&cfg, &path_word, &volume_id);
-        }
-        found
+        let cfg = global::<SettingsState>().get_untracked().0;
+        source::peek_novel_volume_content_cached(&cfg, &path_word, &volume_id)
     };
 
     if let Some(blocks) = preloaded_blocks {
@@ -192,34 +178,30 @@ pub fn novel_next_volume() {
 }
 
 fn load_novel_volume_async(path_word: String, volume_id: String) {
-    // Offline-first: load locally downloaded novel blocks if present on disk
-    if let Some(db_arc) = current_db()
-        && let Ok(Some(dl)) =
-            operations::get_download(&db_arc.lock(), ContentType::Novel, &path_word, &volume_id)
-        && dl.status == DownloadStatus::Completed
-        && let Some(ref blocks_path) = dl.novel_blocks_path
-        && let Ok(raw) = std::fs::read_to_string(blocks_path)
-        && let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw)
-    {
-        for b in &blocks {
-            if let NovelBlock::Illustration { src, .. } = b {
-                request_content_image(src);
-            }
-        }
-        batch(|| {
-            global::<NovelBlocksState>().set(NovelBlocksState(blocks));
-            global::<ReaderErrorState>().set(ReaderErrorState(None));
-            global::<ReaderLoadingState>().set(ReaderLoadingState(false));
-        });
-        return;
-    }
-
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let cfg = global::<SettingsState>().get_untracked().0;
     let vid_check = volume_id.clone();
+    let db_opt = current_db();
     spawn_root(async move {
-        let res =
-            blocking(move || source::get_novel_volume_content(&cfg, &path_word, &volume_id)).await;
+        let res = blocking(move || -> Result<Vec<NovelBlock>, String> {
+            // Offline-first: load locally downloaded novel blocks on the blocking pool.
+            if let Some(db_arc) = db_opt
+                && let Ok(Some(dl)) = operations::get_download(
+                    &db_arc.lock(),
+                    ContentType::Novel,
+                    &path_word,
+                    &volume_id,
+                )
+                && dl.status == DownloadStatus::Completed
+                && let Some(ref blocks_path) = dl.novel_blocks_path
+                && let Ok(raw) = std::fs::read_to_string(blocks_path)
+                && let Ok(blocks) = serde_json::from_str::<Vec<NovelBlock>>(&raw)
+            {
+                return Ok(blocks);
+            }
+            source::get_novel_volume_content(&cfg, &path_word, &volume_id)
+        })
+        .await;
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
             || !matches!(
                 global::<RouteState>().get_untracked().0,

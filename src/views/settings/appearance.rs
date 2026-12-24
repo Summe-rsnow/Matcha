@@ -2,14 +2,14 @@
 
 use bento::responsive::CardSize;
 use bento::shell::{ThemeMode, is_mobile_platform};
-use bento::ui::motion_preference_picker;
+use bento::ui::{motion_preference_picker, toggle_switch_labeled};
 use nsh_core::prelude::*;
 
 use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
     TextRole, accent_color_picker, card, icons, section_title_with_icon, segmented_text_group,
-    segmented_text_item, setting_row, t, text_color_role, toggle_switch,
+    segmented_text_item, setting_row, t, text_color_role,
 };
 
 use super::keymap::desktop_keymap_card;
@@ -29,9 +29,9 @@ pub(super) fn appearance_section() -> impl IntoElement {
                 .child(setting_row(
                     move || SharedString::from(t("SettingsT2s")),
                     move || SharedString::from(t("SettingsT2sDesc")),
-                    toggle_switch(
+                    toggle_switch_labeled(
                         || store::settings().convert_t2s,
-                        "Traditional to Simplified",
+                        move || SharedString::from(t("SettingsT2s")),
                         None,
                         store::set_convert_t2s,
                     ),
@@ -112,9 +112,9 @@ pub(super) fn appearance_section() -> impl IntoElement {
                 .child(setting_row(
                     move || SharedString::from(t("SettingsHaptics")),
                     move || SharedString::from(t("SettingsHapticsDesc")),
-                    toggle_switch(
+                    toggle_switch_labeled(
                         store::haptics_enabled,
-                        "Haptic feedback",
+                        move || SharedString::from(t("SettingsHaptics")),
                         None,
                         store::set_haptics_enabled,
                     ),
@@ -122,9 +122,9 @@ pub(super) fn appearance_section() -> impl IntoElement {
                 .child(setting_row(
                     move || SharedString::from(t("ReaderStatusBarSetting")),
                     move || SharedString::from(t("ReaderStatusBarSettingDesc")),
-                    toggle_switch(
+                    toggle_switch_labeled(
                         || store::settings().reader_show_status_bar,
-                        "Reader bottom status bar",
+                        move || SharedString::from(t("ReaderStatusBarSetting")),
                         None,
                         store::set_reader_show_status_bar,
                     ),

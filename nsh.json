@@ -1,8 +1,8 @@
 {
   "name": "Matcha",
   "id": "com.xcmm.matcha",
-  "version": "1.7.2",
-  "build": 17,
+  "version": "1.8.0",
+  "build": 18,
   "singleInstance": true,
   "icon": "assets/icon.png",
   "appearance": "system",
@@ -21,6 +21,7 @@
   },
   "android": {
     "minSdk": 33,
+    "targetSdk": 35,
     "extractNativeLibs": false
   }
 }

@@ -15,8 +15,6 @@ pub fn history_screen() -> impl IntoElement {
     let scroll_ref = element_ref();
     let restored = stored(false);
     let m = metrics();
-    let (pad_l, pad_r) = page_horizontal_padding();
-
     let history_items = computed(store::history);
 
     let mut page = view()
@@ -31,8 +29,8 @@ pub fn history_screen() -> impl IntoElement {
             move || {
                 view()
                     .w_full()
-                    .pl(px(pad_l))
-                    .pr(px(pad_r))
+                    .pl(move || px(page_horizontal_padding().0))
+                    .pr(move || px(page_horizontal_padding().1))
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -85,8 +83,8 @@ pub fn history_screen() -> impl IntoElement {
             .child(
                 when(move || history_items.with(Vec::is_empty), move || {
                     view()
-                        .pl(px(pad_l))
-                        .pr(px(pad_r))
+                        .pl(move || px(page_horizontal_padding().0))
+                        .pr(move || px(page_horizontal_padding().1))
                         .py_12()
                         .pb(move || px(bottom_scroll_clearance()))
                         .child(empty_state(
@@ -97,8 +95,8 @@ pub fn history_screen() -> impl IntoElement {
                 .otherwise(move || {
                     view()
                         .w_full()
-                        .pl(px(pad_l))
-                        .pr(px(pad_r))
+                        .pl(move || px(page_horizontal_padding().0))
+                        .pr(move || px(page_horizontal_padding().1))
                         .pb(move || px(bottom_scroll_clearance()))
                         .child(
                             list(

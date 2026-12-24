@@ -6,12 +6,12 @@
 
 **轻量纯净原生在线漫画与轻小说阅读器**
 
-基于 **Rust + [NSH](https://github.com/longbridge/nsh) `0.10.0` + [Bento](https://github.com/Summe-rsnow/Bento) `v2.1.4` + [Mochi](https://github.com/Summe-rsnow/Mochi) `v2.1.3`** 构建，纯原生渲染，无广告、无 JavaScript 运行时开销。
+基于 **Rust + [NSH](https://github.com/longbridge/nsh) `0.11.0` + [Bento](https://github.com/Summe-rsnow/Bento) `v2.2.0` + [Mochi](https://github.com/Summe-rsnow/Mochi) `v2.2.0`** 构建，纯原生渲染，无广告、无 JavaScript 运行时开销。
 
 <p>
   <a href="https://github.com/Summe-rsnow/Matcha/releases"><img src="https://img.shields.io/github/v/release/Summe-rsnow/Matcha?style=flat-square&label=Release&color=10b981" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Rust-2024-orange?style=flat-square&logo=rust" alt="Rust 2024" />
-  <img src="https://img.shields.io/badge/NSH-0.10.0-6366f1?style=flat-square" alt="NSH 0.10.0" />
+  <img src="https://img.shields.io/badge/NSH-0.11.0-6366f1?style=flat-square" alt="NSH 0.11.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Android%2013%2B-0ea5e9?style=flat-square" alt="Platform Windows | Android 13+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-146c2e?style=flat-square" alt="License Apache-2.0" /></a>
 </p>

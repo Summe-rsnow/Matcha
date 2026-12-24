@@ -42,8 +42,11 @@ pub(super) fn shelf_virtual_list(
     items: Memo<Vec<BookshelfItem>>,
     is_mobile: bool,
 ) -> impl IntoElement {
-    let (pl, pr) = page_horizontal_padding();
-    view().w_full().pl(px(pl)).pr(px(pr)).child(
+    view()
+        .w_full()
+        .pl(move || px(page_horizontal_padding().0))
+        .pr(move || px(page_horizontal_padding().1))
+        .child(
         list(
             move || items.with(Vec::len),
             move |at| {
@@ -126,6 +129,7 @@ pub(super) fn shelf_virtual_list(
                                     .w_full()
                                     .h_full()
                                     .shared_element(shared_key)
+                                    .shared_resize(nsh_core::SharedResize::Scale)
                                     .shared_transition(shared_element_transition)
                                     .child(remote_cover_image_reactive(
                                         move || {
@@ -364,9 +368,12 @@ pub(super) fn shelf_virtual_grid(
     cols: u32,
     is_mobile: bool,
 ) -> impl IntoElement {
-    let (pl, pr) = page_horizontal_padding();
     let gap = grid_gap();
-    view().w_full().pl(px(pl)).pr(px(pr)).child(
+    view()
+        .w_full()
+        .pl(move || px(page_horizontal_padding().0))
+        .pr(move || px(page_horizontal_padding().1))
+        .child(
         list(
             move || items.with(Vec::len),
             move |at| {
@@ -461,6 +468,7 @@ pub(super) fn shelf_virtual_grid(
                                             .rounded_t(cover_radius)
                                             .overflow_hidden()
                                             .shared_element(shared_key)
+                                            .shared_resize(nsh_core::SharedResize::Scale)
                                             .shared_transition(shared_element_transition)
                                             .child(remote_cover_image_reactive(
                                                 move || {

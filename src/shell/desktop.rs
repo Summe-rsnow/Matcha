@@ -11,7 +11,7 @@ use bento::shell::{
 use bento::updater::UpdateStatus;
 use mochi::hud::bind_frameless_reader_chrome;
 use nsh_base::theme;
-use nsh_core::element::desktop::{MenuItem, WindowRef, quit, set_tray, tray};
+use nsh_core::element::desktop::{MenuItem, Tray, WindowRef, quit, set_tray, tray};
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
@@ -32,60 +32,14 @@ pub(super) fn install_desktop_hooks(
         close_confirm_open.set(true);
     });
 
-    // System tray reflecting live downloads, CloseBehavior, and AutoStart
+    // System tray: rebuild menu dynamically on `on_menu_open`; only react to locale and
+    // coarse download count for tooltip text so `CloseBehavior` updates never interrupt open menus.
     let win_tray = win.clone();
     let active_dls = computed(store::active_download_count);
     effect(move || {
-        let behavior = store::close_behavior();
-        let loc = store::locale();
-        let dl_count = active_dls.get();
-
-        let win_click = win_tray.clone();
-        let win_toggle = win_tray.clone();
-        let win_shelf = win_tray.clone();
-        let win_dls = win_tray.clone();
-        let win_about = win_tray.clone();
-
-        let dl_count_s = dl_count.to_string();
-        let tooltip = if dl_count > 0 {
-            crate::i18n::tf(
-                loc,
-                "TrayTooltipDownloading",
-                &[("version", crate::APP_VERSION), ("count", &dl_count_s)],
-            )
-        } else {
-            crate::i18n::tf(loc, "TrayTooltipIdle", &[("version", crate::APP_VERSION)])
-        };
-
-        set_tray(
-            tray()
-                .icon(icons::tray_icon_src())
-                .tooltip(tooltip)
-                .on_click(move |_| toggle_window_visibility(&win_click))
-                .menu([
-                    MenuItem::new(crate::i18n::t(loc, "TrayShowHide"))
-                        .on_select(move || toggle_window_visibility(&win_toggle)),
-                    MenuItem::new(crate::i18n::t(loc, "TrayBookshelf")).on_select(move || {
-                        restore_and_focus_window(&win_shelf);
-                        store::navigate(Route::Bookshelf);
-                    }),
-                    MenuItem::new(crate::i18n::t(loc, "TrayDownloads")).on_select(move || {
-                        restore_and_focus_window(&win_dls);
-                        store::navigate(Route::Downloads);
-                    }),
-                    MenuItem::new(crate::i18n::t(loc, "TrayCheckUpdates"))
-                        .on_select(store::check_bookshelf_updates),
-                    MenuItem::separator(),
-                    autostart_tray_item(),
-                    close_behavior_submenu(behavior, store::set_close_behavior),
-                    MenuItem::separator(),
-                    MenuItem::new(crate::i18n::t(loc, "TrayAbout")).on_select(move || {
-                        restore_and_focus_window(&win_about);
-                        store::set_about_open(true);
-                    }),
-                    MenuItem::new(crate::i18n::t(loc, "TrayQuit")).on_select(quit),
-                ]),
-        );
+        let _ = store::locale();
+        let _ = active_dls.get();
+        set_tray(build_matcha_tray(win_tray.clone()));
     });
     cleanup(|| set_tray(None));
 
@@ -149,6 +103,61 @@ pub(super) fn install_desktop_hooks(
             _ => {}
         },
     );
+}
+
+fn build_matcha_tray(win_tray: WindowRef) -> Tray {
+    let behavior = untracked(store::close_behavior);
+    let loc = untracked(store::locale);
+    let dl_count = untracked(store::active_download_count);
+
+    let win_click = win_tray.clone();
+    let win_toggle = win_tray.clone();
+    let win_shelf = win_tray.clone();
+    let win_dls = win_tray.clone();
+    let win_about = win_tray.clone();
+    let win_open = win_tray;
+
+    let dl_count_s = dl_count.to_string();
+    let tooltip = if dl_count > 0 {
+        crate::i18n::tf(
+            loc,
+            "TrayTooltipDownloading",
+            &[("version", crate::APP_VERSION), ("count", &dl_count_s)],
+        )
+    } else {
+        crate::i18n::tf(loc, "TrayTooltipIdle", &[("version", crate::APP_VERSION)])
+    };
+
+    tray()
+        .icon(icons::tray_icon_src())
+        .tooltip(tooltip)
+        .on_click(move |_| toggle_window_visibility(&win_click))
+        .on_menu_open(move || {
+            set_tray(build_matcha_tray(win_open.clone()));
+        })
+        .menu([
+            MenuItem::new(crate::i18n::t(loc, "TrayShowHide"))
+                .on_select(move || toggle_window_visibility(&win_toggle)),
+            MenuItem::new(crate::i18n::t(loc, "TrayBookshelf")).on_select(move || {
+                restore_and_focus_window(&win_shelf);
+                store::navigate(Route::Bookshelf);
+            }),
+            MenuItem::new(crate::i18n::t(loc, "TrayDownloads")).on_select(move || {
+                restore_and_focus_window(&win_dls);
+                store::navigate(Route::Downloads);
+            }),
+            MenuItem::new(crate::i18n::t(loc, "TrayCheckUpdates"))
+                .on_select(store::check_bookshelf_updates),
+            MenuItem::separator(),
+            autostart_tray_item(),
+            close_behavior_submenu(behavior, store::set_close_behavior),
+            MenuItem::separator(),
+            MenuItem::new(crate::i18n::t(loc, "TrayAbout")).on_select(move || {
+                restore_and_focus_window(&win_about);
+                store::set_about_open(true);
+            }),
+            MenuItem::new(crate::i18n::t(loc, "TrayQuit")).on_select(quit),
+        ])
 }
 
 fn title_bar() -> impl IntoElement {

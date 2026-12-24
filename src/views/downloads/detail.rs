@@ -152,8 +152,6 @@ pub(super) fn render_work_download_detail(
         list
     });
 
-    let (pad_l, pad_r) = page_horizontal_padding();
-
     when(
         move || tasks.with(Vec::is_empty),
         move || {
@@ -166,8 +164,8 @@ pub(super) fn render_work_download_detail(
     .otherwise(move || {
         view()
             .w_full()
-            .pl(px(pad_l))
-            .pr(px(pad_r))
+            .pl(move || px(page_horizontal_padding().0))
+            .pr(move || px(page_horizontal_padding().1))
             .pb(move || px(bottom_scroll_clearance()))
             .child(
                 list(

@@ -1,7 +1,7 @@
 //! Online Search results screen.
 
 use bento::shell::horizontal_fading_scroll;
-use bento::ui::icon_action_with_tip;
+use bento::ui::{focus_ring, icon_action_with_tip};
 use nsh_core::prelude::*;
 
 use crate::store;
@@ -15,7 +15,6 @@ pub fn search_screen() -> impl IntoElement {
     let m = metrics();
     let card_w = signal(if m.is_mobile { 112.0_f32 } else { 168.0_f32 });
 
-    let (pad_l, pad_r) = crate::ui::page_horizontal_padding();
     let mut page = view()
         .flex_1()
         .h_full()
@@ -26,7 +25,11 @@ pub fn search_screen() -> impl IntoElement {
         page = page.child(when(
             || !store::search_query().trim().is_empty(),
             move || {
-                view().w_full().pl(px(pad_l)).pr(px(pad_r)).child(
+                view()
+                    .w_full()
+                    .pl(move || px(crate::ui::page_horizontal_padding().0))
+                    .pr(move || px(crate::ui::page_horizontal_padding().1))
+                    .child(
                     text(move || {
                         format!(
                             "\"{}\" · {}",
@@ -93,6 +96,7 @@ pub fn search_screen() -> impl IntoElement {
                                         store::set_search_query(&q_run);
                                         store::submit_search();
                                     })
+                                    .focus_visible(focus_ring)
                                     .accessibility_label(Some(SharedString::from(q_lbl.clone())))
                                     .child(
                                         text(q_chip)
@@ -105,7 +109,13 @@ pub fn search_screen() -> impl IntoElement {
                             .child(icon_action_with_tip(
                                 crate::ui::IconKind::Subtle,
                                 icons::CLOSE,
-                                move || SharedString::from(format!("Remove {}", q_rm_tip)),
+                                move || {
+                                    SharedString::from(format!(
+                                        "{} {}",
+                                        t("DownloadDeleteSelected"),
+                                        q_rm_tip
+                                    ))
+                                },
                                 move || SharedString::from(t("SearchHistoryClear")),
                                 || false,
                                 move || store::remove_search_history(&q_rm),
@@ -118,8 +128,8 @@ pub fn search_screen() -> impl IntoElement {
             view()
                 .test_id("search-history-bar")
                 .w_full()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
+                .pl(move || px(crate::ui::page_horizontal_padding().0))
+                .pr(move || px(crate::ui::page_horizontal_padding().1))
                 .gap_1p5()
                 .child(
                     view()

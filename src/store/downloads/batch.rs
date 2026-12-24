@@ -75,12 +75,7 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
                 Err(e) => Err(e.to_string()),
             }
         } else {
-            match nsh_core::element::pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await
-            {
-                Ok(Some(mut paths)) if !paths.is_empty() => Ok(Some(paths.remove(0))),
-                Ok(_) => Ok(None),
-                Err(e) => Err(e.to_string()),
-            }
+            nsh_core::prelude::file_dialog().open_folder().await
         };
 
         let dest_dir = match dest_res {

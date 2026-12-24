@@ -52,7 +52,6 @@ pub fn settings_screen() -> impl IntoElement {
 
     let m = metrics();
     let is_mobile = m.is_mobile;
-    let (pad_l, pad_r) = page_horizontal_padding();
 
     view()
         .flex_1()
@@ -63,8 +62,8 @@ pub fn settings_screen() -> impl IntoElement {
             view()
                 .w_full()
                 .items_center()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
+                .pl(move || px(page_horizontal_padding().0))
+                .pr(move || px(page_horizontal_padding().1))
                 .child(
                     view()
                         .w_full()

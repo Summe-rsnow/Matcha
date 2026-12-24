@@ -310,11 +310,14 @@ pub(super) fn storage_section(
                         .text_xs()
                         .text_color(move || text_color_role(TextRole::Secondary)),
                     )
-                    .child(text_field(
-                        move || download_dir.get(),
-                        store::download_dir_display,
-                        move |v: &str| download_dir.set(v.to_owned()),
-                    ))
+                    .child(
+                        text_field(
+                            move || download_dir.get(),
+                            store::download_dir_display,
+                            move |v: &str| download_dir.set(v.to_owned()),
+                        )
+                        .auto_correct(false),
+                    )
                     .child(
                         view()
                             .flex_row()

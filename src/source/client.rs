@@ -156,7 +156,11 @@ fn build_agent_uncached(key: &AgentCacheKey) -> ureq::Agent {
         let uri = format!("{scheme}://{}:{}", key.proxy_host, key.proxy_port);
         if let Ok(proxy) = ureq::Proxy::new(&uri) {
             cfg = cfg.proxy(Some(proxy));
+        } else {
+            cfg = cfg.proxy(None);
         }
+    } else {
+        cfg = cfg.proxy(None);
     }
     cfg.build().into()
 }

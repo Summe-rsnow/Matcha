@@ -134,6 +134,7 @@ fn render_spotlight_carousel(
                                         .w_full()
                                         .h_full()
                                         .shared_element(move || sk())
+                                        .shared_resize(nsh_core::SharedResize::Scale)
                                         .shared_transition(shared_element_transition)
                                         .child(remote_cover_image(c, ResizeMode::Cover))
                                 },
@@ -438,8 +439,11 @@ pub fn discover_screen() -> impl IntoElement {
             let ct = store::content_type();
             let slots = store::discover_slots();
             let is_list = store::work_view_mode() == WorkViewMode::List;
-            let (pad_l, pad_r) = page_horizontal_padding();
-            let mut root = view().w_full().pl(px(pad_l)).pr(px(pad_r)).gap_5();
+            let mut root = view()
+                .w_full()
+                .pl(move || px(page_horizontal_padding().0))
+                .pr(move || px(page_horizontal_padding().1))
+                .gap_5();
 
             match ct {
                 ContentType::Manga => {

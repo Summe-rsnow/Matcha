@@ -17,7 +17,9 @@ const DEFAULT_VISIBLE_THEMES: usize = 16;
 pub fn category_screen() -> impl IntoElement {
     let m = metrics();
     let card_w = signal(if m.is_mobile { 112.0_f32 } else { 168.0_f32 });
-    let (pad_l, pad_r) = page_horizontal_padding();
+    let theme_tags = computed(|| store::filter_options().themes);
+    let region_tags = computed(|| store::filter_options().regions);
+    let ordering_tags = computed(|| store::filter_options().orderings);
 
     let mut page = view()
         .flex_1()
@@ -47,8 +49,8 @@ pub fn category_screen() -> impl IntoElement {
             .child(
                 horizontal_fading_scroll(14.0).w_full().child(
                     view()
-                        .pl(px(pad_l))
-                        .pr(px(pad_r))
+                        .pl(move || px(page_horizontal_padding().0))
+                        .pr(move || px(page_horizontal_padding().1))
                         .flex_row()
                         .items_center()
                         .gap_1p5()
@@ -59,15 +61,15 @@ pub fn category_screen() -> impl IntoElement {
                             move || SharedString::from(t("FilterButton")),
                             move || filter_sheet_open.set(true),
                         ))
-                        .child(dynamic(|| {
-                            let opts = store::filter_options();
-                            let cur = store::cat_ordering();
+                        .child(dynamic(move || {
+                            let tags = ordering_tags.get();
                             let mut row = view().flex_row().items_center().gap_1p5();
-                            for tag in opts.orderings {
+                            for tag in tags {
                                 let pw = tag.path_word.clone();
-                                let active = cur == pw;
+                                let pw_sel = pw.clone();
+                                let selected = computed(move || store::cat_ordering() == pw_sel);
                                 row = row.child(filter_chip(
-                                    move || active,
+                                    move || selected.get(),
                                     tag.name,
                                     move || store::set_cat_ordering(pw.clone()),
                                 ));
@@ -82,18 +84,17 @@ pub fn category_screen() -> impl IntoElement {
                 move || SharedString::from(t("FilterButton")),
                 None,
                 0.78,
-                || {
+                move || {
                     view()
                         .w_full()
                         .gap_3()
                         .child(dynamic(move || {
-                            let opts = store::filter_options();
-                            if opts.themes.is_empty() && store::filter_opts_loading() {
+                            let themes = theme_tags.get();
+                            if themes.is_empty() && store::filter_opts_loading() {
                                 return filter_chips_skeleton().into_element();
                             }
-                            let cur = store::cat_theme();
                             let expanded = store::cat_themes_expanded();
-                            let total_themes = opts.themes.len();
+                            let total_themes = themes.len();
                             let limit = if expanded || total_themes <= DEFAULT_VISIBLE_THEMES {
                                 total_themes
                             } else {
@@ -105,11 +106,12 @@ pub fn category_screen() -> impl IntoElement {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_1p5();
-                            for tag in opts.themes.into_iter().take(limit) {
+                            for tag in themes.into_iter().take(limit) {
                                 let pw = tag.path_word.clone();
-                                let active = cur == pw;
+                                let pw_sel = pw.clone();
+                                let selected = computed(move || store::cat_theme() == pw_sel);
                                 row = row.child(filter_chip(
-                                    move || active,
+                                    move || selected.get(),
                                     tag.name,
                                     move || store::set_cat_theme(pw.clone()),
                                 ));
@@ -134,15 +136,15 @@ pub fn category_screen() -> impl IntoElement {
                             }
                             row.into_element()
                         }))
-                        .child(dynamic(|| {
-                            let opts = store::filter_options();
-                            let cur = store::cat_region();
+                        .child(dynamic(move || {
+                            let regions = region_tags.get();
                             let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                            for tag in opts.regions {
+                            for tag in regions {
                                 let pw = tag.path_word.clone();
-                                let active = cur == pw;
+                                let pw_sel = pw.clone();
+                                let selected = computed(move || store::cat_region() == pw_sel);
                                 row = row.child(filter_chip(
-                                    move || active,
+                                    move || selected.get(),
                                     tag.name,
                                     move || store::set_cat_region(pw.clone()),
                                 ));
@@ -155,17 +157,17 @@ pub fn category_screen() -> impl IntoElement {
     } else {
         // Multi-row filter bars scroll naturally with the works list instead of staying pinned
         view()
-            .pl(px(pad_l))
-            .pr(px(pad_r))
+            .pl(move || px(page_horizontal_padding().0))
+            .pr(move || px(page_horizontal_padding().1))
             .gap_2()
             .child(dynamic(move || {
-                let opts = store::filter_options();
+                let themes = theme_tags.get();
                 let opts_loading = store::filter_opts_loading();
                 let opts_err = store::filter_opts_error();
-                if opts.themes.is_empty() && opts_loading {
+                if themes.is_empty() && opts_loading {
                     return filter_chips_skeleton().into_element();
                 }
-                if opts.themes.is_empty()
+                if themes.is_empty()
                     && let Some(err) = opts_err
                 {
                     return view()
@@ -190,9 +192,8 @@ pub fn category_screen() -> impl IntoElement {
                         ))
                         .into_element();
                 }
-                let cur = store::cat_theme();
                 let expanded = store::cat_themes_expanded();
-                let total_themes = opts.themes.len();
+                let total_themes = themes.len();
                 let limit = if expanded || total_themes <= DEFAULT_VISIBLE_THEMES {
                     total_themes
                 } else {
@@ -204,11 +205,12 @@ pub fn category_screen() -> impl IntoElement {
                     .flex_wrap()
                     .items_center()
                     .gap_1p5();
-                for tag in opts.themes.into_iter().take(limit) {
+                for tag in themes.into_iter().take(limit) {
                     let pw = tag.path_word.clone();
-                    let active = cur == pw;
+                    let pw_sel = pw.clone();
+                    let selected = computed(move || store::cat_theme() == pw_sel);
                     row = row.child(filter_chip(
-                        move || active,
+                        move || selected.get(),
                         tag.name,
                         move || store::set_cat_theme(pw.clone()),
                     ));
@@ -235,30 +237,30 @@ pub fn category_screen() -> impl IntoElement {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(dynamic(|| {
-                        let opts = store::filter_options();
-                        let cur = store::cat_region();
+                    .child(dynamic(move || {
+                        let regions = region_tags.get();
                         let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                        for tag in opts.regions {
+                        for tag in regions {
                             let pw = tag.path_word.clone();
-                            let active = cur == pw;
+                            let pw_sel = pw.clone();
+                            let selected = computed(move || store::cat_region() == pw_sel);
                             row = row.child(filter_chip(
-                                move || active,
+                                move || selected.get(),
                                 tag.name,
                                 move || store::set_cat_region(pw.clone()),
                             ));
                         }
                         row
                     }))
-                    .child(dynamic(|| {
-                        let opts = store::filter_options();
-                        let cur = store::cat_ordering();
+                    .child(dynamic(move || {
+                        let orderings = ordering_tags.get();
                         let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                        for tag in opts.orderings {
+                        for tag in orderings {
                             let pw = tag.path_word.clone();
-                            let active = cur == pw;
+                            let pw_sel = pw.clone();
+                            let selected = computed(move || store::cat_ordering() == pw_sel);
                             row = row.child(filter_chip(
-                                move || active,
+                                move || selected.get(),
                                 tag.name,
                                 move || store::set_cat_ordering(pw.clone()),
                             ));

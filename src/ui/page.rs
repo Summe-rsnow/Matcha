@@ -90,11 +90,10 @@ pub fn screen_toolbar(
     hide_title_on_mobile: bool,
 ) -> impl IntoElement {
     let mobile = is_mobile_platform();
-    let (pad_l, pad_r) = page_horizontal_padding();
     let mut row = view()
         .w_full()
-        .pl(px(pad_l))
-        .pr(px(pad_r))
+        .pl(move || px(page_horizontal_padding().0))
+        .pr(move || px(page_horizontal_padding().1))
         .flex_row()
         .items_center()
         .justify_between()
@@ -260,6 +259,7 @@ pub fn work_scroll_container_with_header(
         .element_ref(&scroll_ref)
         .flex_1()
         .w_full()
+        .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .on_scroll(move |e: &ScrollEvent| {
             let y = e.offset.y.0;
             store::set_scroll_offset(scroll_key, y);
@@ -432,15 +432,14 @@ pub fn paged_work_scroll_container_with_header(
         let kind = empty_state_kind.get();
         let is_list = store::work_view_mode() == WorkViewMode::List;
         let cols = if is_list { 1 } else { cols_sig.get().max(1) };
-        let (pad_l, pad_r) = page_horizontal_padding();
 
         match kind {
             0 => {
                 let count = if is_mobile { 6 } else { 12 };
                 return view()
                     .w_full()
-                    .pl(px(pad_l))
-                    .pr(px(pad_r))
+                    .pl(move || px(page_horizontal_padding().0))
+                    .pr(move || px(page_horizontal_padding().1))
                     .child(work_grid_skeleton(is_list, card_w.get(), count))
                     .into_element();
             }
@@ -613,8 +612,8 @@ pub fn paged_work_scroll_container_with_header(
             .child(
                 view()
                     .w_full()
-                    .pl(px(pad_l))
-                    .pr(px(pad_r))
+                    .pl(move || px(page_horizontal_padding().0))
+                    .pr(move || px(page_horizontal_padding().1))
                     .child(virtual_list),
             )
             .child(footer)
@@ -696,6 +695,7 @@ pub fn paged_work_scroll_container_with_header(
         .element_ref(&scroll_ref)
         .flex_1()
         .w_full()
+        .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .on_scroll(move |e: &ScrollEvent| {
             let y = e.offset.y.0;
             store::set_scroll_offset(scroll_key, y);

@@ -100,8 +100,6 @@ pub(super) fn render_grouped_work_list(
             .collect::<Vec<_>>()
     });
 
-    let (pad_l, pad_r) = page_horizontal_padding();
-
     when(
         move || groups.with(Vec::is_empty),
         move || {
@@ -114,8 +112,8 @@ pub(super) fn render_grouped_work_list(
     .otherwise(move || {
         view()
             .w_full()
-            .pl(px(pad_l))
-            .pr(px(pad_r))
+            .pl(move || px(page_horizontal_padding().0))
+            .pr(move || px(page_horizontal_padding().1))
             .pb(move || px(bottom_scroll_clearance()))
             .child(
                 list(

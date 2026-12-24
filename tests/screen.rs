@@ -1778,6 +1778,11 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.wait_for("选择章节下载")?;
     app.press("选择章节下载")?;
     app.wait_for_gone("选择章节下载", Duration::from_secs(2))?;
+    // Offline test runs can emit a top-anchored DNS error toast over the Back button.
+    if app.screen().matches("label:关闭提示")? {
+        app.press("label:关闭提示")?;
+        app.wait_for_gone("label:关闭提示", Duration::from_secs(2))?;
+    }
     app.press("返回")?;
     app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
 
@@ -1792,7 +1797,7 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.wait_for("卡片大小")?;
     assert!(app.screen().shows("触感震动反馈"));
     app.press("大")?;
-    app.press("label:Haptic feedback")?;
+    app.press("label:触感震动反馈")?;
     app.press("减弱动效")?;
     app.press("id:accent-chip-system")?;
     app.press("跟随系统")?;

@@ -23,6 +23,7 @@ fn cover_card(w: f32, h: f32) -> impl IntoElement {
         view()
             .test_id("detail-hero-cover")
             .shared_element(store::detail_shared_element_key)
+            .shared_resize(nsh_core::SharedResize::Scale)
             .shared_transition(shared_element_transition)
             .w_full()
             .h_full()
@@ -179,25 +180,23 @@ pub(super) fn detail_hero_card(
         .into_element(),
     );
 
-    let shelf_btn = dynamic(move || {
-        let in_shelf =
-            store::detail().is_some_and(|d| store::is_in_bookshelf(d.content_type, &d.path_word));
-        touch_wrap(
-            is_mobile,
-            action(
-                ButtonKind::Secondary,
-                move || {
-                    SharedString::from(if in_shelf {
-                        t("BookshelfAdded")
-                    } else {
-                        t("BookshelfAdd")
-                    })
-                },
-                store::toggle_bookshelf_for_detail,
-            )
-            .into_element(),
+    let shelf_btn = touch_wrap(
+        is_mobile,
+        action(
+            ButtonKind::Secondary,
+            move || {
+                let in_shelf = store::detail()
+                    .is_some_and(|d| store::is_in_bookshelf(d.content_type, &d.path_word));
+                SharedString::from(if in_shelf {
+                    t("BookshelfAdded")
+                } else {
+                    t("BookshelfAdd")
+                })
+            },
+            store::toggle_bookshelf_for_detail,
         )
-    });
+        .into_element(),
+    );
 
     let enqueue_all_chapters = move || {
         let Some(d) = untracked(store::detail) else {

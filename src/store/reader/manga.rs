@@ -90,30 +90,13 @@ pub fn open_manga_reader(
     // switching back and forth between cached chapters happens in ONE atomic batch
     // without flickering loading=true / pages=[] or ever setting MangaPageIdxState(usize::MAX).
     let preloaded_pages: Option<Vec<String>> = {
-        let mut found = None;
-        if let Some(db_arc) = current_db()
-            && let Ok(Some(dl)) = operations::get_download(
-                &db_arc.lock(),
-                ContentType::Manga,
-                &path_word,
-                &chapter_id,
-            )
-            && dl.status == DownloadStatus::Completed
-            && !dl.local_files.is_empty()
-            && Path::new(&dl.local_files[0]).exists()
-        {
-            found = Some(dl.local_files);
-        }
-        if found.is_none() {
-            let key = (path_word.clone(), chapter_id.clone());
-            found = CHAPTER_PAGES_CACHE.lock().get(&key).cloned();
-        }
+        let key = (path_word.clone(), chapter_id.clone());
+        let mut found = CHAPTER_PAGES_CACHE.lock().get(&key).cloned();
         if found.is_none() {
             let cfg = global::<SettingsState>().get_untracked().0;
             if let Some(cached_pages) =
                 source::peek_manga_chapter_pages_cached(&cfg, &path_word, &chapter_id)
             {
-                let key = (path_word.clone(), chapter_id.clone());
                 CHAPTER_PAGES_CACHE.lock().insert(key, cached_pages.clone());
                 found = Some(cached_pages);
             }
@@ -257,31 +240,7 @@ fn resolve_loaded_manga_page(requested: usize, page_count: usize) -> usize {
 }
 
 fn load_manga_pages_async(path_word: String, chapter_id: String) {
-    // 1. Offline-first: use locally downloaded chapter files if present on disk
-    if let Some(db_arc) = current_db()
-        && let Ok(Some(dl)) =
-            operations::get_download(&db_arc.lock(), ContentType::Manga, &path_word, &chapter_id)
-        && dl.status == DownloadStatus::Completed
-        && !dl.local_files.is_empty()
-        && Path::new(&dl.local_files[0]).exists()
-    {
-        let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
-            usize::MAX
-        } else {
-            global::<MangaPageIdxState>().get_untracked().0
-        };
-        let cur_page = resolve_loaded_manga_page(requested, dl.local_files.len());
-        batch(|| {
-            global::<MangaPageIdxState>().set(MangaPageIdxState(cur_page));
-            global::<MangaPagesState>().set(MangaPagesState(dl.local_files));
-            global::<ReaderErrorState>().set(ReaderErrorState(None));
-            global::<ReaderLoadingState>().set(ReaderLoadingState(false));
-        });
-        prefetch_manga_around(cur_page);
-        return;
-    }
-
-    // 2. Memory chapter pages cache (e.g. from cross-chapter prefetch)
+    // 1. Memory chapter pages cache (e.g. from cross-chapter prefetch)
     let key = (path_word.clone(), chapter_id.clone());
     if let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned() {
         let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
@@ -303,10 +262,27 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
     let seq = READER_REQ_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let cfg = global::<SettingsState>().get_untracked().0;
     let cid_check = chapter_id.clone();
+    let db_opt = current_db();
     spawn_root(async move {
-        let res =
-            blocking(move || source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id)).await;
-        if let Ok(Ok(ref pages)) = res {
+        let res = blocking(move || -> (bool, Result<Vec<String>, String>) {
+            // 2. Offline-first: check locally downloaded chapter files on the blocking pool.
+            if let Some(db_arc) = db_opt
+                && let Ok(Some(dl)) = operations::get_download(
+                    &db_arc.lock(),
+                    ContentType::Manga,
+                    &path_word,
+                    &chapter_id,
+                )
+                && dl.status == DownloadStatus::Completed
+                && !dl.local_files.is_empty()
+                && Path::new(&dl.local_files[0]).exists()
+            {
+                return (true, Ok(dl.local_files));
+            }
+            (false, source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id))
+        })
+        .await;
+        if let Ok((false, Ok(ref pages))) = res {
             CHAPTER_PAGES_CACHE.lock().insert(key, pages.clone());
         }
         if READER_REQ_SEQ.load(Ordering::SeqCst) != seq
@@ -319,7 +295,7 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
             return;
         }
         match res {
-            Ok(Ok(pages)) => {
+            Ok((_, Ok(pages))) => {
                 let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
                     usize::MAX
                 } else {
@@ -334,7 +310,7 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
                 });
                 prefetch_manga_around(cur_page);
             }
-            Ok(Err(e)) => batch(|| {
+            Ok((_, Err(e))) => batch(|| {
                 global::<ReaderErrorState>().set(ReaderErrorState(Some(e)));
                 global::<ReaderLoadingState>().set(ReaderLoadingState(false));
             }),

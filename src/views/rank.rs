@@ -13,7 +13,6 @@ pub fn rank_screen() -> impl IntoElement {
     let m = metrics();
     let card_w = signal(if m.is_mobile { 112.0_f32 } else { 168.0_f32 });
 
-    let (pad_l, pad_r) = crate::ui::page_horizontal_padding();
     let controls = view()
         .flex_row()
         .flex_wrap()
@@ -62,8 +61,8 @@ pub fn rank_screen() -> impl IntoElement {
     let header = if m.is_mobile {
         view()
             .w_full()
-            .pl(px(pad_l))
-            .pr(px(pad_r))
+            .pl(move || px(crate::ui::page_horizontal_padding().0))
+            .pr(move || px(crate::ui::page_horizontal_padding().1))
             .child(controls)
             .into_element()
     } else {

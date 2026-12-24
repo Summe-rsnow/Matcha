@@ -69,48 +69,53 @@ pub fn downloads_screen() -> impl IntoElement {
     let manage_mode = signal(false);
     let selected_keys: Signal<HashSet<String>> = signal(HashSet::new());
 
+    let header_key = computed(move || (selected_work.get(), manage_mode.get()));
+
     view()
         .flex_1()
         .h_full()
         .pt(px(if is_mobile { 8.0 } else { pad }))
         .gap_3()
         .child(dynamic(move || {
-            let paused = store::downloads_paused();
-            let managing = manage_mode.get();
-            let all_dls = store::downloads();
+            let (sel_opt, managing) = header_key.get();
 
-            if let Some((sel_ct, sel_pw)) = selected_work.get() {
-                let work_tasks: Vec<_> = all_dls
-                    .into_iter()
-                    .filter(|t| t.content_type == sel_ct && t.path_word == sel_pw)
-                    .collect();
-                let title = work_tasks
-                    .first()
-                    .map(|t| t.work_title.clone())
-                    .unwrap_or_else(|| sel_pw.clone());
-                let active_count = work_tasks
-                    .iter()
-                    .filter(|t| {
-                        matches!(
-                            t.status,
-                            DownloadStatus::Queued | DownloadStatus::Downloading
-                        )
+            if let Some((sel_ct, sel_pw)) = sel_opt {
+                let sel_pw_title = sel_pw.clone();
+                let sel_pw_active = sel_pw.clone();
+                let sel_pw_comp = sel_pw.clone();
+                let sel_pw_comp_act = sel_pw.clone();
+                let sel_pw_fail = sel_pw.clone();
+                let sel_pw_fail_act = sel_pw.clone();
+                let active_count = computed(move || {
+                    store::downloads()
+                        .iter()
+                        .filter(|t| {
+                            t.content_type == sel_ct
+                                && t.path_word == sel_pw_active
+                                && matches!(
+                                    t.status,
+                                    DownloadStatus::Queued | DownloadStatus::Downloading
+                                )
+                        })
+                        .count()
+                });
+                let has_completed = computed(move || {
+                    store::downloads().iter().any(|t| {
+                        t.content_type == sel_ct
+                            && t.path_word == sel_pw_comp
+                            && t.status == DownloadStatus::Completed
                     })
-                    .count();
-                let completed_ids: Vec<String> = work_tasks
-                    .iter()
-                    .filter(|t| t.status == DownloadStatus::Completed)
-                    .map(|t| t.id.clone())
-                    .collect();
-                let has_completed = !completed_ids.is_empty();
-                let failed_ids: Vec<String> = work_tasks
-                    .iter()
-                    .filter(|t| {
-                        matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
+                });
+                let has_failed = computed(move || {
+                    store::downloads().iter().any(|t| {
+                        t.content_type == sel_ct
+                            && t.path_word == sel_pw_fail
+                            && matches!(
+                                t.status,
+                                DownloadStatus::Failed | DownloadStatus::Cancelled
+                            )
                     })
-                    .map(|t| t.id.clone())
-                    .collect();
-                let has_failed = !failed_ids.is_empty();
+                });
 
                 view()
                     .px(px(pad))
@@ -136,13 +141,21 @@ pub fn downloads_screen() -> impl IntoElement {
                                 },
                             ))
                             .child(
-                                text(title)
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .number_of_lines(1)
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || text_color_role(TextRole::Primary)),
+                                text(move || {
+                                    store::downloads()
+                                        .into_iter()
+                                        .find(|t| {
+                                            t.content_type == sel_ct && t.path_word == sel_pw_title
+                                        })
+                                        .map(|t| t.work_title)
+                                        .unwrap_or_else(|| sel_pw_title.clone())
+                                })
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .number_of_lines(1)
+                                .text_base()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || text_color_role(TextRole::Primary)),
                             ),
                     )
                     .child(
@@ -152,29 +165,31 @@ pub fn downloads_screen() -> impl IntoElement {
                             .items_center()
                             .gap_1p5()
                             .child(when(
-                                move || active_count > 0,
+                                move || active_count.get() > 0,
                                 move || {
-                                    if paused {
-                                        action_sm(
-                                            ButtonKind::Primary,
-                                            move || SharedString::from(t("DownloadResumeAll")),
-                                            store::resume_all_downloads,
-                                        )
-                                        .into_element()
-                                    } else {
+                                    when(
+                                        store::downloads_paused,
+                                        || {
+                                            action_sm(
+                                                ButtonKind::Primary,
+                                                move || SharedString::from(t("DownloadResumeAll")),
+                                                store::resume_all_downloads,
+                                            )
+                                        },
+                                    )
+                                    .otherwise(|| {
                                         action_sm(
                                             ButtonKind::Secondary,
                                             move || SharedString::from(t("DownloadPauseAll")),
                                             store::pause_all_downloads,
                                         )
-                                        .into_element()
-                                    }
+                                    })
                                 },
                             ))
                             .child(when(
-                                move || has_completed,
+                                move || has_completed.get(),
                                 move || {
-                                    let ids = completed_ids.clone();
+                                    let pw = sel_pw_comp_act.clone();
                                     action_sm_disabled(
                                         ButtonKind::Secondary,
                                         move || {
@@ -185,18 +200,44 @@ pub fn downloads_screen() -> impl IntoElement {
                                             })
                                         },
                                         store::exporting_downloads,
-                                        move || store::export_downloads_to_local(ids.clone()),
+                                        move || {
+                                            let ids: Vec<String> = untracked(store::downloads)
+                                                .into_iter()
+                                                .filter(|t| {
+                                                    t.content_type == sel_ct
+                                                        && t.path_word == pw
+                                                        && t.status == DownloadStatus::Completed
+                                                })
+                                                .map(|t| t.id)
+                                                .collect();
+                                            store::export_downloads_to_local(ids);
+                                        },
                                     )
                                 },
                             ))
                             .child(when(
-                                move || has_failed,
+                                move || has_failed.get(),
                                 move || {
-                                    let ids = failed_ids.clone();
+                                    let pw = sel_pw_fail_act.clone();
                                     action_sm(
                                         ButtonKind::Secondary,
                                         move || SharedString::from(t("DownloadRetryFailed")),
-                                        move || store::retry_downloads_batch(ids.clone()),
+                                        move || {
+                                            let ids: Vec<String> = untracked(store::downloads)
+                                                .into_iter()
+                                                .filter(|t| {
+                                                    t.content_type == sel_ct
+                                                        && t.path_word == pw
+                                                        && matches!(
+                                                            t.status,
+                                                            DownloadStatus::Failed
+                                                                | DownloadStatus::Cancelled
+                                                        )
+                                                })
+                                                .map(|t| t.id)
+                                                .collect();
+                                            store::retry_downloads_batch(ids);
+                                        },
                                     )
                                 },
                             ))
@@ -222,182 +263,204 @@ pub fn downloads_screen() -> impl IntoElement {
                     )
                     .into_element()
             } else {
-                let active_total = all_dls
-                    .iter()
-                    .filter(|t| {
-                        matches!(
-                            t.status,
-                            DownloadStatus::Queued | DownloadStatus::Downloading
-                        )
-                    })
-                    .count();
-                let failed_total = all_dls
-                    .iter()
-                    .filter(|t| {
-                        matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
-                    })
-                    .count();
-                let has_any = !all_dls.is_empty();
-                let (pad_l, pad_r) = page_horizontal_padding();
+                let active_total = computed(|| {
+                    store::downloads()
+                        .iter()
+                        .filter(|t| {
+                            matches!(
+                                t.status,
+                                DownloadStatus::Queued | DownloadStatus::Downloading
+                            )
+                        })
+                        .count()
+                });
+                let failed_total = computed(|| {
+                    store::downloads()
+                        .iter()
+                        .filter(|t| {
+                            matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
+                        })
+                        .count()
+                });
+                let has_any = computed(|| !store::downloads().is_empty());
+                let offline_bytes = computed(compute_offline_download_bytes);
 
-                // On mobile when there are no download tasks at all, collapse the top
-                // action row completely so filter chips start immediately with zero wasted space.
-                if is_mobile && !has_any {
-                    return view().into_element();
-                }
-
-                let mut top_row = view()
-                    .pl(px(pad_l))
-                    .pr(px(pad_r))
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2();
-                if !is_mobile {
-                    top_row = top_row.justify_between();
-                }
-
-                top_row
-                    .child(
-                        view()
+                when(
+                    move || !is_mobile || has_any.get(),
+                    move || {
+                        let mut top_row = view()
+                            .pl(move || px(page_horizontal_padding().0))
+                            .pr(move || px(page_horizontal_padding().1))
                             .flex_row()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .child(when(
-                                move || !is_mobile,
-                                || {
-                                    text(move || t("DownloadsTitle"))
-                                        .role(AccessibilityRole::Header)
-                                        .text_lg()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || text_color_role(TextRole::Primary))
-                                },
-                            ))
-                            .child(when(
-                                move || active_total > 0,
-                                move || {
-                                    if paused {
-                                        status_badge(
-                                            move || {
-                                                SharedString::from(format!(
-                                                    "{active_total} {}",
-                                                    t("DownloadPausedBadge")
-                                                ))
-                                            },
-                                            ValueTone::Warn,
-                                        )
-                                        .into_element()
-                                    } else {
-                                        status_badge(
-                                            move || {
-                                                SharedString::from(format!(
-                                                    "{active_total} {}",
-                                                    t("DownloadStatusDownloading")
-                                                ))
-                                            },
-                                            ValueTone::Info,
-                                        )
-                                        .into_element()
-                                    }
-                                },
-                            ))
-                            .child(when(
-                                || compute_offline_download_bytes() > 0,
-                                || {
-                                    status_badge(
+                            .gap_2();
+                        if !is_mobile {
+                            top_row = top_row.justify_between();
+                        }
+                        top_row
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(when(
+                                        move || !is_mobile,
                                         || {
-                                            SharedString::from(format_bytes(
-                                                compute_offline_download_bytes(),
-                                            ))
+                                            text(move || t("DownloadsTitle"))
+                                                .role(AccessibilityRole::Header)
+                                                .text_lg()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Primary)
+                                                })
                                         },
-                                        ValueTone::Neutral,
-                                    )
-                                },
-                            )),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .child(when(
-                                move || active_total > 0,
-                                move || {
-                                    if paused {
-                                        action_sm(
-                                            ButtonKind::Primary,
-                                            move || SharedString::from(t("DownloadResumeAll")),
-                                            store::resume_all_downloads,
-                                        )
-                                        .into_element()
-                                    } else {
-                                        action_sm(
-                                            ButtonKind::Secondary,
-                                            move || SharedString::from(t("DownloadPauseAll")),
-                                            store::pause_all_downloads,
-                                        )
-                                        .into_element()
-                                    }
-                                },
-                            ))
-                            .child(when(
-                                move || failed_total > 0,
-                                || {
-                                    action_sm(
-                                        ButtonKind::Secondary,
-                                        move || SharedString::from(t("DownloadRetryFailed")),
-                                        store::retry_all_failed_downloads,
-                                    )
-                                },
-                            ))
-                            .child(when(
-                                move || has_any,
-                                move || {
-                                    action_sm(
-                                        if managing {
-                                            ButtonKind::Primary
-                                        } else {
-                                            ButtonKind::Secondary
-                                        },
+                                    ))
+                                    .child(when(
+                                        move || active_total.get() > 0,
                                         move || {
-                                            SharedString::from(if managing {
-                                                t("DownloadDoneManage")
-                                            } else {
-                                                t("DownloadManage")
+                                            when(
+                                                store::downloads_paused,
+                                                move || {
+                                                    status_badge(
+                                                        move || {
+                                                            SharedString::from(format!(
+                                                                "{} {}",
+                                                                active_total.get(),
+                                                                t("DownloadPausedBadge")
+                                                            ))
+                                                        },
+                                                        ValueTone::Warn,
+                                                    )
+                                                },
+                                            )
+                                            .otherwise(move || {
+                                                status_badge(
+                                                    move || {
+                                                        SharedString::from(format!(
+                                                            "{} {}",
+                                                            active_total.get(),
+                                                            t("DownloadStatusDownloading")
+                                                        ))
+                                                    },
+                                                    ValueTone::Info,
+                                                )
                                             })
                                         },
+                                    ))
+                                    .child(when(
+                                        move || offline_bytes.get() > 0,
                                         move || {
-                                            let next = !manage_mode.get_untracked();
-                                            manage_mode.set(next);
-                                            selected_keys.set(HashSet::new());
+                                            status_badge(
+                                                move || {
+                                                    SharedString::from(format_bytes(
+                                                        offline_bytes.get(),
+                                                    ))
+                                                },
+                                                ValueTone::Neutral,
+                                            )
                                         },
-                                    )
-                                },
-                            ))
-                            .child(when(
-                                || !bento::shell::is_mobile_platform(),
-                                || {
-                                    action_sm(
-                                        ButtonKind::Ghost,
-                                        move || SharedString::from(t("DownloadOpenFolder")),
-                                        store::open_download_root,
-                                    )
-                                },
-                            ))
-                            .child(when(
-                                move || has_any,
-                                || {
-                                    action_sm(
-                                        ButtonKind::Ghost,
-                                        move || SharedString::from(t("DownloadClearRecords")),
-                                        store::clear_finished_downloads,
-                                    )
-                                },
-                            )),
-                    )
-                    .into_element()
+                                    )),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(when(
+                                        move || active_total.get() > 0,
+                                        move || {
+                                            when(
+                                                store::downloads_paused,
+                                                || {
+                                                    action_sm(
+                                                        ButtonKind::Primary,
+                                                        move || {
+                                                            SharedString::from(t(
+                                                                "DownloadResumeAll",
+                                                            ))
+                                                        },
+                                                        store::resume_all_downloads,
+                                                    )
+                                                },
+                                            )
+                                            .otherwise(|| {
+                                                action_sm(
+                                                    ButtonKind::Secondary,
+                                                    move || {
+                                                        SharedString::from(t("DownloadPauseAll"))
+                                                    },
+                                                    store::pause_all_downloads,
+                                                )
+                                            })
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || failed_total.get() > 0,
+                                        || {
+                                            action_sm(
+                                                ButtonKind::Secondary,
+                                                move || {
+                                                    SharedString::from(t("DownloadRetryFailed"))
+                                                },
+                                                store::retry_all_failed_downloads,
+                                            )
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || has_any.get(),
+                                        move || {
+                                            action_sm(
+                                                if managing {
+                                                    ButtonKind::Primary
+                                                } else {
+                                                    ButtonKind::Secondary
+                                                },
+                                                move || {
+                                                    SharedString::from(if managing {
+                                                        t("DownloadDoneManage")
+                                                    } else {
+                                                        t("DownloadManage")
+                                                    })
+                                                },
+                                                move || {
+                                                    let next = !manage_mode.get_untracked();
+                                                    manage_mode.set(next);
+                                                    selected_keys.set(HashSet::new());
+                                                },
+                                            )
+                                        },
+                                    ))
+                                    .child(when(
+                                        || !bento::shell::is_mobile_platform(),
+                                        || {
+                                            action_sm(
+                                                ButtonKind::Ghost,
+                                                move || {
+                                                    SharedString::from(t("DownloadOpenFolder"))
+                                                },
+                                                store::open_download_root,
+                                            )
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || has_any.get(),
+                                        || {
+                                            action_sm(
+                                                ButtonKind::Ghost,
+                                                move || {
+                                                    SharedString::from(t("DownloadClearRecords"))
+                                                },
+                                                store::clear_finished_downloads,
+                                            )
+                                        },
+                                    )),
+                            )
+                    },
+                )
+                .into_element()
             }
         }))
         .child(

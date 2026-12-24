@@ -18,7 +18,6 @@ pub(super) fn last_read_banner(is_mobile: bool) -> impl IntoElement {
         let Some(last) = store::history().into_iter().next() else {
             return view().into_element();
         };
-        let (pad_l, pad_r) = page_horizontal_padding();
         let ct = last.content_type;
         let pw = last.path_word.clone();
         let pw_card = pw.clone();
@@ -166,8 +165,8 @@ pub(super) fn last_read_banner(is_mobile: bool) -> impl IntoElement {
 
         view()
             .w_full()
-            .pl(px(pad_l))
-            .pr(px(pad_r))
+            .pl(move || px(page_horizontal_padding().0))
+            .pr(move || px(page_horizontal_padding().1))
             .child(wrapped)
             .into_element()
     })

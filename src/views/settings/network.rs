@@ -7,10 +7,9 @@ use crate::db::models::ProxyMode;
 use crate::source::{PRESET_API_HOSTS, PRESET_WEB_HOSTS};
 use crate::store;
 use crate::ui::{
-    ButtonKind, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone, action_busy, action_sm,
+    ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action_busy, action_sm,
     card, filter_chip, icons, radius_tier, section_title_with_icon, segmented_text_group,
     segmented_text_item, status_badge, surface_color, t, text_color_role, text_field,
-    trigger_layout_animation,
 };
 
 pub(super) fn network_section(
@@ -201,16 +200,22 @@ pub(super) fn network_section(
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(view().flex_1().min_w(px(0.0)).child(text_field(
-                                move || proxy_host.get(),
-                                "127.0.0.1",
-                                move |v: &str| proxy_host.set(v.to_owned()),
-                            )))
-                            .child(view().w(px(96.0)).child(text_field(
-                                move || proxy_port.get(),
-                                "7890",
-                                move |v: &str| proxy_port.set(v.to_owned()),
-                            )))
+                            .child(view().flex_1().min_w(px(0.0)).child(
+                                text_field(
+                                    move || proxy_host.get(),
+                                    "127.0.0.1",
+                                    move |v: &str| proxy_host.set(v.to_owned()),
+                                )
+                                .auto_correct(false),
+                            ))
+                            .child(view().w(px(96.0)).child(
+                                text_field(
+                                    move || proxy_port.get(),
+                                    "7890",
+                                    move |v: &str| proxy_port.set(v.to_owned()),
+                                )
+                                .auto_correct(false),
+                            ))
                             .child(action_sm(
                                 ButtonKind::Primary,
                                 move || SharedString::from(t("SettingsProxyApply")),
@@ -233,31 +238,38 @@ pub(super) fn network_section(
                     },
                 )),
         )
-        // Collapsible Advanced Node Settings (hidden by default)
-        .child(view().flex_row().items_center().child(filter_chip(
-            move || net_advanced_open.get(),
-            move || {
-                SharedString::from(format!(
-                    "{} {}",
-                    t("SettingsNetAdvanced"),
-                    if net_advanced_open.get() {
-                        "▲"
-                    } else {
-                        "▼"
-                    }
-                ))
-            },
-            move || {
-                trigger_layout_animation(MotionToken::Layout);
-                net_advanced_open.update(|v| *v = !*v);
-            },
-        )))
-        .child(when(
-            move || net_advanced_open.get(),
-            move || {
-                view()
-                    .gap_3()
-                    .pt_1()
+        // Collapsible Advanced Node Settings (hidden by default) via `nsh_base::collapsible()`.
+        .child(
+            nsh_base::collapsible()
+                .open(move || net_advanced_open.get())
+                .reveal(true)
+                .w_full()
+                .gap_3()
+                .child(
+                    view().flex_row().items_center().child(
+                        filter_chip(
+                            move || net_advanced_open.get(),
+                            move || {
+                                SharedString::from(format!(
+                                    "{} {}",
+                                    t("SettingsNetAdvanced"),
+                                    if net_advanced_open.get() {
+                                        "▲"
+                                    } else {
+                                        "▼"
+                                    }
+                                ))
+                            },
+                            move || {
+                                net_advanced_open.update(|v| *v = !*v);
+                            },
+                        ),
+                    ),
+                )
+                .content(
+                    view()
+                        .gap_3()
+                        .pt_1()
                     // API Host
                     .child(
                         view()
@@ -268,11 +280,14 @@ pub(super) fn network_section(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                             )
-                            .child(text_field(
-                                move || api_host.get(),
-                                "api.copy202601.com",
-                                move |v: &str| api_host.set(v.to_owned()),
-                            ))
+                            .child(
+                                text_field(
+                                    move || api_host.get(),
+                                    "api.copy202601.com",
+                                    move |v: &str| api_host.set(v.to_owned()),
+                                )
+                                .auto_correct(false),
+                            )
                             .child({
                                 let mut row = view().flex_row().flex_wrap().gap_1();
                                 for &h in PRESET_API_HOSTS {
@@ -295,11 +310,14 @@ pub(super) fn network_section(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                             )
-                            .child(text_field(
-                                move || web_host.get(),
-                                "copy4000.com",
-                                move |v: &str| web_host.set(v.to_owned()),
-                            ))
+                            .child(
+                                text_field(
+                                    move || web_host.get(),
+                                    "copy4000.com",
+                                    move |v: &str| web_host.set(v.to_owned()),
+                                )
+                                .auto_correct(false),
+                            )
                             .child({
                                 let mut row = view().flex_row().flex_wrap().gap_1();
                                 for &h in PRESET_WEB_HOSTS {
@@ -408,7 +426,7 @@ pub(super) fn network_section(
                             col = col.child(row);
                         }
                         col.into_element()
-                    }))
-            },
-        ))
+                    })),
+                ),
+        )
 }

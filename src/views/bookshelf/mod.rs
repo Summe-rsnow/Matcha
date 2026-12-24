@@ -40,7 +40,6 @@ pub fn bookshelf_screen() -> impl IntoElement {
     let is_mobile = m.is_mobile;
     let card_w = signal(if is_mobile { 112.0_f32 } else { 168.0_f32 });
     let container_w = signal(if is_mobile { 360.0_f32 } else { 900.0_f32 });
-    let (pad_l, pad_r) = page_horizontal_padding();
 
     let shelf_items = computed(move || {
         let f = store::shelf_filter();
@@ -123,8 +122,8 @@ pub fn bookshelf_screen() -> impl IntoElement {
 
     page.child(
         view()
-            .pl(px(pad_l))
-            .pr(px(pad_r))
+            .pl(move || px(page_horizontal_padding().0))
+            .pr(move || px(page_horizontal_padding().1))
             .flex_row()
             .flex_wrap()
             .items_center()

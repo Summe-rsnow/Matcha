@@ -190,9 +190,6 @@ pub(super) fn floating_select_bar(
     when(
         move || select_mode.get(),
         move || {
-            let (pad_l, pad_r) = safe_insets().bottom_corner_horizontal();
-            let (page_l, page_r) = page_horizontal_padding();
-
             let enter_y = animated_value(0.0);
             let enter_opacity = animated_value(1.0);
             if !untracked(is_reduced_motion) {
@@ -217,8 +214,8 @@ pub(super) fn floating_select_bar(
                 .left_0()
                 .right_0()
                 .z_index(25)
-                .pl(px(pad_l.max(page_l)))
-                .pr(px(pad_r.max(page_r)))
+                .pl(move || px(safe_insets().bottom_corner_horizontal().0.max(page_horizontal_padding().0)))
+                .pr(move || px(safe_insets().bottom_corner_horizontal().1.max(page_horizontal_padding().1)))
                 .pb(move || px(safe_insets().bottom + 12.0))
                 .pt_2p5()
                 .bg(move || surface_color(SurfaceRole::Overlay))

@@ -98,6 +98,7 @@ pub fn work_card_sized_scoped(
                     .rounded_t(cover_radius)
                     .overflow_hidden()
                     .shared_element(move || sk())
+                    .shared_resize(nsh_core::SharedResize::Scale)
                     .shared_transition(shared_element_transition)
                     .child(remote_cover_image(c, ResizeMode::Cover))
             },
@@ -350,6 +351,7 @@ pub fn work_list_card_scoped(
                         .w_full()
                         .h_full()
                         .shared_element(move || sk())
+                        .shared_resize(nsh_core::SharedResize::Scale)
                         .shared_transition(shared_element_transition)
                         .child(remote_cover_image(c, ResizeMode::Cover))
                 },

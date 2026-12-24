@@ -56,6 +56,7 @@ pub fn detail_screen() -> impl IntoElement {
     let m = metrics();
     let is_mobile = m.is_mobile;
     let ch_w = signal(if is_mobile { 150.0_f32 } else { 180.0_f32 });
+    let ch_cols = signal(if is_mobile { 2u32 } else { 4u32 });
     let select_mode = signal(false);
     let selected_ids: Signal<HashSet<String>> = signal(HashSet::new());
     let range_mode = signal(false);
@@ -123,8 +124,6 @@ pub fn detail_screen() -> impl IntoElement {
         store::history_for(d.content_type, &d.path_word).map(|h| h.chapter_id)
     });
 
-    let (pad_l, pad_r) = page_horizontal_padding();
-
     view()
         .test_id("detail-screen")
         .flex_1()
@@ -147,8 +146,8 @@ pub fn detail_screen() -> impl IntoElement {
                     }
                 })
                 .pb_2()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
+                .pl(move || px(page_horizontal_padding().0))
+                .pr(move || px(page_horizontal_padding().1))
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -205,8 +204,8 @@ pub fn detail_screen() -> impl IntoElement {
                         view()
                             .w_full()
                             .pt(px(if is_mobile { 12.0 } else { 16.0 }))
-                            .pl(px(pad_l))
-                            .pr(px(pad_r))
+                            .pl(move || px(page_horizontal_padding().0))
+                            .pr(move || px(page_horizontal_padding().1))
                             .pb(move || px(safe_insets().bottom + 24.0))
                             .gap_5()
                             .child(detail_hero_skeleton(is_mobile))
@@ -261,6 +260,11 @@ pub fn detail_screen() -> impl IntoElement {
                                 if (ch_w.get_untracked() - next).abs() > 1.5 {
                                     ch_w.set(next);
                                 }
+                                let next_cols = (((inner_w + 8.0) / (next + 8.0)).floor() as u32)
+                                    .max(1);
+                                if ch_cols.get_untracked() != next_cols {
+                                    ch_cols.set(next_cols);
+                                }
                             }
                             if let Some(d) = untracked(store::detail) {
                                 let k = format!(
@@ -281,8 +285,8 @@ pub fn detail_screen() -> impl IntoElement {
                             view()
                                 .w_full()
                                 .pt(px(if is_mobile { 12.0 } else { 16.0 }))
-                                .pl(px(pad_l))
-                                .pr(px(pad_r))
+                                .pl(move || px(page_horizontal_padding().0))
+                                .pr(move || px(page_horizontal_padding().1))
                                 .gap_5()
                                 .pb(move || {
                                     let base = safe_insets().bottom + 24.0;
@@ -532,26 +536,61 @@ pub fn detail_screen() -> impl IntoElement {
                                         },
                                     ));
 
-                                    let mut ch_grid =
-                                        view().w_full().flex_row().flex_wrap().gap_2();
-                                    for (local_i, ch) in visible_slice.into_iter().enumerate() {
-                                        ch_grid = ch_grid.child(chapter_tile(
-                                            ct,
-                                            pw.clone(),
-                                            title.clone(),
-                                            cover.clone(),
-                                            ch,
-                                            local_i,
-                                            Rc::clone(&visible_ids),
-                                            ch_w,
-                                            select_mode,
-                                            selected_ids,
-                                            range_mode,
-                                            range_anchor,
-                                            downloaded_set,
-                                            last_read_cid,
-                                        ));
-                                    }
+                                    let visible_slice = Rc::new(visible_slice);
+                                    let visible_ids_list = Rc::clone(&visible_ids);
+                                    let ch_grid = dynamic(move || {
+                                        let cols = ch_cols.get().max(1);
+                                        let slice_len = visible_slice.len();
+                                        let slice_keys = Rc::clone(&visible_slice);
+                                        let slice_row = Rc::clone(&visible_slice);
+                                        let ids_row = Rc::clone(&visible_ids_list);
+                                        let pw_row = pw.clone();
+                                        let title_row = title.clone();
+                                        let cover_row = cover.clone();
+                                        list(
+                                            move || slice_len,
+                                            move |at| {
+                                                let sr = Rc::clone(&slice_row);
+                                                let ir = Rc::clone(&ids_row);
+                                                let pwr = pw_row.clone();
+                                                let tr = title_row.clone();
+                                                let cr = cover_row.clone();
+                                                view().w_full().pb_2().child(dynamic(move || {
+                                                    let idx = at.index();
+                                                    let Some(ch) = sr.get(idx).cloned() else {
+                                                        return view().into_element();
+                                                    };
+                                                    chapter_tile(
+                                                        ct,
+                                                        pwr.clone(),
+                                                        tr.clone(),
+                                                        cr.clone(),
+                                                        ch,
+                                                        idx,
+                                                        Rc::clone(&ir),
+                                                        ch_w,
+                                                        select_mode,
+                                                        selected_ids,
+                                                        range_mode,
+                                                        range_anchor,
+                                                        downloaded_set,
+                                                        last_read_cid,
+                                                    )
+                                                    .into_element()
+                                                }))
+                                            },
+                                        )
+                                        .key(format!("detail-ch-grid-{cols}"))
+                                        .keys(move || {
+                                            slice_keys
+                                                .iter()
+                                                .map(|c| c.id.clone())
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .columns(cols)
+                                        .column_gap(px(8.0))
+                                        .viewport(ListViewport::Parent)
+                                    });
 
                                     ch_section.child(ch_grid).into_element()
                                 })),

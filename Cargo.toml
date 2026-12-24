@@ -1,6 +1,6 @@
 [package]
 name = "nsh-app-matcha"
-version = "1.7.2"
+version = "1.8.0"
 edition = "2024"
 rust-version = "1.97"
 license = "Apache-2.0"
@@ -11,15 +11,15 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = { version = "=0.10.0", features = ["svg"] }
-nsh-base = { version = "=0.10.0", default-features = false }
-bento = { git = "https://github.com/Summe-rsnow/Bento.git", tag = "v2.1.4" }
-mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v2.1.3" }
+nsh-core = { version = "=0.11.0", features = ["svg"] }
+nsh-base = { version = "=0.11.0", default-features = false }
+bento = { git = "https://github.com/Summe-rsnow/Bento.git", tag = "v2.2.0" }
+mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v2.2.0" }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-redb = "4.1"
+redb = "5.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7.0"
 encoding_rs = "0.8"
@@ -29,17 +29,17 @@ aes = "0.9"
 cbc = { version = "0.2", features = ["alloc"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.10.0", default-features = false, features = ["svg", "webp"] }
+nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.10.0", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "=0.11.0", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.10.0", default-features = false, features = ["svg", "webp"] }
+nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["svg", "webp"] }
 
 [dev-dependencies]
-nsh-engine = { version = "=0.10.0", default-features = false }
-nsh-testing = { version = "=0.10.0", default-features = false }
+nsh-engine = { version = "=0.11.0", default-features = false }
+nsh-testing = { version = "=0.11.0", default-features = false }
 tempfile = "3"
 
 # [patch."https://github.com/Summe-rsnow/Bento.git"]
