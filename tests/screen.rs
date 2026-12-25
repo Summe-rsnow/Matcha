@@ -459,11 +459,35 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     // Switching to Category then tapping bottom dock Discover returns cleanly to Discover;
     // switching to Rank then tapping the top Explore Discover subtab also returns to Discover.
     app.press("分类").expect("switch to Category subtab");
+    assert!(
+        app.screen().id("category-filter-button").is_ok(),
+        "mobile category screen must expose pure-icon filter trigger"
+    );
+    assert!(
+        !app.screen().shows("筛选条件"),
+        "mobile category filter button must be icon-only without visible text label"
+    );
     app.press("id:mobile-bottom-dock >> 发现")
         .expect("return to Discover via bottom dock");
     assert!(app.screen().id("explore-flowing-indicator").is_ok());
 
     app.press("排行").expect("switch to Rank subtab");
+    let day_b = app
+        .screen()
+        .layout("日榜")
+        .expect("layout query Day")
+        .expect("Day bounds")
+        .bounds;
+    let female_b = app
+        .screen()
+        .layout("女频")
+        .expect("layout query Female")
+        .expect("Female bounds")
+        .bounds;
+    assert!(
+        female_b.origin.x.0 + female_b.size.width.0 > day_b.origin.x.0 + day_b.size.width.0 + 40.0,
+        "expected Male/Female toggle aligned to the right on mobile rank screen, day={day_b:?}, female={female_b:?}"
+    );
     app.press("发现 >> nth=0")
         .expect("return to Discover via Explore subtab");
     assert!(app.screen().id("explore-flowing-indicator").is_ok());

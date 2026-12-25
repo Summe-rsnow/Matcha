@@ -260,8 +260,8 @@ pub fn detail_screen() -> impl IntoElement {
                                 if (ch_w.get_untracked() - next).abs() > 1.5 {
                                     ch_w.set(next);
                                 }
-                                let next_cols = (((inner_w + 8.0) / (next + 8.0)).floor() as u32)
-                                    .max(1);
+                                let next_cols =
+                                    (((inner_w + 8.0) / (next + 8.0)).floor() as u32).max(1);
                                 if ch_cols.get_untracked() != next_cols {
                                     ch_cols.set(next_cols);
                                 }

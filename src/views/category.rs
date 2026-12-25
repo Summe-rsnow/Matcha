@@ -1,15 +1,15 @@
 //! Category browser screen with theme/region/ordering filters and paginated grid.
 
-use bento::shell::horizontal_fading_scroll;
 use bento::ui::bottom_sheet;
-use nsh_base::theme;
+use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    ButtonKind, TextRole, action_sm, filter_chip, filter_chips_skeleton, metrics,
-    page_horizontal_padding, paged_work_scroll_container_with_header, screen_toolbar, t,
-    text_color_role,
+    ButtonKind, MotionToken, PRESS_ICON_SCALE, TextRole, action_sm, effective_duration_for,
+    effective_scale, filter_chip, filter_chips_skeleton, focus_ring, icons, metrics,
+    page_horizontal_padding, paged_work_scroll_container_with_header, screen_toolbar,
+    segmented_text_group, segmented_text_item, t, text_color_role,
 };
 
 const DEFAULT_VISIBLE_THEMES: usize = 16;
@@ -41,42 +41,102 @@ pub fn category_screen() -> impl IntoElement {
 
     let filter_sheet_open = signal(false);
 
-    // On mobile, collapse multi-row filters behind a compact horizontal fading strip + bottom sheet.
+    // On mobile, collapse multi-row filters behind a pure-icon trigger on the left
+    // and a right-aligned mutually exclusive ordering toggle.
+    let has_active_filter =
+        move || !store::cat_theme().is_empty() || !store::cat_region().is_empty();
     let filter_bars = if m.is_mobile {
+        let filter_icon_btn = base_button()
+            .test_id("category-filter-button")
+            .on_press(move || filter_sheet_open.set(true))
+            .selected(has_active_filter)
+            .accessibility_label(move || Some(SharedString::from(t("FilterButton"))))
+            .hit_slop(Points(6.0))
+            .w(px(34.0))
+            .h(px(30.0))
+            .flex_shrink_0()
+            .relative()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(move || {
+                if has_active_filter() {
+                    theme().primary
+                } else {
+                    theme().border
+                }
+            })
+            .bg(move || {
+                if has_active_filter() {
+                    theme().accent
+                } else {
+                    theme().background
+                }
+            })
+            .hover(move |s| {
+                s.bg(move || {
+                    if has_active_filter() {
+                        theme().accent
+                    } else {
+                        theme().muted
+                    }
+                })
+            })
+            .active(|s| s.scale(move || effective_scale(PRESS_ICON_SCALE)))
+            .transition()
+            .ease_out()
+            .duration(move || effective_duration_for(MotionToken::Hover))
+            .focus_visible(focus_ring)
+            .child(icons::svg_icon(icons::FILTER, 15.0, move || {
+                if has_active_filter() {
+                    theme().primary
+                } else {
+                    theme().muted_foreground
+                }
+            }))
+            .child(when(has_active_filter, || {
+                view()
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(5.0))
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(move || theme().primary)
+            }));
+
         view()
             .w_full()
             .gap_1p5()
             .child(
-                horizontal_fading_scroll(14.0).w_full().child(
-                    view()
-                        .pl(move || px(page_horizontal_padding().0))
-                        .pr(move || px(page_horizontal_padding().1))
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
-                        .child(filter_chip(
-                            move || {
-                                !store::cat_theme().is_empty() || !store::cat_region().is_empty()
-                            },
-                            move || SharedString::from(t("FilterButton")),
-                            move || filter_sheet_open.set(true),
-                        ))
-                        .child(dynamic(move || {
-                            let tags = ordering_tags.get();
-                            let mut row = view().flex_row().items_center().gap_1p5();
-                            for tag in tags {
-                                let pw = tag.path_word.clone();
-                                let pw_sel = pw.clone();
-                                let selected = computed(move || store::cat_ordering() == pw_sel);
-                                row = row.child(filter_chip(
-                                    move || selected.get(),
-                                    tag.name,
-                                    move || store::set_cat_ordering(pw.clone()),
-                                ));
-                            }
-                            row
-                        })),
-                ),
+                view()
+                    .w_full()
+                    .pl(move || px(page_horizontal_padding().0))
+                    .pr(move || px(page_horizontal_padding().1))
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(filter_icon_btn)
+                    .child(dynamic(move || {
+                        let tags = ordering_tags.get();
+                        if tags.is_empty() {
+                            return view().into_element();
+                        }
+                        let mut group = segmented_text_group();
+                        for tag in tags {
+                            let pw = tag.path_word.clone();
+                            let pw_sel = pw.clone();
+                            let selected = computed(move || store::cat_ordering() == pw_sel);
+                            group = group.child(segmented_text_item(
+                                move || selected.get(),
+                                tag.name,
+                                move || store::set_cat_ordering(pw.clone()),
+                            ));
+                        }
+                        group.into_element()
+                    })),
             )
             .child(bottom_sheet(
                 move || filter_sheet_open.get(),
@@ -254,18 +314,21 @@ pub fn category_screen() -> impl IntoElement {
                     }))
                     .child(dynamic(move || {
                         let orderings = ordering_tags.get();
-                        let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
+                        if orderings.is_empty() {
+                            return view().into_element();
+                        }
+                        let mut group = segmented_text_group();
                         for tag in orderings {
                             let pw = tag.path_word.clone();
                             let pw_sel = pw.clone();
                             let selected = computed(move || store::cat_ordering() == pw_sel);
-                            row = row.child(filter_chip(
+                            group = group.child(segmented_text_item(
                                 move || selected.get(),
                                 tag.name,
                                 move || store::set_cat_ordering(pw.clone()),
                             ));
                         }
-                        row
+                        group.into_element()
                     })),
             )
             .into_element()

@@ -13,11 +13,11 @@ pub fn rank_screen() -> impl IntoElement {
     let m = metrics();
     let card_w = signal(if m.is_mobile { 112.0_f32 } else { 168.0_f32 });
 
-    let controls = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
+    let mut controls = view().flex_row().flex_wrap().items_center().gap_2();
+    if m.is_mobile {
+        controls = controls.w_full().justify_between();
+    }
+    let controls = controls
         .child(
             segmented_text_group()
                 .child(segmented_text_item(

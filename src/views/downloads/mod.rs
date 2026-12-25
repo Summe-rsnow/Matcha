@@ -167,16 +167,13 @@ pub fn downloads_screen() -> impl IntoElement {
                             .child(when(
                                 move || active_count.get() > 0,
                                 move || {
-                                    when(
-                                        store::downloads_paused,
-                                        || {
-                                            action_sm(
-                                                ButtonKind::Primary,
-                                                move || SharedString::from(t("DownloadResumeAll")),
-                                                store::resume_all_downloads,
-                                            )
-                                        },
-                                    )
+                                    when(store::downloads_paused, || {
+                                        action_sm(
+                                            ButtonKind::Primary,
+                                            move || SharedString::from(t("DownloadResumeAll")),
+                                            store::resume_all_downloads,
+                                        )
+                                    })
                                     .otherwise(|| {
                                         action_sm(
                                             ButtonKind::Secondary,
@@ -320,21 +317,18 @@ pub fn downloads_screen() -> impl IntoElement {
                                     .child(when(
                                         move || active_total.get() > 0,
                                         move || {
-                                            when(
-                                                store::downloads_paused,
-                                                move || {
-                                                    status_badge(
-                                                        move || {
-                                                            SharedString::from(format!(
-                                                                "{} {}",
-                                                                active_total.get(),
-                                                                t("DownloadPausedBadge")
-                                                            ))
-                                                        },
-                                                        ValueTone::Warn,
-                                                    )
-                                                },
-                                            )
+                                            when(store::downloads_paused, move || {
+                                                status_badge(
+                                                    move || {
+                                                        SharedString::from(format!(
+                                                            "{} {}",
+                                                            active_total.get(),
+                                                            t("DownloadPausedBadge")
+                                                        ))
+                                                    },
+                                                    ValueTone::Warn,
+                                                )
+                                            })
                                             .otherwise(move || {
                                                 status_badge(
                                                     move || {
@@ -372,20 +366,15 @@ pub fn downloads_screen() -> impl IntoElement {
                                     .child(when(
                                         move || active_total.get() > 0,
                                         move || {
-                                            when(
-                                                store::downloads_paused,
-                                                || {
-                                                    action_sm(
-                                                        ButtonKind::Primary,
-                                                        move || {
-                                                            SharedString::from(t(
-                                                                "DownloadResumeAll",
-                                                            ))
-                                                        },
-                                                        store::resume_all_downloads,
-                                                    )
-                                                },
-                                            )
+                                            when(store::downloads_paused, || {
+                                                action_sm(
+                                                    ButtonKind::Primary,
+                                                    move || {
+                                                        SharedString::from(t("DownloadResumeAll"))
+                                                    },
+                                                    store::resume_all_downloads,
+                                                )
+                                            })
                                             .otherwise(|| {
                                                 action_sm(
                                                     ButtonKind::Secondary,
@@ -438,9 +427,7 @@ pub fn downloads_screen() -> impl IntoElement {
                                         || {
                                             action_sm(
                                                 ButtonKind::Ghost,
-                                                move || {
-                                                    SharedString::from(t("DownloadOpenFolder"))
-                                                },
+                                                move || SharedString::from(t("DownloadOpenFolder")),
                                                 store::open_download_root,
                                             )
                                         },

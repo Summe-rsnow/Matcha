@@ -214,8 +214,18 @@ pub(super) fn floating_select_bar(
                 .left_0()
                 .right_0()
                 .z_index(25)
-                .pl(move || px(safe_insets().bottom_corner_horizontal().0.max(page_horizontal_padding().0)))
-                .pr(move || px(safe_insets().bottom_corner_horizontal().1.max(page_horizontal_padding().1)))
+                .pl(move || {
+                    px(safe_insets()
+                        .bottom_corner_horizontal()
+                        .0
+                        .max(page_horizontal_padding().0))
+                })
+                .pr(move || {
+                    px(safe_insets()
+                        .bottom_corner_horizontal()
+                        .1
+                        .max(page_horizontal_padding().1))
+                })
                 .pb(move || px(safe_insets().bottom + 12.0))
                 .pt_2p5()
                 .bg(move || surface_color(SurfaceRole::Overlay))

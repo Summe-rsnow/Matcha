@@ -279,7 +279,10 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
             {
                 return (true, Ok(dl.local_files));
             }
-            (false, source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id))
+            (
+                false,
+                source::get_manga_chapter_pages(&cfg, &path_word, &chapter_id),
+            )
         })
         .await;
         if let Ok((false, Ok(ref pages))) = res {

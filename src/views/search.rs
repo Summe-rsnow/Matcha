@@ -30,18 +30,18 @@ pub fn search_screen() -> impl IntoElement {
                     .pl(move || px(crate::ui::page_horizontal_padding().0))
                     .pr(move || px(crate::ui::page_horizontal_padding().1))
                     .child(
-                    text(move || {
-                        format!(
-                            "\"{}\" · {}",
-                            store::search_query().trim(),
-                            store::search_works().total
-                        )
-                    })
-                    .number_of_lines(1)
-                    .text_xs()
-                    .tabular_nums()
-                    .text_color(move || text_color_role(TextRole::Secondary)),
-                )
+                        text(move || {
+                            format!(
+                                "\"{}\" · {}",
+                                store::search_query().trim(),
+                                store::search_works().total
+                            )
+                        })
+                        .number_of_lines(1)
+                        .text_xs()
+                        .tabular_nums()
+                        .text_color(move || text_color_role(TextRole::Secondary)),
+                    )
             },
         ));
     } else {
