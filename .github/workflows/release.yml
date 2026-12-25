@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   windows:
-    uses: Summe-rsnow/Bento/.github/workflows/reusable-release-windows.yml@v2.2.0
+    uses: Summe-rsnow/Bento/.github/workflows/reusable-release-windows.yml@v2.2.1
     with:
       exe-name: Matcha.exe
       autostart-id: com.xcmm.matcha
@@ -22,7 +22,7 @@ jobs:
       upload-release: true
 
   android:
-    uses: Summe-rsnow/Bento/.github/workflows/reusable-release-android.yml@v2.2.0
+    uses: Summe-rsnow/Bento/.github/workflows/reusable-release-android.yml@v2.2.1
     with:
       nsh-version: v0.11.0
       abi: arm64-v8a
