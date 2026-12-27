@@ -201,6 +201,24 @@ Responsible owner for all Matcha-side entries: `matcha` (shared controls delegat
 
 ---
 
+## 8. Phase 1 & 2 UI/UX Refinement (`v1.8.4`)
+
+- **Global Confirmation Dialog & Page-Root Sheets (`shell/mod.rs`, `store/navigation.rs`)**: Destructive actions across Downloads (clear records, delete files, remove task), History (clear all, delete entry), Bookshelf (remove work), Search (clear history), and Settings (all 4 clear-cache actions, reset download dir, reset all shortcuts) route through a single global `bento::ui::confirm_dialog` wired into `any_modal_open`, `Escape`, and Android `on_back_press`. Mobile `detail_more_sheet` and `category_filter_sheet` are hoisted to page roots and controlled by store state for reliable Escape/back dismissal.
+- **Downloads Flagship Benchmark (`views/downloads/{mod,list,detail}.rs`)**:
+  - Minimal top bar: storage size badge + active count + single `⋯` overflow menu (desktop `styled_menu` / mobile `action_sheet`).
+  - Quiet completed group & chapter rows (zero redundant badges/buttons; entire row opens chapters/offline reader); abnormal groups show concise `{count} 项异常` + quick `Retry` with right chevron strictly anchored at the far right edge.
+  - Content-type badge moved to cover bottom-right (`content_type_badge_icon_only_reactive`); zero `flex_wrap` truncation defects.
+  - Batch management toolbar moved to a bottom-anchored safe-area-aware floating bar (`downloads-batch-bar`).
+  - Long-press (`action_sheet`) & right-click (`styled_context_menu`) expose secondary actions; checkmarks use `icons::CHECK`.
+- **Cross-App Noise Reduction & Touch Hygiene**:
+  - History rows are directly clickable to continue reading with 18×18 corner badges and trash-icon clear trigger.
+  - Bookshelf header uses a spinning refresh icon button; grid cards make cover+title fully interactive; list rows & last-read banner use cover corner badges and compact right play buttons.
+  - Detail removes the `bucket_expanded` `▼`/`▲` toggle next to chapter range chips (single horizontal fading scroll row), moves author out of `flex_wrap`, folds desktop download sub-actions into `styled_menu`, moves mobile reading mode into the hoisted More sheet, slims down `floating_select_bar`, replaces arrow glyphs with Bento SVG icons, and removes the lingering `long_pressed` guard flag.
+  - Discover carousel drops redundant content-type pill; Category sheet adds section headers, error retry, and Reset Filters; Search fixes chip-delete a11y/tooltip; Settings hides mobile-only toggles on desktop and uses SVG `MINUS`/`PLUS`/`CHEVRON_UP`/`CHEVRON_DOWN` icons.
+  - Mobile top bar eliminates empty placeholder slots on Downloads/Settings; desktop hides view-mode toggle where inapplicable; all mobile interactive controls (`view_mode_toggle_button`, `mobile_refresh_button`, detail/downloads buttons, steppers, `responsive_action_disabled`) use genuine `>=48dp` hitboxes.
+
+---
+
 ## 8. NSH 0.10.0 & Motion 2.1 Upgrade Notes (`v1.7.0`)
 
 - **Native Navigation Stack (`ISSUE` / `PLAN-002`)**: `shell/workspace.rs` uses `nsh_base::{nav_stack, nav_page}` for `Detail` push/pop with `.animation(shared_screen_animation())` (`ScreenAnimation::Shared`), predictive swipe-back (`on_dismiss`), and `bind_aux_navigation` (desktop `AuxClickButton::Back`).

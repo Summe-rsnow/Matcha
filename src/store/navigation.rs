@@ -13,8 +13,9 @@ use nsh_core::prelude::*;
 use crate::db::models::ContentType;
 
 use super::state::{
-    CatLoadingState, CatThemesExpandedState, CatWorksState, ContentTypeState, DetailState,
-    DiscoverBannerIdxState, DiscoverSlotsState, DownloadFilter, DownloadFilterState,
+    CatLoadingState, CatThemesExpandedState, CatWorksState, CategoryFilterSheetOpenState,
+    ConfirmDialogPayload, ConfirmDialogState, ContentTypeState, DetailMoreSheetOpenState,
+    DetailState, DiscoverBannerIdxState, DiscoverSlotsState, DownloadFilter, DownloadFilterState,
     FilterOptsLoadingState, FilterOptsState, MobileActionSheetPayload, MobileActionSheetState,
     MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState, RankLoadingState,
     RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState, ReaderHudState,
@@ -26,6 +27,7 @@ use super::state::{
 static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static ACTION_SHEET_SEQ: AtomicU64 = AtomicU64::new(1);
+static CONFIRM_DIALOG_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn mobile_bottom_bar_visible() -> bool {
     global::<MobileBottomBarVisibleState>().get().0
@@ -169,6 +171,78 @@ pub fn close_action_sheet() -> bool {
     }
 }
 
+// ── Global Confirm Dialog & Page Bottom Sheets ───────────────────────────────
+
+pub fn active_confirm_dialog() -> Option<ConfirmDialogPayload> {
+    global::<ConfirmDialogState>().get().0
+}
+
+pub fn open_confirm_dialog(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    confirm_label: impl Into<SharedString>,
+    confirm_kind: bento::ui::ButtonKind,
+    danger_icon: bool,
+    on_confirm: impl Fn() + 'static,
+) {
+    let id = CONFIRM_DIALOG_SEQ.fetch_add(1, Ordering::Relaxed);
+    global::<ConfirmDialogState>().set(ConfirmDialogState(Some(ConfirmDialogPayload {
+        id,
+        title: title.into(),
+        description: description.into(),
+        confirm_label: confirm_label.into(),
+        confirm_kind,
+        danger_icon,
+        on_confirm: Rc::new(on_confirm),
+    })));
+}
+
+pub fn close_confirm_dialog() -> bool {
+    let sig = global::<ConfirmDialogState>();
+    if sig.get_untracked().0.is_some() {
+        sig.set(ConfirmDialogState(None));
+        true
+    } else {
+        false
+    }
+}
+
+pub fn detail_more_sheet_open() -> bool {
+    global::<DetailMoreSheetOpenState>().get().0
+}
+
+pub fn set_detail_more_sheet_open(open: bool) {
+    global::<DetailMoreSheetOpenState>().set(DetailMoreSheetOpenState(open));
+}
+
+pub fn close_detail_more_sheet() -> bool {
+    let sig = global::<DetailMoreSheetOpenState>();
+    if sig.get_untracked().0 {
+        sig.set(DetailMoreSheetOpenState(false));
+        true
+    } else {
+        false
+    }
+}
+
+pub fn category_filter_sheet_open() -> bool {
+    global::<CategoryFilterSheetOpenState>().get().0
+}
+
+pub fn set_category_filter_sheet_open(open: bool) {
+    global::<CategoryFilterSheetOpenState>().set(CategoryFilterSheetOpenState(open));
+}
+
+pub fn close_category_filter_sheet() -> bool {
+    let sig = global::<CategoryFilterSheetOpenState>();
+    if sig.get_untracked().0 {
+        sig.set(CategoryFilterSheetOpenState(false));
+        true
+    } else {
+        false
+    }
+}
+
 // ── Routes & Navigation Stack ────────────────────────────────────────────────
 
 pub fn route() -> Route {
@@ -270,6 +344,9 @@ fn record_history_transition(cur: &Route, cur_ct: ContentType, next: &Route) {
 pub fn navigate(next: Route) {
     set_mobile_bottom_bar_visible(true);
     close_action_sheet();
+    close_confirm_dialog();
+    close_detail_more_sheet();
+    close_category_filter_sheet();
     let cur = global::<RouteState>().get_untracked().0;
     let cur_ct = global::<ContentTypeState>().get_untracked().0;
 
@@ -291,6 +368,9 @@ pub fn navigate(next: Route) {
 fn navigate_without_push(target: Route, target_ct: Option<ContentType>) {
     set_mobile_bottom_bar_visible(true);
     close_action_sheet();
+    close_confirm_dialog();
+    close_detail_more_sheet();
+    close_category_filter_sheet();
     if let Some(ct) = target_ct
         && global::<ContentTypeState>().get_untracked().0 != ct
     {
@@ -392,7 +472,16 @@ pub fn go_back_from_reader() {
 /// Returns `true` if handled inside Matcha, or `false` when already on the root
 /// [`Route::Bookshelf`] screen so the OS can exit/minimize the app.
 pub fn handle_mobile_back() -> bool {
+    if close_confirm_dialog() {
+        return true;
+    }
     if close_action_sheet() {
+        return true;
+    }
+    if close_detail_more_sheet() {
+        return true;
+    }
+    if close_category_filter_sheet() {
         return true;
     }
     if super::settings::about_open() {

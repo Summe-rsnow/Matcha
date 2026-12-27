@@ -24,6 +24,7 @@ pub fn category_screen() -> impl IntoElement {
     let mut page = view()
         .flex_1()
         .h_full()
+        .relative()
         .pt(px(if m.is_mobile { 10.0 } else { m.page_padding }))
         .gap_3();
 
@@ -39,8 +40,6 @@ pub fn category_screen() -> impl IntoElement {
         ));
     }
 
-    let filter_sheet_open = signal(false);
-
     // On mobile, collapse multi-row filters behind a pure-icon trigger on the left
     // and a right-aligned mutually exclusive ordering toggle.
     let has_active_filter =
@@ -48,12 +47,11 @@ pub fn category_screen() -> impl IntoElement {
     let filter_bars = if m.is_mobile {
         let filter_icon_btn = base_button()
             .test_id("category-filter-button")
-            .on_press(move || filter_sheet_open.set(true))
+            .on_press(|| store::set_category_filter_sheet_open(true))
             .selected(has_active_filter)
             .accessibility_label(move || Some(SharedString::from(t("FilterButton"))))
-            .hit_slop(Points(6.0))
-            .w(px(34.0))
-            .h(px(30.0))
+            .w(px(48.0))
+            .h(px(48.0))
             .flex_shrink_0()
             .relative()
             .items_center()
@@ -98,121 +96,41 @@ pub fn category_screen() -> impl IntoElement {
             .child(when(has_active_filter, || {
                 view()
                     .absolute()
-                    .top(px(4.0))
-                    .right(px(5.0))
-                    .w(px(6.0))
-                    .h(px(6.0))
+                    .top(px(10.0))
+                    .right(px(10.0))
+                    .w(px(7.0))
+                    .h(px(7.0))
                     .rounded_full()
                     .bg(move || theme().primary)
             }));
 
         view()
             .w_full()
-            .gap_1p5()
-            .child(
-                view()
-                    .w_full()
-                    .pl(move || px(page_horizontal_padding().0))
-                    .pr(move || px(page_horizontal_padding().1))
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(filter_icon_btn)
-                    .child(dynamic(move || {
-                        let tags = ordering_tags.get();
-                        if tags.is_empty() {
-                            return view().into_element();
-                        }
-                        let mut group = segmented_text_group();
-                        for tag in tags {
-                            let pw = tag.path_word.clone();
-                            let pw_sel = pw.clone();
-                            let selected = computed(move || store::cat_ordering() == pw_sel);
-                            group = group.child(segmented_text_item(
-                                move || selected.get(),
-                                tag.name,
-                                move || store::set_cat_ordering(pw.clone()),
-                            ));
-                        }
-                        group.into_element()
-                    })),
-            )
-            .child(bottom_sheet(
-                move || filter_sheet_open.get(),
-                move |open| filter_sheet_open.set(open),
-                move || SharedString::from(t("FilterButton")),
-                None,
-                0.78,
-                move || {
-                    view()
-                        .w_full()
-                        .gap_3()
-                        .child(dynamic(move || {
-                            let themes = theme_tags.get();
-                            if themes.is_empty() && store::filter_opts_loading() {
-                                return filter_chips_skeleton().into_element();
-                            }
-                            let expanded = store::cat_themes_expanded();
-                            let total_themes = themes.len();
-                            let limit = if expanded || total_themes <= DEFAULT_VISIBLE_THEMES {
-                                total_themes
-                            } else {
-                                DEFAULT_VISIBLE_THEMES
-                            };
-                            let mut row = view()
-                                .w_full()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1p5();
-                            for tag in themes.into_iter().take(limit) {
-                                let pw = tag.path_word.clone();
-                                let pw_sel = pw.clone();
-                                let selected = computed(move || store::cat_theme() == pw_sel);
-                                row = row.child(filter_chip(
-                                    move || selected.get(),
-                                    tag.name,
-                                    move || store::set_cat_theme(pw.clone()),
-                                ));
-                            }
-                            if total_themes > DEFAULT_VISIBLE_THEMES {
-                                row =
-                                    row.child(filter_chip(
-                                        || false,
-                                        move || {
-                                            SharedString::from(if expanded {
-                                                t("CategoryCollapseThemes")
-                                            } else {
-                                                t("CategoryExpandThemes")
-                                            })
-                                        },
-                                        move || {
-                                            store::set_cat_themes_expanded(
-                                                !store::cat_themes_expanded(),
-                                            )
-                                        },
-                                    ));
-                            }
-                            row.into_element()
-                        }))
-                        .child(dynamic(move || {
-                            let regions = region_tags.get();
-                            let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                            for tag in regions {
-                                let pw = tag.path_word.clone();
-                                let pw_sel = pw.clone();
-                                let selected = computed(move || store::cat_region() == pw_sel);
-                                row = row.child(filter_chip(
-                                    move || selected.get(),
-                                    tag.name,
-                                    move || store::set_cat_region(pw.clone()),
-                                ));
-                            }
-                            row
-                        }))
-                },
-            ))
+            .pl(move || px(page_horizontal_padding().0))
+            .pr(move || px(page_horizontal_padding().1))
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(filter_icon_btn)
+            .child(dynamic(move || {
+                let tags = ordering_tags.get();
+                if tags.is_empty() {
+                    return view().into_element();
+                }
+                let mut group = segmented_text_group();
+                for tag in tags {
+                    let pw = tag.path_word.clone();
+                    let pw_sel = pw.clone();
+                    let selected = computed(move || store::cat_ordering() == pw_sel);
+                    group = group.child(segmented_text_item(
+                        move || selected.get(),
+                        tag.name,
+                        move || store::set_cat_ordering(pw.clone()),
+                    ));
+                }
+                group.into_element()
+            }))
             .into_element()
     } else {
         // Multi-row filter bars scroll naturally with the works list instead of staying pinned
@@ -345,5 +263,147 @@ pub fn category_screen() -> impl IntoElement {
         false,
         card_w,
         || store::load_category_works(true),
+    ))
+    .child(when(
+        move || m.is_mobile,
+        move || {
+            bottom_sheet(
+                store::category_filter_sheet_open,
+                store::set_category_filter_sheet_open,
+                move || SharedString::from(t("FilterButton")),
+                None,
+                0.78,
+                move || {
+                    view()
+                        .w_full()
+                        .gap_4()
+                        .pb_2()
+                        .child(
+                            view()
+                                .w_full()
+                                .gap_2()
+                                .child(
+                                    text(move || t("CategoryThemesSection"))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || text_color_role(TextRole::Secondary)),
+                                )
+                                .child(dynamic(move || {
+                                    let themes = theme_tags.get();
+                                    if themes.is_empty() && store::filter_opts_loading() {
+                                        return filter_chips_skeleton().into_element();
+                                    }
+                                    if themes.is_empty()
+                                        && let Some(err) = store::filter_opts_error()
+                                    {
+                                        return view()
+                                            .w_full()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                text(err)
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .number_of_lines(2)
+                                                    .text_xs()
+                                                    .text_color(move || theme().destructive),
+                                            )
+                                            .child(crate::ui::responsive_action_sm(
+                                                ButtonKind::Secondary,
+                                                move || SharedString::from(t("Retry")),
+                                                store::retry_category_options,
+                                            ))
+                                            .into_element();
+                                    }
+                                    let expanded = store::cat_themes_expanded();
+                                    let total_themes = themes.len();
+                                    let limit =
+                                        if expanded || total_themes <= DEFAULT_VISIBLE_THEMES {
+                                            total_themes
+                                        } else {
+                                            DEFAULT_VISIBLE_THEMES
+                                        };
+                                    let mut row = view()
+                                        .w_full()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_1p5();
+                                    for tag in themes.into_iter().take(limit) {
+                                        let pw = tag.path_word.clone();
+                                        let pw_sel = pw.clone();
+                                        let selected =
+                                            computed(move || store::cat_theme() == pw_sel);
+                                        row = row.child(filter_chip(
+                                            move || selected.get(),
+                                            tag.name,
+                                            move || store::set_cat_theme(pw.clone()),
+                                        ));
+                                    }
+                                    if total_themes > DEFAULT_VISIBLE_THEMES {
+                                        row = row.child(filter_chip(
+                                            || false,
+                                            move || {
+                                                SharedString::from(if expanded {
+                                                    t("CategoryCollapseThemes")
+                                                } else {
+                                                    t("CategoryExpandThemes")
+                                                })
+                                            },
+                                            move || {
+                                                store::set_cat_themes_expanded(
+                                                    !store::cat_themes_expanded(),
+                                                )
+                                            },
+                                        ));
+                                    }
+                                    row.into_element()
+                                })),
+                        )
+                        .child(
+                            view()
+                                .w_full()
+                                .gap_2()
+                                .child(
+                                    text(move || t("CategoryRegionsSection"))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || text_color_role(TextRole::Secondary)),
+                                )
+                                .child(dynamic(move || {
+                                    let regions = region_tags.get();
+                                    let mut row =
+                                        view().flex_row().flex_wrap().items_center().gap_1p5();
+                                    for tag in regions {
+                                        let pw = tag.path_word.clone();
+                                        let pw_sel = pw.clone();
+                                        let selected =
+                                            computed(move || store::cat_region() == pw_sel);
+                                        row = row.child(filter_chip(
+                                            move || selected.get(),
+                                            tag.name,
+                                            move || store::set_cat_region(pw.clone()),
+                                        ));
+                                    }
+                                    row
+                                })),
+                        )
+                        .child(when(has_active_filter, || {
+                            view().w_full().flex_row().justify_end().child(
+                                crate::ui::responsive_action_sm(
+                                    ButtonKind::Secondary,
+                                    move || SharedString::from(t("CategoryResetFilters")),
+                                    || {
+                                        store::set_cat_theme(String::new());
+                                        store::set_cat_region(String::new());
+                                    },
+                                ),
+                            )
+                        }))
+                },
+            )
+        },
     ))
 }

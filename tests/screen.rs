@@ -377,13 +377,12 @@ fn desktop_bookshelf_default_sidebar_and_segmented_settings() {
 
     // Both platforms start on Bookshelf with dedicated Last Read banner and Discover CTA when empty.
     assert!(app.screen().shows("本地书架"));
-    assert!(app.screen().shows("检查追更"));
+    assert!(app.screen().id("bookshelf-check-updates").is_ok());
     assert!(app.screen().shows("去发现找好书"));
     assert!(app.screen().id("bookshelf-last-read").is_ok());
     assert!(app.screen().shows("最后阅读"));
     assert!(app.screen().shows("最近阅读测试漫画"));
     assert!(app.screen().shows("第 12 话"));
-    assert!(app.screen().shows("继续阅读"));
 
     // Sidebar lists all top-level routes with Bookshelf first.
     assert!(app.screen().shows("书架"));
@@ -436,7 +435,7 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
 
     // Default root screen is Bookshelf with Last Read banner; redundant hamburger drawer is gone.
     assert!(app.screen().shows("书架"));
-    assert!(app.screen().shows("检查追更"));
+    assert!(app.screen().id("bookshelf-check-updates").is_ok());
     assert!(app.screen().shows("去发现找好书"));
     assert!(app.screen().id("bookshelf-last-read").is_ok());
     assert!(app.screen().shows("最后阅读"));
@@ -508,7 +507,7 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     assert!(app.screen().shows("缓存管理"));
 
     // Verify top-bar History navigation and real back-stack popping.
-    app.press("label:History").expect("press History icon");
+    app.press("label:历史").expect("press History icon");
     assert!(app.screen().shows("最近阅读测试漫画"));
     assert!(app.screen().id("history-type-badge").is_ok());
     assert!(!app.screen().shows("漫画"));
@@ -534,7 +533,7 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
     app.press("id:test-mobile-back")
         .expect("back press Settings -> Bookshelf");
     assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
-    assert!(app.screen().shows("检查追更"));
+    assert!(app.screen().id("bookshelf-check-updates").is_ok());
 
     app.press("id:test-mobile-back")
         .expect("back press on root Bookshelf");
@@ -934,16 +933,23 @@ fn progressive_skeletons_error_retry_per_manga_reading_mode_and_download_export(
         Some(ReadingMode::Scroll)
     );
 
-    // 3. Downloads page exposes all 3 Save to Local actions
+    // 3. Downloads page keeps grouped rows quiet and exposes Save to Local in batch bar & detail
     app.press("返回").expect("back from Detail");
     app.press("label:下载").expect("open Downloads");
-    assert!(app.screen().shows("保存全部到本地"));
+    assert!(!app.screen().shows("保存全部到本地"));
+    app.press("id:downloads-more-menu")
+        .expect("open Downloads overflow menu");
+    app.wait_for("批量管理").expect("overflow menu visible");
     app.press("批量管理").expect("enter batch manage mode");
     assert!(app.screen().shows("保存已选"));
     app.press("完成").expect("exit batch manage mode");
     app.press("渐进测试漫画")
         .expect("drill into downloaded work");
-    assert!(app.screen().shows("保存到本地"));
+    assert!(app.screen().shows("保存全部到本地"));
+    app.press("id:download-task-more")
+        .expect("open chapter overflow menu");
+    app.wait_for("保存到本地")
+        .expect("chapter menu save option");
 
     drop(app);
     drop(dir);
@@ -1069,7 +1075,11 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
     app.press("id:global-view-mode-toggle")
         .expect("switch bookshelf to virtualized List mode");
     assert!(app.screen().shows("书架漫画 01"));
-    assert!(app.screen().shows("开始阅读"));
+    assert!(
+        app.screen()
+            .matches("label:开始阅读")
+            .expect("match play icon a11y")
+    );
 
     app.press("id:global-view-mode-toggle")
         .expect("switch bookshelf back to Grid mode");
@@ -1079,18 +1089,27 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
     app.press("label:下载").expect("open Downloads");
     assert!(app.screen().shows("测试下载漫画 A"));
     assert!(app.screen().shows("测试下载轻小说 B"));
+    assert!(app.screen().shows("5 项异常"));
 
+    app.press("id:downloads-more-menu")
+        .expect("open Downloads overflow menu");
+    app.wait_for("批量管理").expect("overflow menu visible");
     app.press("批量管理").expect("enter Downloads manage mode");
+    assert!(app.screen().id("downloads-batch-bar").is_ok());
     app.press("全选")
         .expect("select all visible download groups");
-    assert!(app.screen().shows("3"));
-    app.press("取消全选").expect("clear selection");
+    assert!(app.screen().shows("已选 3"));
     app.press("完成").expect("exit manage mode");
+    assert!(app.screen().id("downloads-batch-bar").is_err());
 
     app.press("测试下载漫画 A")
         .expect("open work download detail");
     assert!(app.screen().shows("第 01 话 · 10/10"));
-    assert!(app.screen().shows("离线阅读"));
+    assert!(
+        app.screen()
+            .matches("id:download-task-more")
+            .expect("match task overflow button")
+    );
 
     app.press("失败/已取消")
         .expect("filter detail tasks to Failed");
@@ -1447,8 +1466,10 @@ fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
     app.press("id:keymap-row-app.refresh >> label:清除快捷键")?;
     app.wait_for("未设置")?;
 
-    // Reset all restores defaults (`Ctrl+R`)
+    // Reset all opens confirm dialog; confirming restores defaults (`Ctrl+R`)
     app.press("恢复全部默认")?;
+    app.wait_for("恢复默认快捷键")?;
+    app.press("恢复全部默认 >> nth=0")?;
     app.wait_for_gone("未设置", Duration::from_secs(2))?;
 
     // 3. IME safety on search input (`ctrl+f` focuses search, `compose` & typing stay in input)
@@ -1516,14 +1537,14 @@ fn android_orientation_soft_keyboard_runtime_reduce_motion_and_long_copy() -> Re
 
     const LONG_TITLE: &str = "A Very Long Manga Title Designed To Stress Ellipsis And Multi Line Wrapping Across Compact Android Portrait And Landscape Viewports 1234567890";
     // Soft keyboard / IME search interaction + toggle close + back stack
-    app.press("label:Search")?;
+    app.press("label:搜索")?;
     app.wait_for("label:搜索漫画或轻小说...")?;
     app.compose("label:搜索漫画或轻小说...", "轻小说")?;
     app.type_text("label:搜索漫画或轻小说...", "ZzSearchToken")?;
     app.wait_for(LONG_TITLE)?;
     app.press("label:清空搜索")?;
     app.press_key("escape")?;
-    app.press("label:Search")?;
+    app.press("label:搜索")?;
     assert!(!app.screen().shows("ZzSearchToken"));
 
     app.press("id:mobile-bottom-dock >> 下载")?;
@@ -1701,11 +1722,11 @@ fn view_mode_toggle_separates_shared_element_keys_and_list_card_renders_cleanly(
     assert_eq!(grid_key, "matcha:cover:bookshelf:grid:novel:alpha-novel");
     assert_eq!(list_key, "matcha:cover:bookshelf:list:novel:alpha-novel");
 
-    // Toggle to List mode via the top-bar button and verify metadata + status badge + CTA render.
+    // Toggle to List mode via the top-bar button and verify metadata + status badge + play icon render.
     app.press("id:global-view-mode-toggle")?;
     app.wait_for("已完结")?;
     assert!(app.screen().shows("晓夏目"));
-    assert!(app.screen().shows("开始阅读"));
+    assert!(app.screen().matches("label:开始阅读")?);
     assert!(app.screen().shows("短篇集 绕道而行"));
 
     // Opening Detail from List mode uses the `list` shared-element key cleanly.
@@ -1826,13 +1847,15 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     app.press("id:accent-chip-system")?;
     app.press("跟随系统")?;
 
-    // 3. ISSUE-013: Search history persistence, display, and clear
-    app.press("label:Search")?;
+    // 3. ISSUE-013: Search history persistence, display, and confirm-gated clear
+    app.press("label:搜索")?;
     app.type_text("label:搜索漫画或轻小说...", "SpiceAndWolf")?;
     app.press_key("enter")?;
     app.wait_for("id:search-history-bar")?;
     assert!(app.screen().shows("SpiceAndWolf"));
     app.press("清空历史")?;
+    app.wait_for("清空搜索历史")?;
+    app.press("清空历史 >> nth=0")?;
     app.wait_for_gone("id:search-history-bar", Duration::from_secs(2))?;
 
     drop(app);

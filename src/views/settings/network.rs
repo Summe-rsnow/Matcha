@@ -269,23 +269,72 @@ pub(super) fn network_section(
                 .reveal(true)
                 .w_full()
                 .gap_3()
-                .child(view().flex_row().items_center().child(filter_chip(
-                    move || net_advanced_open.get(),
-                    move || {
-                        SharedString::from(format!(
-                            "{} {}",
-                            t("SettingsNetAdvanced"),
-                            if net_advanced_open.get() {
-                                "▲"
-                            } else {
-                                "▼"
-                            }
-                        ))
-                    },
-                    move || {
-                        net_advanced_open.update(|v| *v = !*v);
-                    },
-                )))
+                .child(
+                    view().flex_row().items_center().child(
+                        nsh_base::button()
+                            .on_press(move || {
+                                net_advanced_open.update(|v| *v = !*v);
+                            })
+                            .selected(move || net_advanced_open.get())
+                            .accessibility_label(move || {
+                                Some(SharedString::from(t("SettingsNetAdvanced")))
+                            })
+                            .min_h(px(30.0))
+                            .px_3()
+                            .rounded(move || radius_tier(RadiusTier::Full))
+                            .border_1()
+                            .border_color(move || {
+                                if net_advanced_open.get() {
+                                    theme().primary
+                                } else {
+                                    crate::ui::border_color(crate::ui::BorderRole::Subtle)
+                                }
+                            })
+                            .bg(move || {
+                                if net_advanced_open.get() {
+                                    crate::ui::control_color(crate::ui::ControlRole::Selected)
+                                } else {
+                                    surface_color(SurfaceRole::Raised)
+                                }
+                            })
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .hover(|s| {
+                                s.bg(move || {
+                                    crate::ui::control_color(crate::ui::ControlRole::Hover)
+                                })
+                            })
+                            .focus_visible(crate::ui::focus_ring)
+                            .child(
+                                text(move || t("SettingsNetAdvanced"))
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || {
+                                        if net_advanced_open.get() {
+                                            theme().primary
+                                        } else {
+                                            text_color_role(TextRole::Primary)
+                                        }
+                                    }),
+                            )
+                            .child(dynamic(move || {
+                                let icon = if net_advanced_open.get() {
+                                    icons::CHEVRON_UP
+                                } else {
+                                    icons::CHEVRON_DOWN
+                                };
+                                icons::svg_icon(icon, 13.0, move || {
+                                    if net_advanced_open.get() {
+                                        theme().primary
+                                    } else {
+                                        text_color_role(TextRole::Secondary)
+                                    }
+                                })
+                                .into_element()
+                            })),
+                    ),
+                )
                 .content(
                     view()
                         .gap_3()

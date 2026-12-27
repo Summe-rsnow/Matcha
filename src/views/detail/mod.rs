@@ -4,17 +4,20 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use bento::shell::{horizontal_fading_scroll, mobile_touch_icon};
-use nsh_base::theme;
+use bento::shell::horizontal_fading_scroll;
+use bento::ui::bottom_sheet;
+use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
-use crate::db::models::{ChapterItem, ContentType, DownloadStatus};
+use crate::db::models::{ChapterItem, ContentType, DownloadStatus, ReadingMode};
 use crate::store::{self, DetailTransitionKind};
 use crate::ui::{
-    BorderRole, ButtonKind, NAVIGATION_MS, NAVIGATION_SHIFT_PT, TextRole, action, action_busy,
-    action_sm, border_color, card, chapter_tiles_skeleton, detail_hero_skeleton, filter_chip,
-    icons, is_reduced_motion, metrics, mobile_refresh_button, page_horizontal_padding, safe_insets,
-    t, text_color_role,
+    BorderRole, ButtonKind, ControlRole, MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT,
+    PRESS_ICON_SCALE, RadiusTier, TextRole, action, action_busy, action_sm, border_color, card,
+    chapter_tiles_skeleton, control_color, detail_hero_skeleton, effective_duration_for,
+    effective_scale, filter_chip, focus_ring, icons, is_reduced_motion, metrics,
+    mobile_refresh_button, page_horizontal_padding, radius_tier, safe_insets, segmented_text_group,
+    segmented_text_item, t, text_color_role,
 };
 
 const CHAPTER_BUCKET_SIZE: usize = 200;
@@ -63,7 +66,6 @@ pub fn detail_screen() -> impl IntoElement {
     let range_anchor: Signal<Option<usize>> = signal(None);
     let reverse_order = signal(false);
     let active_bucket = signal(0usize);
-    let bucket_expanded = signal(false);
     let scroll_ref = element_ref();
     let last_restored_key = stored(String::new());
 
@@ -80,7 +82,7 @@ pub fn detail_screen() -> impl IntoElement {
             range_mode.set(false);
             range_anchor.set(None);
             active_bucket.set(0);
-            bucket_expanded.set(false);
+            store::close_detail_more_sheet();
         }
     });
 
@@ -153,13 +155,28 @@ pub fn detail_screen() -> impl IntoElement {
                 .justify_between()
                 .gap_2()
                 .child(if is_mobile {
-                    mobile_touch_icon(
-                        icons::ARROW_LEFT,
-                        move || SharedString::from(t("DetailBack")),
-                        || false,
-                        store::go_back_from_detail,
-                    )
-                    .into_element()
+                    base_button()
+                        .on_press(store::go_back_from_detail)
+                        .accessibility_label(move || Some(SharedString::from(t("DetailBack"))))
+                        .w(px(48.0))
+                        .h(px(48.0))
+                        .flex_shrink_0()
+                        .rounded(move || radius_tier(RadiusTier::Full))
+                        .items_center()
+                        .justify_center()
+                        .hover(|s| s.bg(move || control_color(ControlRole::Hover)))
+                        .active(|s| {
+                            s.bg(move || control_color(ControlRole::Pressed))
+                                .scale(move || effective_scale(PRESS_ICON_SCALE))
+                        })
+                        .transition()
+                        .ease_out()
+                        .duration(move || effective_duration_for(MotionToken::Hover))
+                        .focus_visible(focus_ring)
+                        .child(icons::svg_icon(icons::ARROW_LEFT, 20.0, move || {
+                            text_color_role(TextRole::Primary)
+                        }))
+                        .into_element()
                 } else {
                     action_sm(
                         ButtonKind::Secondary,
@@ -394,21 +411,86 @@ pub fn detail_screen() -> impl IntoElement {
                                                     }),
                                                 ),
                                         )
-                                        .child(filter_chip(
-                                            move || is_rev,
-                                            move || {
-                                                SharedString::from(if is_rev {
-                                                    format!("↓ {}", t("DetailSortDesc"))
-                                                } else {
-                                                    format!("↑ {}", t("DetailSortAsc"))
+                                        .child(
+                                            base_button()
+                                                .on_press(move || {
+                                                    reverse_order.update(|v| *v = !*v);
+                                                    active_bucket.set(0);
+                                                    range_anchor.set(None);
                                                 })
-                                            },
-                                            move || {
-                                                reverse_order.update(|v| *v = !*v);
-                                                active_bucket.set(0);
-                                                range_anchor.set(None);
-                                            },
-                                        ));
+                                                .selected(move || is_rev)
+                                                .accessibility_label(move || {
+                                                    Some(SharedString::from(if is_rev {
+                                                        t("DetailSortDesc")
+                                                    } else {
+                                                        t("DetailSortAsc")
+                                                    }))
+                                                })
+                                                .min_h(px(if is_mobile { 40.0 } else { 28.0 }))
+                                                .px_2p5()
+                                                .rounded(move || radius_tier(RadiusTier::Full))
+                                                .border_1()
+                                                .border_color(move || {
+                                                    if is_rev {
+                                                        theme().primary
+                                                    } else {
+                                                        border_color(BorderRole::Subtle)
+                                                    }
+                                                })
+                                                .bg(move || {
+                                                    if is_rev {
+                                                        control_color(ControlRole::Selected)
+                                                    } else {
+                                                        crate::ui::surface_color(
+                                                            crate::ui::SurfaceRole::Raised,
+                                                        )
+                                                    }
+                                                })
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1()
+                                                .hover(|s| {
+                                                    s.bg(move || control_color(ControlRole::Hover))
+                                                })
+                                                .transition_colors()
+                                                .duration(move || {
+                                                    effective_duration_for(MotionToken::Hover)
+                                                })
+                                                .focus_visible(focus_ring)
+                                                .child(icons::svg_icon(
+                                                    if is_rev {
+                                                        icons::ARROW_DOWN
+                                                    } else {
+                                                        icons::ARROW_UP
+                                                    },
+                                                    12.0,
+                                                    move || {
+                                                        if is_rev {
+                                                            theme().primary
+                                                        } else {
+                                                            text_color_role(TextRole::Secondary)
+                                                        }
+                                                    },
+                                                ))
+                                                .child(
+                                                    text(move || {
+                                                        if is_rev {
+                                                            t("DetailSortDesc")
+                                                        } else {
+                                                            t("DetailSortAsc")
+                                                        }
+                                                    })
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(move || {
+                                                        if is_rev {
+                                                            theme().primary
+                                                        } else {
+                                                            text_color_role(TextRole::Primary)
+                                                        }
+                                                    }),
+                                                ),
+                                        );
 
                                     let mut ch_section =
                                         view().w_full().gap_2p5().child(header_row);
@@ -460,8 +542,8 @@ pub fn detail_screen() -> impl IntoElement {
                                     }
 
                                     if bucket_count > 1 {
-                                        let is_exp = bucket_expanded.get();
-                                        let build_bucket_chip = |b_idx: usize| {
+                                        let mut row = view().flex_row().items_center().gap_1p5();
+                                        for b_idx in 0..bucket_count {
                                             let start = b_idx * CHAPTER_BUCKET_SIZE;
                                             let end = (start + CHAPTER_BUCKET_SIZE).min(total_chs);
                                             let label = if is_rev {
@@ -472,55 +554,18 @@ pub fn detail_screen() -> impl IntoElement {
                                                 format!("{}-{end}", start + 1)
                                             };
                                             let active = b_idx == cur_bucket;
-                                            filter_chip(
+                                            row = row.child(filter_chip(
                                                 move || active,
                                                 label,
                                                 move || {
                                                     active_bucket.set(b_idx);
                                                     range_anchor.set(None);
                                                 },
-                                            )
-                                        };
-
-                                        if is_exp {
-                                            let mut wrap =
-                                                view().w_full().flex_row().flex_wrap().gap_1p5();
-                                            for b in 0..bucket_count {
-                                                wrap = wrap.child(build_bucket_chip(b));
-                                            }
-                                            wrap = wrap.child(filter_chip(
-                                                || true,
-                                                "▲",
-                                                move || bucket_expanded.set(false),
                                             ));
-                                            ch_section = ch_section.child(wrap);
-                                        } else {
-                                            let mut row =
-                                                view().flex_row().items_center().gap_1p5();
-                                            for b in 0..bucket_count {
-                                                row = row.child(build_bucket_chip(b));
-                                            }
-                                            ch_section = ch_section.child(
-                                                view()
-                                                    .w_full()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(
-                                                        horizontal_fading_scroll(14.0)
-                                                            .flex_1()
-                                                            .min_w(px(0.0))
-                                                            .child(row),
-                                                    )
-                                                    .child(view().flex_shrink_0().child(
-                                                        filter_chip(
-                                                            || false,
-                                                            "▼",
-                                                            move || bucket_expanded.set(true),
-                                                        ),
-                                                    )),
-                                            );
                                         }
+                                        ch_section = ch_section.child(
+                                            horizontal_fading_scroll(14.0).w_full().child(row),
+                                        );
                                     }
 
                                     ch_section = ch_section.child(when(
@@ -605,5 +650,134 @@ pub fn detail_screen() -> impl IntoElement {
             range_anchor,
             reverse_order,
             active_bucket,
+        ))
+        // Hoisted page-root More Actions bottom sheet (wired to Escape & Android Back via store)
+        .child(when(
+            move || is_mobile,
+            move || {
+                bottom_sheet(
+                    store::detail_more_sheet_open,
+                    store::set_detail_more_sheet_open,
+                    move || SharedString::from(t("DetailMoreActions")),
+                    None,
+                    0.52,
+                    move || {
+                        let selecting = select_mode.get();
+                        let is_manga =
+                            store::detail().is_some_and(|d| d.content_type == ContentType::Manga);
+                        let pw_now = || store::detail().map(|d| d.path_word).unwrap_or_default();
+                        view()
+                            .w_full()
+                            .gap_3()
+                            .py_1()
+                            .child(when(
+                                move || is_manga,
+                                move || {
+                                    view()
+                                        .w_full()
+                                        .gap_1p5()
+                                        .child(
+                                            text(move || t("DetailReadingMode"))
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
+                                        )
+                                        .child(
+                                            segmented_text_group()
+                                                .child(segmented_text_item(
+                                                    move || {
+                                                        store::manga_reading_mode_pref(&pw_now())
+                                                            .is_none()
+                                                    },
+                                                    move || {
+                                                        SharedString::from(t(
+                                                            "DetailReadingModeDefault",
+                                                        ))
+                                                    },
+                                                    move || {
+                                                        store::set_manga_reading_mode_pref(
+                                                            pw_now(),
+                                                            None,
+                                                        )
+                                                    },
+                                                ))
+                                                .child(segmented_text_item(
+                                                    move || {
+                                                        store::manga_reading_mode_pref(&pw_now())
+                                                            == Some(ReadingMode::Scroll)
+                                                    },
+                                                    move || SharedString::from(t("ReaderScroll")),
+                                                    move || {
+                                                        store::set_manga_reading_mode_pref(
+                                                            pw_now(),
+                                                            Some(ReadingMode::Scroll),
+                                                        )
+                                                    },
+                                                ))
+                                                .child(segmented_text_item(
+                                                    move || {
+                                                        store::manga_reading_mode_pref(&pw_now())
+                                                            == Some(ReadingMode::PageFlip)
+                                                    },
+                                                    move || SharedString::from(t("ReaderPageFlip")),
+                                                    move || {
+                                                        store::set_manga_reading_mode_pref(
+                                                            pw_now(),
+                                                            Some(ReadingMode::PageFlip),
+                                                        )
+                                                    },
+                                                )),
+                                        )
+                                },
+                            ))
+                            .child(crate::ui::responsive_action_disabled(
+                                ButtonKind::Secondary,
+                                move || SharedString::from(t("DownloadAll")),
+                                || false,
+                                move || {
+                                    store::close_detail_more_sheet();
+                                    let Some(d) = untracked(store::detail) else {
+                                        return;
+                                    };
+                                    let chs = untracked(store::detail_chapters);
+                                    store::enqueue_download_chapters(
+                                        d.content_type,
+                                        d.path_word,
+                                        d.title,
+                                        d.cover,
+                                        chs,
+                                    );
+                                },
+                            ))
+                            .child(crate::ui::responsive_action_disabled(
+                                if selecting {
+                                    ButtonKind::Primary
+                                } else {
+                                    ButtonKind::Ghost
+                                },
+                                move || {
+                                    SharedString::from(if selecting {
+                                        t("DownloadExitSelect")
+                                    } else {
+                                        t("DownloadSelectChapters")
+                                    })
+                                },
+                                || false,
+                                move || {
+                                    store::close_detail_more_sheet();
+                                    let next = !select_mode.get_untracked();
+                                    select_mode.set(next);
+                                    if !next {
+                                        selected_ids.set(HashSet::new());
+                                        range_mode.set(false);
+                                        range_anchor.set(None);
+                                    }
+                                },
+                            ))
+                    },
+                )
+            },
         ))
 }

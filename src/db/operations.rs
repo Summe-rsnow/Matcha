@@ -170,6 +170,21 @@ pub fn upsert_history(db: &Database, item: &HistoryItem) -> Result<(), String> {
     Ok(())
 }
 
+pub fn remove_history(
+    db: &Database,
+    content_type: ContentType,
+    path_word: &str,
+) -> Result<(), String> {
+    let key = content_type.work_key(path_word);
+    let tx = db.begin_write().map_err(map_err)?;
+    {
+        let mut table = tx.open_table(HISTORY_TABLE).map_err(map_err)?;
+        table.remove(key.as_str()).map_err(map_err)?;
+    }
+    tx.commit().map_err(map_err)?;
+    Ok(())
+}
+
 pub fn clear_history(db: &Database) -> Result<(), String> {
     let tx = db.begin_write().map_err(map_err)?;
     {

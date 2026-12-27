@@ -49,6 +49,8 @@ pub fn open_work_summary_sheet(work: WorkSummary) {
         let in_shelf = store::is_in_bookshelf(ct, &pw);
         let work_open = work.clone();
         let work_toggle = work.clone();
+        let title_rm = work.title.clone();
+        let pw_rm = pw.clone();
         vec![
             ActionSheetItem::new(t("ContextOpenDetail"), move || {
                 store::open_detail_with_preview(work_open.clone());
@@ -61,7 +63,20 @@ pub fn open_work_summary_sheet(work: WorkSummary) {
                     t("BookshelfAdd")
                 },
                 move || {
-                    store::toggle_bookshelf_for_summary(work_toggle.clone());
+                    if in_shelf {
+                        let title_s = title_rm.clone();
+                        let pw_s = pw_rm.clone();
+                        store::open_confirm_dialog(
+                            t("BookshelfRemoveConfirmTitle"),
+                            super::tf("BookshelfRemoveConfirmDesc", &[("title", &title_s)]),
+                            t("BookshelfRemove"),
+                            ButtonKind::Destructive,
+                            true,
+                            move || store::remove_from_bookshelf(ct, pw_s.clone()),
+                        );
+                    } else {
+                        store::toggle_bookshelf_for_summary(work_toggle.clone());
+                    }
                 },
             )
             .with_icon(if in_shelf {

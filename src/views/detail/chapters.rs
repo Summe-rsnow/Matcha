@@ -1,19 +1,20 @@
-//! Chapter tile cards and floating multi-select download action bar (Bento 2.0 & Motion 2.0).
+//! Chapter tile cards and slim floating multi-select download action bar (Bento 2.0 & Motion 2.0).
 
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use nsh_base::theme;
+use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::db::models::{ChapterItem, ContentType};
 use crate::store;
 use crate::ui::{
-    BorderRole, ButtonKind, ControlRole, MotionToken, OVERLAY_ENTER_MS, OVERLAY_SHIFT_PT,
-    RadiusTier, SurfaceRole, TextRole, action_sm, action_sm_disabled, border_color, control_color,
-    effective_duration_for, filter_chip, focus_ring, icons, is_reduced_motion, metrics,
-    page_horizontal_padding, radius_tier, safe_insets, surface_color, t, text_color_role,
+    ActionSheetItem, BorderRole, ButtonKind, ControlRole, MotionToken, OVERLAY_ENTER_MS,
+    OVERLAY_SHIFT_PT, PRESS_ICON_SCALE, RadiusTier, SurfaceRole, TextRole, border_color,
+    control_color, effective_duration_for, effective_scale, filter_chip, focus_ring, icons,
+    is_reduced_motion, metrics, page_horizontal_padding, radius_tier,
+    responsive_action_sm_disabled, safe_insets, styled_menu, styled_menu_item, surface_color, t,
+    text_color_role, tf,
 };
 
 use super::ordered_bucket_chapters;
@@ -41,9 +42,6 @@ pub(super) fn chapter_tile(
     let cid_icon_vis = cid.clone();
     let cid_long = cid.clone();
     let cid_press = cid.clone();
-    let long_pressed = Rc::new(Cell::new(false));
-    let lp_long = Rc::clone(&long_pressed);
-    let lp_press = Rc::clone(&long_pressed);
 
     let is_highlighted = move |id: &str| {
         if select_mode.get() {
@@ -90,7 +88,6 @@ pub(super) fn chapter_tile(
         .duration(move || effective_duration_for(MotionToken::Hover))
         .focus_visible(focus_ring)
         .on_long_press(move || {
-            lp_long.set(true);
             select_mode.set(true);
             selected_ids.update(|set| {
                 set.insert(cid_long.clone());
@@ -98,9 +95,6 @@ pub(super) fn chapter_tile(
             range_anchor.set(Some(local_i));
         })
         .on_press(move || {
-            if lp_press.replace(false) {
-                return;
-            }
             if select_mode.get_untracked() {
                 if range_mode.get_untracked() {
                     if let Some(a) = range_anchor.get_untracked() {
@@ -207,6 +201,154 @@ pub(super) fn floating_select_bar(
                 }
             });
 
+            let is_mobile = metrics().is_mobile;
+            let select_bucket_all = move || {
+                let chs = untracked(store::detail_chapters);
+                let (_, _, bucket) = ordered_bucket_chapters(
+                    &chs,
+                    reverse_order.get_untracked(),
+                    active_bucket.get_untracked(),
+                );
+                selected_ids.update(|set| {
+                    for c in bucket {
+                        set.insert(c.id);
+                    }
+                });
+            };
+            let select_undownloaded = move || {
+                let Some(d) = untracked(store::detail) else {
+                    return;
+                };
+                let chs = untracked(store::detail_chapters);
+                let (_, _, bucket) = ordered_bucket_chapters(
+                    &chs,
+                    reverse_order.get_untracked(),
+                    active_bucket.get_untracked(),
+                );
+                selected_ids.update(|set| {
+                    for c in bucket {
+                        if !store::is_chapter_downloaded(d.content_type, &d.path_word, &c.id) {
+                            set.insert(c.id);
+                        }
+                    }
+                });
+            };
+            let invert_bucket = move || {
+                let chs = untracked(store::detail_chapters);
+                let (_, _, bucket) = ordered_bucket_chapters(
+                    &chs,
+                    reverse_order.get_untracked(),
+                    active_bucket.get_untracked(),
+                );
+                selected_ids.update(|set| {
+                    for c in bucket {
+                        if !set.remove(&c.id) {
+                            set.insert(c.id);
+                        }
+                    }
+                });
+            };
+
+            let more_tools = if is_mobile {
+                base_button()
+                    .on_press(move || {
+                        store::open_action_sheet(t("DetailMoreActions"), None, move || {
+                            vec![
+                                ActionSheetItem::new(t("DownloadSelectRange"), select_bucket_all)
+                                    .with_icon(icons::CHECK_SQUARE),
+                                ActionSheetItem::new(
+                                    t("DownloadSelectUndownloaded"),
+                                    select_undownloaded,
+                                )
+                                .with_icon(icons::DOWNLOAD),
+                                ActionSheetItem::new(t("DownloadInvertSelect"), invert_bucket)
+                                    .with_icon(icons::REFRESH),
+                            ]
+                        });
+                    })
+                    .accessibility_label(move || Some(SharedString::from(t("DetailMoreActions"))))
+                    .w(px(48.0))
+                    .h(px(48.0))
+                    .flex_shrink_0()
+                    .rounded(move || radius_tier(RadiusTier::Full))
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(move || control_color(ControlRole::Hover)))
+                    .active(|s| {
+                        s.bg(move || control_color(ControlRole::Pressed))
+                            .scale(move || effective_scale(PRESS_ICON_SCALE))
+                    })
+                    .transition()
+                    .ease_out()
+                    .duration(move || effective_duration_for(MotionToken::Hover))
+                    .focus_visible(focus_ring)
+                    .child(icons::svg_icon(icons::MORE_HORIZONTAL, 18.0, move || {
+                        text_color_role(TextRole::Primary)
+                    }))
+                    .into_element()
+            } else {
+                styled_menu()
+                    .trigger(
+                        view()
+                            .role(AccessibilityRole::Button)
+                            .focusable(true)
+                            .label(move || SharedString::from(t("DetailMoreActions")))
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .flex_shrink_0()
+                            .rounded(move || radius_tier(RadiusTier::Full))
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(move || control_color(ControlRole::Hover)))
+                            .focus_visible(focus_ring)
+                            .child(icons::svg_icon(icons::MORE_HORIZONTAL, 16.0, move || {
+                                text_color_role(TextRole::Secondary)
+                            })),
+                    )
+                    .child(styled_menu_item(
+                        move || SharedString::from(t("DownloadSelectRange")),
+                        select_bucket_all,
+                    ))
+                    .child(styled_menu_item(
+                        move || SharedString::from(t("DownloadSelectUndownloaded")),
+                        select_undownloaded,
+                    ))
+                    .child(styled_menu_item(
+                        move || SharedString::from(t("DownloadInvertSelect")),
+                        invert_bucket,
+                    ))
+                    .into_element()
+            };
+
+            let cancel_btn = base_button()
+                .on_press(move || {
+                    select_mode.set(false);
+                    selected_ids.set(HashSet::new());
+                    range_mode.set(false);
+                    range_anchor.set(None);
+                })
+                .accessibility_label(move || Some(SharedString::from(t("DownloadCancel"))))
+                .w(px(if is_mobile { 48.0 } else { 32.0 }))
+                .h(px(if is_mobile { 48.0 } else { 32.0 }))
+                .flex_shrink_0()
+                .rounded(move || radius_tier(RadiusTier::Full))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(move || control_color(ControlRole::Hover)))
+                .active(|s| {
+                    s.bg(move || control_color(ControlRole::Pressed))
+                        .scale(move || effective_scale(PRESS_ICON_SCALE))
+                })
+                .transition()
+                .ease_out()
+                .duration(move || effective_duration_for(MotionToken::Hover))
+                .focus_visible(focus_ring)
+                .child(icons::svg_icon(
+                    icons::CLOSE,
+                    if is_mobile { 18.0 } else { 15.0 },
+                    move || text_color_role(TextRole::Secondary),
+                ));
+
             view()
                 .test_id("detail-floating-select-bar")
                 .absolute()
@@ -227,7 +369,7 @@ pub(super) fn floating_select_bar(
                         .max(page_horizontal_padding().1))
                 })
                 .pb(move || px(safe_insets().bottom + 12.0))
-                .pt_2p5()
+                .pt_2()
                 .bg(move || surface_color(SurfaceRole::Overlay))
                 .border_t_1()
                 .border_color(move || border_color(BorderRole::Subtle))
@@ -237,19 +379,22 @@ pub(super) fn floating_select_bar(
                 .child(
                     view()
                         .w_full()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
                         .gap_2()
                         .child(
                             view()
-                                .w_full()
                                 .flex_row()
                                 .items_center()
-                                .justify_between()
-                                .gap_2()
+                                .gap_1p5()
+                                .min_w(px(0.0))
                                 .child(
                                     text(move || {
-                                        let count = selected_ids.with(HashSet::len);
-                                        format!("{} ({count})", t("DownloadSelected"))
+                                        let count_s = selected_ids.with(HashSet::len).to_string();
+                                        tf("DownloadSelectedCount", &[("count", &count_s)])
                                     })
+                                    .number_of_lines(1)
                                     .text_xs()
                                     .tabular_nums()
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -263,138 +408,44 @@ pub(super) fn floating_select_bar(
                                         range_mode.set(next);
                                         range_anchor.set(None);
                                     },
-                                )),
+                                ))
+                                .child(more_tools),
                         )
                         .child(
                             view()
-                                .w_full()
+                                .flex_shrink_0()
                                 .flex_row()
-                                .flex_wrap()
                                 .items_center()
-                                .justify_between()
                                 .gap_1p5()
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(action_sm(
-                                            ButtonKind::Secondary,
-                                            move || SharedString::from(t("DownloadSelectRange")),
-                                            move || {
-                                                let chs = untracked(store::detail_chapters);
-                                                let (_, _, bucket) = ordered_bucket_chapters(
-                                                    &chs,
-                                                    reverse_order.get_untracked(),
-                                                    active_bucket.get_untracked(),
-                                                );
-                                                selected_ids.update(|set| {
-                                                    for c in bucket {
-                                                        set.insert(c.id);
-                                                    }
-                                                });
-                                            },
-                                        ))
-                                        .child(action_sm(
-                                            ButtonKind::Secondary,
-                                            move || {
-                                                SharedString::from(t("DownloadSelectUndownloaded"))
-                                            },
-                                            move || {
-                                                let Some(d) = untracked(store::detail) else {
-                                                    return;
-                                                };
-                                                let chs = untracked(store::detail_chapters);
-                                                let (_, _, bucket) = ordered_bucket_chapters(
-                                                    &chs,
-                                                    reverse_order.get_untracked(),
-                                                    active_bucket.get_untracked(),
-                                                );
-                                                selected_ids.update(|set| {
-                                                    for c in bucket {
-                                                        if !store::is_chapter_downloaded(
-                                                            d.content_type,
-                                                            &d.path_word,
-                                                            &c.id,
-                                                        ) {
-                                                            set.insert(c.id);
-                                                        }
-                                                    }
-                                                });
-                                            },
-                                        ))
-                                        .child(action_sm(
-                                            ButtonKind::Ghost,
-                                            move || SharedString::from(t("DownloadInvertSelect")),
-                                            move || {
-                                                let chs = untracked(store::detail_chapters);
-                                                let (_, _, bucket) = ordered_bucket_chapters(
-                                                    &chs,
-                                                    reverse_order.get_untracked(),
-                                                    active_bucket.get_untracked(),
-                                                );
-                                                selected_ids.update(|set| {
-                                                    for c in bucket {
-                                                        if !set.remove(&c.id) {
-                                                            set.insert(c.id);
-                                                        }
-                                                    }
-                                                });
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(action_sm(
-                                            ButtonKind::Ghost,
-                                            move || SharedString::from(t("DownloadCancel")),
-                                            move || {
-                                                select_mode.set(false);
-                                                selected_ids.set(HashSet::new());
-                                                range_mode.set(false);
-                                                range_anchor.set(None);
-                                            },
-                                        ))
-                                        .child(action_sm_disabled(
-                                            ButtonKind::Primary,
-                                            move || {
-                                                let count = selected_ids.with(HashSet::len);
-                                                SharedString::from(format!(
-                                                    "{} ({count})",
-                                                    t("DownloadSelected")
-                                                ))
-                                            },
-                                            move || selected_ids.with(HashSet::is_empty),
-                                            move || {
-                                                let Some(d) = untracked(store::detail) else {
-                                                    return;
-                                                };
-                                                let sel = selected_ids.get_untracked();
-                                                let chosen: Vec<_> =
-                                                    untracked(store::detail_chapters)
-                                                        .into_iter()
-                                                        .filter(|c| sel.contains(&c.id))
-                                                        .collect();
-                                                if !chosen.is_empty() {
-                                                    store::enqueue_download_chapters(
-                                                        d.content_type,
-                                                        d.path_word,
-                                                        d.title,
-                                                        d.cover,
-                                                        chosen,
-                                                    );
-                                                    select_mode.set(false);
-                                                    selected_ids.set(HashSet::new());
-                                                    range_mode.set(false);
-                                                    range_anchor.set(None);
-                                                }
-                                            },
-                                        )),
-                                ),
+                                .child(responsive_action_sm_disabled(
+                                    ButtonKind::Primary,
+                                    move || SharedString::from(t("DownloadSelected")),
+                                    move || selected_ids.with(HashSet::is_empty),
+                                    move || {
+                                        let Some(d) = untracked(store::detail) else {
+                                            return;
+                                        };
+                                        let sel = selected_ids.get_untracked();
+                                        let chosen: Vec<_> = untracked(store::detail_chapters)
+                                            .into_iter()
+                                            .filter(|c| sel.contains(&c.id))
+                                            .collect();
+                                        if !chosen.is_empty() {
+                                            store::enqueue_download_chapters(
+                                                d.content_type,
+                                                d.path_word,
+                                                d.title,
+                                                d.cover,
+                                                chosen,
+                                            );
+                                            select_mode.set(false);
+                                            selected_ids.set(HashSet::new());
+                                            range_mode.set(false);
+                                            range_anchor.set(None);
+                                        }
+                                    },
+                                ))
+                                .child(cancel_btn),
                         ),
                 )
         },

@@ -9,65 +9,34 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, DownloadStatus};
 use crate::store;
 use crate::ui::{
-    BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
-    action_sm_disabled, border_color, bottom_scroll_clearance, card_region_button,
-    content_type_badge_with_text_reactive, control_color, effective_duration_for, empty_state,
-    icons, page_horizontal_padding, progress_bar, radius_tier, remote_cover_image_reactive,
-    status_badge, surface_color, t, text_color_role,
+    ActionSheetItem, ActionSheetTone, BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier,
+    SurfaceRole, TextRole, ValueTone, border_color, bottom_scroll_clearance,
+    card_long_press_region, content_type_badge_icon_only_reactive, control_color,
+    effective_duration_for, empty_state, icons, page_horizontal_padding, progress_bar, radius_tier,
+    remote_cover_image_reactive, responsive_action_sm, status_badge, styled_context_menu,
+    styled_menu_item, styled_menu_separator, surface_color, t, text_color_role, tf,
 };
 
+use super::confirm_delete_tasks;
 use super::grouping::{WorkDownloadGroup, group_downloads, matches_filter};
 use super::select_check_badge;
 
-fn group_status_label(g: &WorkDownloadGroup, paused: bool) -> String {
+fn group_active_label(g: &WorkDownloadGroup, paused: bool) -> String {
     let loc = store::locale();
     let completed_s = g.completed.to_string();
     let total_s = g.tasks.len().to_string();
-    let failed_s = g.failed.to_string();
-    if g.active > 0 {
-        if paused {
-            crate::i18n::tf(
-                loc,
-                "DownloadGroupPaused",
-                &[("completed", &completed_s), ("total", &total_s)],
-            )
-        } else {
-            crate::i18n::tf(
-                loc,
-                "DownloadGroupDownloading",
-                &[("completed", &completed_s), ("total", &total_s)],
-            )
-        }
-    } else if g.failed > 0 && g.completed == 0 {
-        t("DownloadStatusFailed").to_owned()
-    } else if g.failed > 0 {
+    if paused {
         crate::i18n::tf(
             loc,
-            "DownloadGroupPartialFailed",
-            &[
-                ("completed", &completed_s),
-                ("total", &total_s),
-                ("failed", &failed_s),
-            ],
+            "DownloadGroupPaused",
+            &[("completed", &completed_s), ("total", &total_s)],
         )
     } else {
-        crate::i18n::tf(loc, "DownloadGroupCompleted", &[("total", &total_s)])
-    }
-}
-
-fn group_status_tone(g: &WorkDownloadGroup, paused: bool) -> ValueTone {
-    if g.active > 0 {
-        if paused {
-            ValueTone::Warn
-        } else {
-            ValueTone::Info
-        }
-    } else if g.failed > 0 && g.completed == 0 {
-        ValueTone::Bad
-    } else if g.failed > 0 {
-        ValueTone::Warn
-    } else {
-        ValueTone::Ok
+        crate::i18n::tf(
+            loc,
+            "DownloadGroupDownloading",
+            &[("completed", &completed_s), ("total", &total_s)],
+        )
     }
 }
 
@@ -86,8 +55,81 @@ fn group_meta_line(g: &WorkDownloadGroup) -> String {
     }
 }
 
+fn open_group_action_sheet(
+    g: WorkDownloadGroup,
+    selected_work: Signal<Option<(ContentType, String)>>,
+    selected_keys: Signal<HashSet<String>>,
+) {
+    let completed_ids: Vec<String> = g
+        .tasks
+        .iter()
+        .filter(|t| t.status == DownloadStatus::Completed)
+        .map(|t| t.id.clone())
+        .collect();
+    let failed_ids: Vec<String> = g
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled))
+        .map(|t| t.id.clone())
+        .collect();
+    let all_ids: Vec<String> = g.tasks.iter().map(|t| t.id.clone()).collect();
+    let ct = g.content_type;
+    let pw = g.path_word.clone();
+    let title = g.work_title.clone();
+    let sub = Some(SharedString::from(group_meta_line(&g)));
+
+    store::open_action_sheet(title.clone(), sub, move || {
+        let pw_view = pw.clone();
+        let pw_detail = pw.clone();
+        let comp = completed_ids.clone();
+        let fail = failed_ids.clone();
+        let del_ids = all_ids.clone();
+        let del_title = title.clone();
+        let mut items = vec![
+            ActionSheetItem::new(t("DownloadViewChapters"), move || {
+                selected_keys.set(HashSet::new());
+                selected_work.set(Some((ct, pw_view.clone())));
+            })
+            .with_icon(icons::LIST)
+            .with_tone(ActionSheetTone::Primary),
+        ];
+        if !comp.is_empty() {
+            items.push(
+                ActionSheetItem::new(t("DownloadSaveAllLocal"), move || {
+                    store::export_downloads_to_local(comp.clone());
+                })
+                .with_icon(icons::SAVE),
+            );
+        }
+        if !fail.is_empty() {
+            items.push(
+                ActionSheetItem::new(t("DownloadRetryIssues"), move || {
+                    store::retry_downloads_batch(fail.clone());
+                })
+                .with_icon(icons::REFRESH),
+            );
+        }
+        items.push(
+            ActionSheetItem::new(t("DownloadOpenWorkDetail"), move || {
+                store::open_detail(ct, pw_detail.clone());
+            })
+            .with_icon(icons::BOOK_OPEN),
+        );
+        items.push(
+            ActionSheetItem::new(t("DownloadDeleteFiles"), move || {
+                let desc = tf("DownloadDeleteWorkConfirmDesc", &[("title", &del_title)]);
+                confirm_delete_tasks(del_ids.clone(), desc, || {});
+            })
+            .with_icon(icons::TRASH)
+            .with_tone(ActionSheetTone::Destructive),
+        );
+        items
+    });
+}
+
 pub(super) fn render_grouped_work_list(
     pad: f32,
+    is_mobile: bool,
     selected_work: Signal<Option<(ContentType, String)>>,
     manage_mode: Signal<bool>,
     selected_keys: Signal<HashSet<String>>,
@@ -114,7 +156,10 @@ pub(super) fn render_grouped_work_list(
             .w_full()
             .pl(move || px(page_horizontal_padding().0))
             .pr(move || px(page_horizontal_padding().1))
-            .pb(move || px(bottom_scroll_clearance()))
+            .pb(move || {
+                let extra = if manage_mode.get() { 96.0 } else { 0.0 };
+                px(bottom_scroll_clearance() + extra)
+            })
             .child(
                 list(
                     move || groups.with(Vec::len),
@@ -130,70 +175,74 @@ pub(super) fn render_grouped_work_list(
                                     })
                                 })
                         };
-                        let show_progress = move || {
+                        let is_active =
+                            move || group.with(|opt| opt.as_ref().is_some_and(|g| g.active > 0));
+                        let is_abnormal = move || {
                             group.with(|opt| {
-                                opt.as_ref()
-                                    .is_some_and(|g| g.active > 0 || g.completed < g.tasks.len())
+                                opt.as_ref().is_some_and(|g| g.active == 0 && g.failed > 0)
                             })
                         };
                         let has_completed = move || {
-                            !manage_mode.get()
-                                && group.with(|opt| {
-                                    opt.as_ref().is_some_and(|g| {
-                                        g.tasks
-                                            .iter()
-                                            .any(|t| t.status == DownloadStatus::Completed)
-                                    })
+                            group.with(|opt| {
+                                opt.as_ref().is_some_and(|g| {
+                                    g.tasks
+                                        .iter()
+                                        .any(|t| t.status == DownloadStatus::Completed)
                                 })
+                            })
                         };
+                        let has_failed =
+                            move || group.with(|opt| opt.as_ref().is_some_and(|g| g.failed > 0));
 
+                        let cover = view()
+                            .w(px(56.0))
+                            .h(px(76.0))
+                            .flex_shrink_0()
+                            .relative()
+                            .rounded(move || radius_tier(RadiusTier::Md))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(move || border_color(BorderRole::Subtle))
+                            .bg(move || surface_color(SurfaceRole::Inset))
+                            .child(remote_cover_image_reactive(
+                                move || {
+                                    group.with(|opt| {
+                                        opt.as_ref()
+                                            .map(|g| g.work_cover.clone())
+                                            .unwrap_or_default()
+                                    })
+                                },
+                                ResizeMode::Cover,
+                            ))
+                            .child(view().absolute().bottom(px(4.0)).right(px(4.0)).child(
+                                content_type_badge_icon_only_reactive(move || {
+                                    group.with(|opt| {
+                                        opt.as_ref().map_or(ContentType::Manga, |g| g.content_type)
+                                    })
+                                }),
+                            ));
+
+                        // Title & meta strictly full-width single-line truncated (never in flex_wrap).
                         let info = view()
                             .flex_1()
                             .min_w(px(0.0))
-                            .gap_1p5()
+                            .overflow_hidden()
+                            .gap_1()
                             .child(
-                                view()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        text(move || {
-                                            group.with(|opt| {
-                                                opt.as_ref()
-                                                    .map(|g| g.work_title.clone())
-                                                    .unwrap_or_default()
-                                            })
-                                        })
-                                        .number_of_lines(1)
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || text_color_role(TextRole::Primary)),
-                                    )
-                                    .child(content_type_badge_with_text_reactive(move || {
-                                        group.with(|opt| {
-                                            opt.as_ref()
-                                                .map_or(ContentType::Manga, |g| g.content_type)
-                                        })
-                                    }))
-                                    .child(status_badge(
-                                        move || {
-                                            let paused = store::downloads_paused();
-                                            SharedString::from(group.with(|opt| {
-                                                opt.as_ref()
-                                                    .map(|g| group_status_label(g, paused))
-                                                    .unwrap_or_default()
-                                            }))
-                                        },
-                                        move || {
-                                            let paused = store::downloads_paused();
-                                            group.with(|opt| {
-                                                opt.as_ref().map_or(ValueTone::Neutral, |g| {
-                                                    group_status_tone(g, paused)
-                                                })
-                                            })
-                                        },
-                                    )),
+                                text(move || {
+                                    group.with(|opt| {
+                                        opt.as_ref()
+                                            .map(|g| g.work_title.clone())
+                                            .unwrap_or_default()
+                                    })
+                                })
+                                .w_full()
+                                .min_w(px(0.0))
+                                .number_of_lines(1)
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(
                                 text(move || {
@@ -201,63 +250,70 @@ pub(super) fn render_grouped_work_list(
                                         opt.as_ref().map(group_meta_line).unwrap_or_default()
                                     })
                                 })
+                                .w_full()
+                                .min_w(px(0.0))
                                 .number_of_lines(1)
+                                .truncate()
                                 .text_xs()
                                 .tabular_nums()
                                 .text_color(move || text_color_role(TextRole::Secondary)),
                             )
-                            .child(when(show_progress, move || {
-                                progress_bar(
-                                    move || {
-                                        group
-                                            .with(|opt| opt.as_ref().map_or(0.0, |g| g.overall_pct))
-                                    },
-                                    None,
-                                )
+                            .child(when(is_active, move || {
+                                view()
+                                    .w_full()
+                                    .gap_1()
+                                    .child(status_badge(
+                                        move || {
+                                            let paused = store::downloads_paused();
+                                            SharedString::from(group.with(|opt| {
+                                                opt.as_ref()
+                                                    .map(|g| group_active_label(g, paused))
+                                                    .unwrap_or_default()
+                                            }))
+                                        },
+                                        move || {
+                                            if store::downloads_paused() {
+                                                ValueTone::Warn
+                                            } else {
+                                                ValueTone::Info
+                                            }
+                                        },
+                                    ))
+                                    .child(progress_bar(
+                                        move || {
+                                            group.with(|opt| {
+                                                opt.as_ref().map_or(0.0, |g| g.overall_pct)
+                                            })
+                                        },
+                                        None,
+                                    ))
+                            }))
+                            .child(when(is_abnormal, move || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(status_badge(
+                                        move || {
+                                            let n = group
+                                                .with(|opt| opt.as_ref().map_or(0, |g| g.failed));
+                                            let n_s = n.to_string();
+                                            SharedString::from(tf(
+                                                "DownloadIssuesCount",
+                                                &[("count", &n_s)],
+                                            ))
+                                        },
+                                        ValueTone::Warn,
+                                    ))
                             }));
 
-                        let cover_btn = card_region_button(
-                            move || Some(SharedString::from(t("ContextOpenDetail"))),
-                            move || {
-                                if let Some(g) = group.get_untracked() {
-                                    if manage_mode.get_untracked() {
-                                        selected_keys.update(|set| {
-                                            if !set.remove(&g.key) {
-                                                set.insert(g.key);
-                                            }
-                                        });
-                                    } else {
-                                        store::open_detail(g.content_type, g.path_word);
-                                    }
-                                }
-                            },
-                        )
-                        .w(px(56.0))
-                        .h(px(76.0))
-                        .flex_shrink_0()
-                        .rounded(move || radius_tier(RadiusTier::Md))
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(move || border_color(BorderRole::Subtle))
-                        .hover(|s| s.border_color(move || border_color(BorderRole::Focus)))
-                        .child(remote_cover_image_reactive(
+                        let press_area = card_long_press_region(
                             move || {
                                 group.with(|opt| {
                                     opt.as_ref()
-                                        .map(|g| g.work_cover.clone())
-                                        .unwrap_or_default()
-                                })
-                            },
-                            ResizeMode::Cover,
-                        ));
-
-                        let right_btn = card_region_button(
-                            move || {
-                                Some(SharedString::from(group.with(|opt| {
-                                    opt.as_ref()
                                         .map(|g| g.work_title.clone())
                                         .unwrap_or_default()
-                                })))
+                                })
                             },
                             move || {
                                 if let Some(g) = group.get_untracked() {
@@ -273,6 +329,14 @@ pub(super) fn render_grouped_work_list(
                                     }
                                 }
                             },
+                            move || {
+                                if !manage_mode.get_untracked()
+                                    && let Some(g) = group.get_untracked()
+                                {
+                                    open_group_action_sheet(g, selected_work, selected_keys);
+                                }
+                            },
+                            is_mobile,
                         )
                         .flex_1()
                         .min_w(px(0.0))
@@ -280,24 +344,19 @@ pub(super) fn render_grouped_work_list(
                         .items_center()
                         .gap_3()
                         .rounded(move || radius_tier(RadiusTier::Md))
-                        .child(info)
                         .child(when(
-                            move || !manage_mode.get(),
-                            || {
-                                view().flex_shrink_0().child(icons::svg_icon(
-                                    icons::CHEVRON_RIGHT,
-                                    16.0,
-                                    move || text_color_role(TextRole::Secondary),
-                                ))
-                            },
-                        ));
+                            move || manage_mode.get(),
+                            move || select_check_badge(is_checked),
+                        ))
+                        .child(cover)
+                        .child(info);
 
-                        view()
+                        let row_body = view()
                             .w_full()
                             .p_3()
                             .flex_row()
                             .items_center()
-                            .gap_3()
+                            .gap_2p5()
                             .rounded(move || radius_tier(RadiusTier::Lg))
                             .border_1()
                             .border_color(move || {
@@ -320,36 +379,123 @@ pub(super) fn render_grouped_work_list(
                             })
                             .transition_colors()
                             .duration(move || effective_duration_for(MotionToken::Hover))
+                            .child(press_area)
                             .child(when(
-                                move || manage_mode.get(),
-                                move || select_check_badge(is_checked),
+                                move || !manage_mode.get() && is_abnormal(),
+                                move || {
+                                    view().flex_shrink_0().child(responsive_action_sm(
+                                        ButtonKind::Secondary,
+                                        move || SharedString::from(t("Retry")),
+                                        move || {
+                                            if let Some(g) = group.get_untracked() {
+                                                let ids: Vec<String> = g
+                                                    .tasks
+                                                    .into_iter()
+                                                    .filter(|t| {
+                                                        matches!(
+                                                            t.status,
+                                                            DownloadStatus::Failed
+                                                                | DownloadStatus::Cancelled
+                                                        )
+                                                    })
+                                                    .map(|t| t.id)
+                                                    .collect();
+                                                store::retry_downloads_batch(ids);
+                                            }
+                                        },
+                                    ))
+                                },
                             ))
-                            .child(cover_btn)
-                            .child(right_btn)
-                            .child(when(has_completed, move || {
-                                view().flex_shrink_0().child(action_sm_disabled(
-                                    ButtonKind::Secondary,
-                                    move || {
-                                        SharedString::from(if store::exporting_downloads() {
-                                            t("DownloadExporting")
-                                        } else {
-                                            t("DownloadSaveAllLocal")
-                                        })
-                                    },
-                                    store::exporting_downloads,
+                            .child(when(
+                                move || !manage_mode.get(),
+                                || {
+                                    view().flex_shrink_0().child(icons::svg_icon(
+                                        icons::CHEVRON_RIGHT,
+                                        16.0,
+                                        move || text_color_role(TextRole::Secondary),
+                                    ))
+                                },
+                            ));
+
+                        if is_mobile {
+                            row_body.into_element()
+                        } else {
+                            styled_context_menu()
+                                .trigger(row_body)
+                                .child(styled_menu_item(
+                                    move || SharedString::from(t("DownloadViewChapters")),
                                     move || {
                                         if let Some(g) = group.get_untracked() {
-                                            let ids: Vec<String> = g
-                                                .tasks
-                                                .iter()
-                                                .filter(|t| t.status == DownloadStatus::Completed)
-                                                .map(|t| t.id.clone())
-                                                .collect();
-                                            store::export_downloads_to_local(ids);
+                                            selected_keys.set(HashSet::new());
+                                            selected_work.set(Some((g.content_type, g.path_word)));
                                         }
                                     },
                                 ))
-                            }))
+                                .child(when(has_completed, move || {
+                                    styled_menu_item(
+                                        move || SharedString::from(t("DownloadSaveAllLocal")),
+                                        move || {
+                                            if let Some(g) = group.get_untracked() {
+                                                let ids: Vec<String> = g
+                                                    .tasks
+                                                    .into_iter()
+                                                    .filter(|t| {
+                                                        t.status == DownloadStatus::Completed
+                                                    })
+                                                    .map(|t| t.id)
+                                                    .collect();
+                                                store::export_downloads_to_local(ids);
+                                            }
+                                        },
+                                    )
+                                }))
+                                .child(when(has_failed, move || {
+                                    styled_menu_item(
+                                        move || SharedString::from(t("DownloadRetryIssues")),
+                                        move || {
+                                            if let Some(g) = group.get_untracked() {
+                                                let ids: Vec<String> = g
+                                                    .tasks
+                                                    .into_iter()
+                                                    .filter(|t| {
+                                                        matches!(
+                                                            t.status,
+                                                            DownloadStatus::Failed
+                                                                | DownloadStatus::Cancelled
+                                                        )
+                                                    })
+                                                    .map(|t| t.id)
+                                                    .collect();
+                                                store::retry_downloads_batch(ids);
+                                            }
+                                        },
+                                    )
+                                }))
+                                .child(styled_menu_item(
+                                    move || SharedString::from(t("DownloadOpenWorkDetail")),
+                                    move || {
+                                        if let Some(g) = group.get_untracked() {
+                                            store::open_detail(g.content_type, g.path_word);
+                                        }
+                                    },
+                                ))
+                                .child(styled_menu_separator())
+                                .child(styled_menu_item(
+                                    move || SharedString::from(t("DownloadDeleteFiles")),
+                                    move || {
+                                        if let Some(g) = group.get_untracked() {
+                                            let ids: Vec<String> =
+                                                g.tasks.into_iter().map(|t| t.id).collect();
+                                            let desc = tf(
+                                                "DownloadDeleteWorkConfirmDesc",
+                                                &[("title", &g.work_title)],
+                                            );
+                                            confirm_delete_tasks(ids, desc, || {});
+                                        }
+                                    },
+                                ))
+                                .into_element()
+                        }
                     },
                 )
                 .key("downloads-group-list")

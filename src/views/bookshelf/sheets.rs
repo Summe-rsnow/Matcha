@@ -46,6 +46,7 @@ pub(super) fn open_bookshelf_sheet(item: BookshelfItem) {
         let cover_read = cover.clone();
         let preview_detail = preview.clone();
         let pw_remove = pw.clone();
+        let title_remove = title.clone();
         vec![
             ActionSheetItem::new(
                 if has_hist {
@@ -69,7 +70,16 @@ pub(super) fn open_bookshelf_sheet(item: BookshelfItem) {
             })
             .with_icon(icons::BOOK_OPEN),
             ActionSheetItem::new(t("BookshelfRemove"), move || {
-                store::remove_from_bookshelf(ct, pw_remove.clone());
+                let title_s = title_remove.clone();
+                let pw_s = pw_remove.clone();
+                store::open_confirm_dialog(
+                    t("BookshelfRemoveConfirmTitle"),
+                    crate::ui::tf("BookshelfRemoveConfirmDesc", &[("title", &title_s)]),
+                    t("BookshelfRemove"),
+                    crate::ui::ButtonKind::Destructive,
+                    true,
+                    move || store::remove_from_bookshelf(ct, pw_s.clone()),
+                );
             })
             .with_icon(icons::TRASH)
             .with_tone(ActionSheetTone::Destructive),

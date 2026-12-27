@@ -11,9 +11,9 @@ use nsh_core::prelude::*;
 use crate::db::models::{ContentType, WorkViewMode};
 use crate::store::{self, Route, ShelfFilter};
 use crate::ui::{
-    ButtonKind, TextRole, ValueTone, action, action_busy, empty_state, filter_chip,
-    grid_columns_and_width, metrics, page_horizontal_padding, screen_toolbar, status_badge, t,
-    text_color_role, work_scroll_container_with_header,
+    ButtonKind, TextRole, ValueTone, action, empty_state, filter_chip, grid_columns_and_width,
+    icon_action_spinning_with_tip, icons, metrics, page_horizontal_padding, screen_toolbar,
+    status_badge, t, text_color_role, work_scroll_container_with_header,
 };
 
 use banner::last_read_banner;
@@ -66,19 +66,70 @@ pub fn bookshelf_screen() -> impl IntoElement {
         }
     });
 
-    let check_updates_btn = || {
-        action_busy(
-            ButtonKind::Primary,
-            move || {
-                SharedString::from(if store::bookshelf_checking() {
-                    t("BookshelfChecking")
-                } else {
-                    t("BookshelfCheckUpdates")
+    let check_updates_btn = move || {
+        let label = move || {
+            SharedString::from(if store::bookshelf_checking() {
+                t("BookshelfChecking")
+            } else {
+                t("BookshelfCheckUpdates")
+            })
+        };
+        if is_mobile {
+            nsh_base::button()
+                .test_id("bookshelf-check-updates")
+                .on_press(store::check_bookshelf_updates)
+                .disabled(store::bookshelf_checking)
+                .accessibility_label(move || Some(label()))
+                .w(px(48.0))
+                .h(px(48.0))
+                .flex_shrink_0()
+                .rounded_full()
+                .items_center()
+                .justify_center()
+                .style_when(store::bookshelf_checking, |s| {
+                    s.bg(move || crate::ui::control_color(crate::ui::ControlRole::Selected))
                 })
-            },
-            store::bookshelf_checking,
-            store::check_bookshelf_updates,
-        )
+                .hover(|s| s.bg(move || crate::ui::control_color(crate::ui::ControlRole::Hover)))
+                .active(|s| {
+                    s.bg(move || crate::ui::control_color(crate::ui::ControlRole::Pressed))
+                        .scale(move || crate::ui::effective_scale(crate::ui::PRESS_ICON_SCALE))
+                })
+                .transition()
+                .ease_out()
+                .duration(move || crate::ui::effective_duration_for(crate::ui::MotionToken::Hover))
+                .focus_visible(crate::ui::focus_ring)
+                .child(
+                    view()
+                        .size(px(20.0))
+                        .items_center()
+                        .justify_center()
+                        .style_when(
+                            || store::bookshelf_checking() && !crate::ui::is_reduced_motion(),
+                            |s| s.animate_spin(),
+                        )
+                        .child(icons::svg_icon(icons::REFRESH, 19.0, move || {
+                            if store::bookshelf_checking() {
+                                nsh_base::theme().primary
+                            } else {
+                                text_color_role(TextRole::Primary)
+                            }
+                        })),
+                )
+                .into_element()
+        } else {
+            view()
+                .test_id("bookshelf-check-updates")
+                .child(icon_action_spinning_with_tip(
+                    crate::ui::IconKind::Subtle,
+                    icons::REFRESH,
+                    move || Some(label()),
+                    label,
+                    store::bookshelf_checking,
+                    store::bookshelf_checking,
+                    store::check_bookshelf_updates,
+                ))
+                .into_element()
+        }
     };
 
     let mut page = view()

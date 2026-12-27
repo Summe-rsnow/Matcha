@@ -96,6 +96,35 @@ pub fn content_type_badge_icon_only_sm(ct: ContentType) -> impl IntoElement {
     content_type_badge_icon(ct, 18.0, 10.0)
 }
 
+/// Reactive 18×18 icon-only corner badge safe for recycled `list()` cells.
+pub fn content_type_badge_icon_only_sm_reactive(
+    ct: impl Fn() -> ContentType + Copy + 'static,
+) -> impl IntoElement {
+    let tip = move || {
+        SharedString::from(if ct() == ContentType::Novel {
+            t("TypeNovel")
+        } else {
+            t("TypeManga")
+        })
+    };
+    view()
+        .w(px(18.0))
+        .h(px(18.0))
+        .rounded(move || radius_tier(RadiusTier::Sm))
+        .items_center()
+        .justify_center()
+        .bg(move || color("reader-overlay"))
+        .border_1()
+        .border_color(move || color("reader-overlay-border"))
+        .tooltip(hint_tooltip(tip))
+        .child(dynamic(move || {
+            icons::svg_icon(content_type_icon(ct()), 10.0, move || {
+                color("reader-overlay-foreground")
+            })
+            .into_element()
+        }))
+}
+
 /// Compact icon + text pill badge for headers, details, and list rows.
 pub fn content_type_badge_with_text(ct: ContentType) -> impl IntoElement {
     content_type_badge_with_text_reactive(move || ct)
@@ -448,6 +477,111 @@ pub fn responsive_action_sm_a11y(
     btn
 }
 
+/// Mobile-safe action button with genuine `>=48dp` clickable hitbox on mobile and
+/// standard button sizing on desktop, supporting reactive `disabled` state.
+pub fn responsive_action_disabled(
+    kind: ButtonKind,
+    label: impl Fn() -> SharedString + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let is_mobile = bento::shell::is_mobile_platform();
+    let label = std::sync::Arc::new(label);
+    let label_a11y = label.clone();
+    base_button()
+        .on_press(on_press)
+        .disabled(disabled)
+        .accessibility_label(move || Some(label_a11y()))
+        .min_h(px(if is_mobile { 48.0 } else { 36.0 }))
+        .min_w(px(if is_mobile { 48.0 } else { 36.0 }))
+        .px(px(14.0))
+        .rounded(move || radius_tier(RadiusTier::Md))
+        .items_center()
+        .justify_center()
+        .bg(move || {
+            if disabled() {
+                surface_color(SurfaceRole::Inset)
+            } else {
+                match kind {
+                    ButtonKind::Primary => theme().primary,
+                    ButtonKind::Destructive => theme().destructive,
+                    ButtonKind::Secondary => surface_color(SurfaceRole::Raised),
+                    ButtonKind::Ghost => Hsla::transparent_black().into(),
+                }
+            }
+        })
+        .border_1()
+        .border_color(move || {
+            if disabled() {
+                border_color(BorderRole::Subtle)
+            } else {
+                match kind {
+                    ButtonKind::Primary => theme().primary,
+                    ButtonKind::Destructive => theme().destructive,
+                    ButtonKind::Secondary => border_color(BorderRole::Subtle),
+                    ButtonKind::Ghost => Hsla::transparent_black().into(),
+                }
+            }
+        })
+        .hover(move |s| {
+            s.bg(move || {
+                if disabled() {
+                    surface_color(SurfaceRole::Inset)
+                } else {
+                    match kind {
+                        ButtonKind::Primary => theme().primary.opacity(0.9),
+                        ButtonKind::Destructive => theme().destructive.opacity(0.9),
+                        ButtonKind::Secondary | ButtonKind::Ghost => {
+                            control_color(ControlRole::Hover)
+                        }
+                    }
+                }
+            })
+        })
+        .active(move |s| {
+            s.style_when(
+                move || !disabled(),
+                |st| st.scale(move || effective_scale(PRESS_SCALE)),
+            )
+        })
+        .transition()
+        .ease_out()
+        .duration(move || effective_duration_for(MotionToken::Press))
+        .focus_visible(focus_ring)
+        .child(
+            text(move || label())
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if disabled() {
+                        text_color_role(TextRole::Disabled)
+                    } else {
+                        match kind {
+                            ButtonKind::Primary => theme().primary_foreground,
+                            ButtonKind::Destructive => color("destructive-foreground"),
+                            ButtonKind::Secondary | ButtonKind::Ghost => {
+                                text_color_role(TextRole::Primary)
+                            }
+                        }
+                    }
+                }),
+        )
+}
+
+/// Mobile-safe small action button (`>=48dp` touch target on mobile, `action_sm` on desktop).
+pub fn responsive_action_sm_disabled(
+    kind: ButtonKind,
+    label: impl Fn() -> SharedString + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    if bento::shell::is_mobile_platform() {
+        responsive_action_disabled(kind, label, disabled, on_press).into_element()
+    } else {
+        action_sm_disabled(kind, label, disabled, on_press).into_element()
+    }
+}
+
 /// Mobile-safe small action button (`>=48dp` touch target on mobile, `action_sm` on desktop).
 pub fn responsive_action_sm(
     kind: ButtonKind,
@@ -507,8 +641,8 @@ pub fn responsive_action_sm(
 /// Ensures `>=48dp` touch target on mobile.
 pub fn view_mode_toggle_button() -> impl IntoElement {
     let is_mobile = bento::shell::is_mobile_platform();
-    let sz = if is_mobile { 40.0 } else { 28.0 };
-    let icon_sz = if is_mobile { 19.0 } else { 15.0 };
+    let sz = if is_mobile { 48.0 } else { 28.0 };
+    let icon_sz = if is_mobile { 20.0 } else { 15.0 };
     base_button()
         .test_id("global-view-mode-toggle")
         .on_press(store::toggle_work_view_mode)
@@ -553,8 +687,8 @@ pub fn mobile_refresh_button(
                 t("Refresh")
             }))
         })
-        .w(px(40.0))
-        .h(px(40.0))
+        .w(px(48.0))
+        .h(px(48.0))
         .rounded(move || radius_tier(RadiusTier::Full))
         .items_center()
         .justify_center()
@@ -728,6 +862,7 @@ pub fn carousel_dot_button(
     slide_index: usize,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let idx_s = (slide_index + 1).to_string();
     let h = if bento::shell::is_mobile_platform() {
         16.0
     } else {
@@ -736,9 +871,9 @@ pub fn carousel_dot_button(
     base_button()
         .on_press(on_press)
         .selected(is_cur)
-        .accessibility_label(Some(SharedString::from(format!(
-            "Slide {}",
-            slide_index + 1
+        .accessibility_label(Some(SharedString::from(tf(
+            "CarouselSlideLabel",
+            &[("index", &idx_s)],
         ))))
         .w(px(if is_cur { 20.0 } else { 8.0 }))
         .h(px(h))

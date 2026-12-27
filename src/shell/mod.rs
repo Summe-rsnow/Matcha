@@ -18,7 +18,9 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
-use crate::ui::{SurfaceRole, TextRole, action_sheet, color, surface_color, t, text_color_role};
+use crate::ui::{
+    SurfaceRole, TextRole, action_sheet, color, confirm_dialog, surface_color, t, text_color_role,
+};
 use crate::views;
 
 pub fn screen() -> impl IntoElement {
@@ -30,7 +32,12 @@ pub fn screen() -> impl IntoElement {
     let close_confirm_open = signal(false);
 
     let any_modal_open = move || {
-        close_confirm_open.get() || store::about_open() || store::active_action_sheet().is_some()
+        close_confirm_open.get()
+            || store::about_open()
+            || store::active_confirm_dialog().is_some()
+            || store::active_action_sheet().is_some()
+            || store::detail_more_sheet_open()
+            || store::category_filter_sheet_open()
     };
 
     store::notices().install_auto_dismiss();
@@ -63,7 +70,16 @@ pub fn screen() -> impl IntoElement {
                 store::set_keymap_recording(false);
                 return;
             }
+            if store::close_confirm_dialog() {
+                return;
+            }
             if store::close_action_sheet() {
+                return;
+            }
+            if store::close_detail_more_sheet() {
+                return;
+            }
+            if store::close_category_filter_sheet() {
                 return;
             }
             if close_confirm_open.get_untracked() {
@@ -163,6 +179,32 @@ pub fn screen() -> impl IntoElement {
                 action_sheet(sheet.title, sheet.subtitle, items, || {
                     store::close_action_sheet();
                 })
+                .into_element()
+            } else {
+                view().into_element()
+            }
+        }))
+        // Global destructive-action confirmation dialog layer
+        .child(dynamic(move || {
+            if let Some(dlg) = store::active_confirm_dialog() {
+                let on_confirm = std::rc::Rc::clone(&dlg.on_confirm);
+                confirm_dialog(
+                    400.0,
+                    dlg.danger_icon,
+                    dlg.title,
+                    dlg.description,
+                    None,
+                    move || SharedString::from(t("Cancel")),
+                    dlg.confirm_label,
+                    dlg.confirm_kind,
+                    || {
+                        store::close_confirm_dialog();
+                    },
+                    move || {
+                        store::close_confirm_dialog();
+                        on_confirm();
+                    },
+                )
                 .into_element()
             } else {
                 view().into_element()

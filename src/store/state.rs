@@ -133,8 +133,32 @@ impl Default for MobileBottomBarVisibleState {
         Self(true)
     }
 }
+/// Payload rendered by the global confirmation dialog (`bento::ui::confirm_dialog`).
+#[derive(Clone)]
+pub struct ConfirmDialogPayload {
+    pub id: u64,
+    pub title: SharedString,
+    pub description: SharedString,
+    pub confirm_label: SharedString,
+    pub confirm_kind: bento::ui::ButtonKind,
+    pub danger_icon: bool,
+    pub on_confirm: std::rc::Rc<dyn Fn()>,
+}
+
+impl PartialEq for ConfirmDialogPayload {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct MobileActionSheetState(pub(super) Option<MobileActionSheetPayload>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ConfirmDialogState(pub(super) Option<ConfirmDialogPayload>);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailMoreSheetOpenState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct CategoryFilterSheetOpenState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct ShelfFilterState(pub(super) ShelfFilter);
 #[derive(Default, Clone, PartialEq)]

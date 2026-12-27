@@ -180,7 +180,19 @@ fn title_bar() -> impl IntoElement {
         .items_center()
         .gap_3()
         .child(when(|| store::route().is_explore(), content_type_switcher))
-        .child(view_mode_toggle_button())
+        .child(when(
+            || {
+                matches!(
+                    store::route(),
+                    Route::Bookshelf
+                        | Route::Discover
+                        | Route::Category
+                        | Route::Rank
+                        | Route::Search
+                )
+            },
+            view_mode_toggle_button,
+        ))
         .child(
             view().w(px(260.0)).child(
                 search_input_with_submit(

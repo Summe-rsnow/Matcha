@@ -63,7 +63,16 @@ pub(super) fn desktop_keymap_card() -> impl IntoElement {
                 .child(action_sm(
                     ButtonKind::Ghost,
                     move || SharedString::from(t("KeymapResetAll")),
-                    store::reset_all_desktop_shortcuts,
+                    || {
+                        store::open_confirm_dialog(
+                            t("KeymapResetAllConfirmTitle"),
+                            t("KeymapResetAllConfirmDesc"),
+                            t("KeymapResetAll"),
+                            ButtonKind::Destructive,
+                            true,
+                            store::reset_all_desktop_shortcuts,
+                        );
+                    },
                 )),
         )
         .child(view().gap_1p5().children(actions_meta.into_iter().map(

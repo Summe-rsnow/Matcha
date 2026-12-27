@@ -11,11 +11,11 @@ use crate::store;
 
 use super::{
     BorderRole, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, border_color,
-    card_long_press_region, color, concentric_radius, content_type_badge_icon_only,
-    content_type_badge_with_text, control_color, effective_duration_for, format_short_datetime,
-    hint_tooltip, icons, open_work_summary_sheet, radius_tier, remote_cover_image,
-    shared_element_slot, shared_element_transition, styled_context_menu, styled_menu_item,
-    styled_menu_separator, surface_color, t, text_color_role, work_status_badge,
+    card_long_press_region, color, concentric_radius, content_type_badge_icon_only, control_color,
+    effective_duration_for, format_short_datetime, hint_tooltip, icons, open_work_summary_sheet,
+    radius_tier, remote_cover_image, shared_element_slot, shared_element_transition,
+    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
+    text_color_role, work_status_badge,
 };
 
 /// Optional §06 Shared Element scope descriptor `(scope_name, item_index, duplicate_count)`.
@@ -61,6 +61,9 @@ pub fn work_card_sized_scoped(
 
     let is_mobile = bento::shell::is_mobile_platform();
     let work_for_sheet = work.clone();
+    let title_for_confirm = work.title.clone();
+    let ct_confirm = work.content_type;
+    let pw_confirm = work.path_word.clone();
 
     let pw_lift = work.path_word.clone();
     let is_lifted = move || {
@@ -198,37 +201,33 @@ pub fn work_card_sized_scoped(
                 ),
         );
 
-    let card_body = view()
-        .w(move || px(card_w()))
-        .flex_shrink_0()
-        .rounded(move || radius_tier(RadiusTier::Lg))
-        .border_1()
-        .border_color(move || border_color(BorderRole::Subtle))
-        .bg(move || surface_color(SurfaceRole::Raised))
-        .overflow_hidden()
-        .hover(|s| {
-            s.bg(move || control_color(ControlRole::Hover).opacity(0.28))
-                .border_color(move || border_color(BorderRole::Focus))
-        })
-        .transition_colors()
-        .duration(move || effective_duration_for(MotionToken::Hover))
-        .child(
-            card_long_press_region(
-                move || a11y_title.clone(),
-                move || {
-                    if let Some((scope, idx, dup)) = shared_scope {
-                        store::open_detail_from_card(work_for_open.clone(), scope, idx, dup);
-                    } else {
-                        store::open_detail_with_preview(work_for_open.clone());
-                    }
-                },
-                move || open_work_summary_sheet(work_for_sheet.clone()),
-                is_mobile,
-            )
-            .w_full()
-            .child(cover_inner),
-        )
-        .child(footer_row);
+    let card_body = card_long_press_region(
+        move || a11y_title.clone(),
+        move || {
+            if let Some((scope, idx, dup)) = shared_scope {
+                store::open_detail_from_card(work_for_open.clone(), scope, idx, dup);
+            } else {
+                store::open_detail_with_preview(work_for_open.clone());
+            }
+        },
+        move || open_work_summary_sheet(work_for_sheet.clone()),
+        is_mobile,
+    )
+    .w(move || px(card_w()))
+    .flex_shrink_0()
+    .rounded(move || radius_tier(RadiusTier::Lg))
+    .border_1()
+    .border_color(move || border_color(BorderRole::Subtle))
+    .bg(move || surface_color(SurfaceRole::Raised))
+    .overflow_hidden()
+    .hover(|s| {
+        s.bg(move || control_color(ControlRole::Hover).opacity(0.28))
+            .border_color(move || border_color(BorderRole::Focus))
+    })
+    .transition_colors()
+    .duration(move || effective_duration_for(MotionToken::Hover))
+    .child(cover_inner)
+    .child(footer_row);
 
     let card_el = if is_mobile {
         card_body.into_element()
@@ -254,7 +253,22 @@ pub fn work_card_sized_scoped(
                         t("BookshelfAdd")
                     })
                 },
-                move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
+                move || {
+                    if store::is_in_bookshelf(ct_confirm, &pw_confirm) {
+                        let title_s = title_for_confirm.clone();
+                        let pw_rm = pw_confirm.clone();
+                        store::open_confirm_dialog(
+                            t("BookshelfRemoveConfirmTitle"),
+                            crate::ui::tf("BookshelfRemoveConfirmDesc", &[("title", &title_s)]),
+                            t("BookshelfRemove"),
+                            crate::ui::ButtonKind::Destructive,
+                            true,
+                            move || store::remove_from_bookshelf(ct_confirm, pw_rm.clone()),
+                        );
+                    } else {
+                        store::toggle_bookshelf_for_summary(work_for_menu.clone());
+                    }
+                },
             ))
             .into_element()
     };
@@ -298,6 +312,9 @@ pub fn work_list_card_scoped(
     let brief = work.brief.clone();
     let is_mobile = bento::shell::is_mobile_platform();
     let work_for_sheet = work.clone();
+    let title_for_confirm = work.title.clone();
+    let ct_confirm = work.content_type;
+    let pw_confirm = work.path_word.clone();
     let last_ch = work.last_chapter_name.clone().unwrap_or_default();
     let updated_at = format_short_datetime(&work.updated_at);
 
@@ -406,6 +423,21 @@ pub fn work_list_card_scoped(
                             theme().primary_foreground
                         }))
                 },
+            ))
+            .child(when(
+                || {
+                    !matches!(
+                        store::route(),
+                        store::Route::Discover | store::Route::Category | store::Route::Rank
+                    )
+                },
+                move || {
+                    view()
+                        .absolute()
+                        .bottom(px(6.0))
+                        .right(px(6.0))
+                        .child(content_type_badge_icon_only(ct))
+                },
             )),
     )
     .child(
@@ -442,34 +474,22 @@ pub fn work_list_card_scoped(
                             }
                         },
                     ))
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .child(when(
-                                || {
-                                    !matches!(
-                                        store::route(),
-                                        store::Route::Discover
-                                            | store::Route::Category
-                                            | store::Route::Rank
-                                    )
-                                },
-                                move || content_type_badge_with_text(ct),
-                            ))
-                            .child(when(
-                                {
-                                    let s = status.clone();
-                                    move || !s.is_empty()
-                                },
-                                {
-                                    let s = status.clone();
-                                    move || work_status_badge(s.clone())
-                                },
-                            )),
-                    )
+                    .child(when(
+                        {
+                            let s = status.clone();
+                            move || !s.is_empty()
+                        },
+                        {
+                            let s = status.clone();
+                            move || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(work_status_badge(s.clone()))
+                            }
+                        },
+                    ))
                     .child(when(
                         {
                             let b = brief.clone();
@@ -550,7 +570,22 @@ pub fn work_list_card_scoped(
                         t("BookshelfAdd")
                     })
                 },
-                move || store::toggle_bookshelf_for_summary(work_for_menu.clone()),
+                move || {
+                    if store::is_in_bookshelf(ct_confirm, &pw_confirm) {
+                        let title_s = title_for_confirm.clone();
+                        let pw_rm = pw_confirm.clone();
+                        store::open_confirm_dialog(
+                            t("BookshelfRemoveConfirmTitle"),
+                            crate::ui::tf("BookshelfRemoveConfirmDesc", &[("title", &title_s)]),
+                            t("BookshelfRemove"),
+                            crate::ui::ButtonKind::Destructive,
+                            true,
+                            move || store::remove_from_bookshelf(ct_confirm, pw_rm.clone()),
+                        );
+                    } else {
+                        store::toggle_bookshelf_for_summary(work_for_menu.clone());
+                    }
+                },
             ))
             .into_element()
     };

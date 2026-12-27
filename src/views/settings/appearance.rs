@@ -109,25 +109,33 @@ pub(super) fn appearance_section() -> impl IntoElement {
                             || store::set_card_size(CardSize::Large),
                         )),
                 ))
-                .child(setting_row(
-                    move || SharedString::from(t("SettingsHaptics")),
-                    move || SharedString::from(t("SettingsHapticsDesc")),
-                    toggle_switch_labeled(
-                        store::haptics_enabled,
-                        move || SharedString::from(t("SettingsHaptics")),
-                        None,
-                        store::set_haptics_enabled,
-                    ),
-                ))
-                .child(setting_row(
-                    move || SharedString::from(t("ReaderStatusBarSetting")),
-                    move || SharedString::from(t("ReaderStatusBarSettingDesc")),
-                    toggle_switch_labeled(
-                        || store::settings().reader_show_status_bar,
-                        move || SharedString::from(t("ReaderStatusBarSetting")),
-                        None,
-                        store::set_reader_show_status_bar,
-                    ),
+                .child(when(
+                    move || is_mobile,
+                    || {
+                        view()
+                            .w_full()
+                            .gap_4()
+                            .child(setting_row(
+                                move || SharedString::from(t("SettingsHaptics")),
+                                move || SharedString::from(t("SettingsHapticsDesc")),
+                                toggle_switch_labeled(
+                                    store::haptics_enabled,
+                                    move || SharedString::from(t("SettingsHaptics")),
+                                    None,
+                                    store::set_haptics_enabled,
+                                ),
+                            ))
+                            .child(setting_row(
+                                move || SharedString::from(t("ReaderStatusBarSetting")),
+                                move || SharedString::from(t("ReaderStatusBarSettingDesc")),
+                                toggle_switch_labeled(
+                                    || store::settings().reader_show_status_bar,
+                                    move || SharedString::from(t("ReaderStatusBarSetting")),
+                                    None,
+                                    store::set_reader_show_status_bar,
+                                ),
+                            ))
+                    },
                 )),
         )
         .child(when(move || !is_mobile, desktop_keymap_card))

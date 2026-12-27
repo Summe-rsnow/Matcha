@@ -11,12 +11,12 @@ use crate::store::{self, DiscoverSlot, DiscoverSlotKind};
 use crate::ui::{
     BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole,
     action_busy, action_sm, banner_skeleton, border_color, card, card_long_press_region,
-    carousel_arrow_button, carousel_dot_button, content_type_badge_with_text, control_color,
-    effective_duration_for, grid_gap, hint_tooltip, icons, metrics, open_work_summary_sheet,
-    page_horizontal_padding, radius_tier, remote_cover_image, screen_toolbar, shared_element_slot,
-    shared_element_transition, styled_context_menu, styled_menu_item, styled_menu_separator,
-    surface_color, t, text_color_role, work_grid_skeleton, work_item_view_scoped,
-    work_scroll_container, work_status_badge,
+    carousel_arrow_button, carousel_dot_button, control_color, effective_duration_for, grid_gap,
+    hint_tooltip, icons, metrics, open_work_summary_sheet, page_horizontal_padding, radius_tier,
+    remote_cover_image, screen_toolbar, shared_element_slot, shared_element_transition,
+    styled_context_menu, styled_menu_item, styled_menu_separator, surface_color, t,
+    text_color_role, tf, work_grid_skeleton, work_item_view_scoped, work_scroll_container,
+    work_status_badge,
 };
 
 const DISCOVER_SCOPE: &str = "discover";
@@ -60,6 +60,7 @@ fn render_spotlight_carousel(
             let b_open = b.clone();
             let b_menu_open = b.clone();
             let b_menu = b.clone();
+            let b_title_confirm = b.title.clone();
             let b_sheet = b.clone();
             let title = b.title.clone();
             let a11y_title = b.title.clone();
@@ -173,23 +174,21 @@ fn render_spotlight_carousel(
                                 view()
                                     .w_full()
                                     .gap_1p5()
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(content_type_badge_with_text(ct))
-                                            .child(when(
-                                                {
-                                                    let s = status_str.clone();
-                                                    move || !s.is_empty()
-                                                },
-                                                {
-                                                    let s = status_str;
-                                                    move || work_status_badge(s.clone())
-                                                },
-                                            )),
-                                    )
+                                    .child(when(
+                                        {
+                                            let s = status_str.clone();
+                                            move || !s.is_empty()
+                                        },
+                                        {
+                                            let s = status_str;
+                                            move || {
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .child(work_status_badge(s.clone()))
+                                            }
+                                        },
+                                    ))
                                     .child(
                                         text(title)
                                             .number_of_lines(2)
@@ -257,7 +256,22 @@ fn render_spotlight_carousel(
                                 t("BookshelfAdd")
                             })
                         },
-                        move || store::toggle_bookshelf_for_summary(b_menu.clone()),
+                        move || {
+                            if store::is_in_bookshelf(ct, &b_menu.path_word) {
+                                let title_s = b_title_confirm.clone();
+                                let pw_rm = b_menu.path_word.clone();
+                                store::open_confirm_dialog(
+                                    t("BookshelfRemoveConfirmTitle"),
+                                    tf("BookshelfRemoveConfirmDesc", &[("title", &title_s)]),
+                                    t("BookshelfRemove"),
+                                    ButtonKind::Destructive,
+                                    true,
+                                    move || store::remove_from_bookshelf(ct, pw_rm.clone()),
+                                );
+                            } else {
+                                store::toggle_bookshelf_for_summary(b_menu.clone());
+                            }
+                        },
                     ))
                     .into_element()
             });
@@ -273,7 +287,7 @@ fn render_spotlight_carousel(
         if count > 1 {
             dots_row = dots_row.child(carousel_arrow_button(
                 icons::CHEVRON_LEFT,
-                "Previous slide",
+                t("CarouselPrevSlide"),
                 move || {
                     let cur = store::discover_banner_idx() % count;
                     store::set_discover_banner_idx((cur + count - 1) % count);
@@ -293,7 +307,7 @@ fn render_spotlight_carousel(
         if count > 1 {
             dots_row = dots_row.child(carousel_arrow_button(
                 icons::CHEVRON_RIGHT,
-                "Next slide",
+                t("CarouselNextSlide"),
                 move || {
                     let cur = store::discover_banner_idx() % count;
                     store::set_discover_banner_idx((cur + 1) % count);

@@ -9,10 +9,52 @@ use crate::cache::policy::{
 };
 use crate::store;
 use crate::ui::{
-    ButtonKind, TextRole, action, action_busy, card, divider, icons, responsive_action_sm,
-    responsive_action_sm_a11y, section_title_with_icon, setting_row, slider, t, text_color_role,
-    text_field,
+    BorderRole, ButtonKind, ControlRole, MotionToken, PRESS_SCALE, RadiusTier, SurfaceRole,
+    TextRole, action, action_busy, border_color, card, control_color, divider,
+    effective_duration_for, effective_scale, focus_ring, icons, radius_tier, responsive_action_sm,
+    section_title_with_icon, setting_row, slider, surface_color, t, text_color_role, text_field,
 };
+
+fn stepper_icon_button(
+    icon_svg: &'static str,
+    a11y_label: impl Fn() -> SharedString + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let is_mobile = bento::shell::is_mobile_platform();
+    let sz = if is_mobile { 48.0 } else { 28.0 };
+    nsh_base::button()
+        .on_press(on_press)
+        .accessibility_label(move || Some(a11y_label()))
+        .w(px(sz))
+        .h(px(sz))
+        .flex_shrink_0()
+        .rounded(move || {
+            radius_tier(if is_mobile {
+                RadiusTier::Md
+            } else {
+                RadiusTier::Sm
+            })
+        })
+        .items_center()
+        .justify_center()
+        .bg(move || surface_color(SurfaceRole::Raised))
+        .border_1()
+        .border_color(move || border_color(BorderRole::Subtle))
+        .hover(|s| s.bg(move || control_color(ControlRole::Hover)))
+        .active(|s| {
+            s.bg(move || control_color(ControlRole::Pressed))
+                .scale(move || effective_scale(PRESS_SCALE))
+        })
+        .transition()
+        .ease_out()
+        .duration(move || effective_duration_for(MotionToken::Press))
+        .focus_visible(focus_ring)
+        .child(icons::svg_icon(
+            icon_svg,
+            if is_mobile { 16.0 } else { 13.0 },
+            move || text_color_role(TextRole::Primary),
+        ))
+}
 
 fn format_mb_limit(mb: u64) -> String {
     if mb == 0 {
@@ -208,9 +250,8 @@ pub(super) fn storage_section(
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
-                                .child(responsive_action_sm_a11y(
-                                    ButtonKind::Secondary,
-                                    || SharedString::from("-"),
+                                .child(stepper_icon_button(
+                                    icons::MINUS,
                                     move || SharedString::from(t("SettingsChapterConcurrencyDec")),
                                     || {
                                         let cur = store::settings().download_chapter_concurrency;
@@ -233,9 +274,8 @@ pub(super) fn storage_section(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                                 )
-                                .child(responsive_action_sm_a11y(
-                                    ButtonKind::Secondary,
-                                    || SharedString::from("+"),
+                                .child(stepper_icon_button(
+                                    icons::PLUS,
                                     move || SharedString::from(t("SettingsChapterConcurrencyInc")),
                                     || {
                                         let cur = store::settings().download_chapter_concurrency;
@@ -260,9 +300,8 @@ pub(super) fn storage_section(
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
-                                .child(responsive_action_sm_a11y(
-                                    ButtonKind::Secondary,
-                                    || SharedString::from("-"),
+                                .child(stepper_icon_button(
+                                    icons::MINUS,
                                     move || SharedString::from(t("SettingsImageConcurrencyDec")),
                                     || {
                                         let cur = store::settings().download_image_concurrency;
@@ -282,9 +321,8 @@ pub(super) fn storage_section(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                                 )
-                                .child(responsive_action_sm_a11y(
-                                    ButtonKind::Secondary,
-                                    || SharedString::from("+"),
+                                .child(stepper_icon_button(
+                                    icons::PLUS,
                                     move || SharedString::from(t("SettingsImageConcurrencyInc")),
                                     || {
                                         let cur = store::settings().download_image_concurrency;
@@ -342,8 +380,17 @@ pub(super) fn storage_section(
                                 ButtonKind::Ghost,
                                 move || SharedString::from(t("SettingsDownloadReset")),
                                 move || {
-                                    download_dir.set(String::new());
-                                    store::set_download_dir(String::new());
+                                    store::open_confirm_dialog(
+                                        t("SettingsDownloadResetConfirmTitle"),
+                                        t("SettingsDownloadResetConfirmDesc"),
+                                        t("SettingsDownloadReset"),
+                                        ButtonKind::Destructive,
+                                        true,
+                                        move || {
+                                            download_dir.set(String::new());
+                                            store::set_download_dir(String::new());
+                                        },
+                                    );
                                 },
                             )),
                     )
@@ -387,7 +434,16 @@ pub(super) fn storage_section(
                         }
                     },
                     commit_limits,
-                    store::clear_api_cache,
+                    || {
+                        store::open_confirm_dialog(
+                            t("SettingsCacheClearConfirmTitle"),
+                            t("SettingsCacheClearApiDesc"),
+                            t("SettingsCacheClear"),
+                            ButtonKind::Destructive,
+                            true,
+                            store::clear_api_cache,
+                        );
+                    },
                 ))
                 .child(cache_tier_row(
                     "SettingsCacheCover",
@@ -407,7 +463,16 @@ pub(super) fn storage_section(
                     COVER_MB_STEP,
                     format_mb_limit,
                     commit_limits,
-                    store::clear_cover_cache,
+                    || {
+                        store::open_confirm_dialog(
+                            t("SettingsCacheClearConfirmTitle"),
+                            t("SettingsCacheClearCoverDesc"),
+                            t("SettingsCacheClear"),
+                            ButtonKind::Destructive,
+                            true,
+                            store::clear_cover_cache,
+                        );
+                    },
                 ))
                 .child(cache_tier_row(
                     "SettingsCacheContent",
@@ -427,7 +492,16 @@ pub(super) fn storage_section(
                     CONTENT_MB_STEP,
                     format_mb_limit,
                     commit_limits,
-                    store::clear_content_cache,
+                    || {
+                        store::open_confirm_dialog(
+                            t("SettingsCacheClearConfirmTitle"),
+                            t("SettingsCacheClearContentDesc"),
+                            t("SettingsCacheClear"),
+                            ButtonKind::Destructive,
+                            true,
+                            store::clear_content_cache,
+                        );
+                    },
                 ))
                 .child(divider())
                 .child(
@@ -453,7 +527,16 @@ pub(super) fn storage_section(
                         .child(action(
                             ButtonKind::Destructive,
                             move || SharedString::from(t("SettingsCacheClearAll")),
-                            store::clear_all_caches,
+                            || {
+                                store::open_confirm_dialog(
+                                    t("SettingsCacheClearConfirmTitle"),
+                                    t("SettingsCacheClearAllDesc"),
+                                    t("SettingsCacheClearAll"),
+                                    ButtonKind::Destructive,
+                                    true,
+                                    store::clear_all_caches,
+                                );
+                            },
                         ))
                         .child(action_busy(
                             ButtonKind::Secondary,

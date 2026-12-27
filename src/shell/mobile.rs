@@ -53,36 +53,36 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
     });
 
     // Keep top-right icon count <= 3 at all times (`ISSUE-012` / `PLAN-003`)
+    // Avoid empty placeholder slots on Downloads / Settings by building the row reactively.
     let right = vec![
-        when(
-            || matches!(store::route(), Route::Discover),
-            || mobile_refresh_button(store::discover_loading, store::refresh_discover),
-        )
-        .otherwise(|| {
-            when(
-                || {
-                    matches!(
-                        store::route(),
-                        Route::Bookshelf | Route::Category | Route::Rank | Route::Search
-                    )
-                },
-                view_mode_toggle_button,
-            )
+        dynamic(move || {
+            let route = store::route();
+            let mut row = view().flex_row().items_center().gap_0p5();
+            if matches!(route, Route::Discover) {
+                row = row.child(mobile_refresh_button(
+                    store::discover_loading,
+                    store::refresh_discover,
+                ));
+            } else if matches!(
+                route,
+                Route::Bookshelf | Route::Category | Route::Rank | Route::Search
+            ) {
+                row = row.child(view_mode_toggle_button());
+            }
+            row.child(mobile_touch_icon(
+                icons::SEARCH,
+                move || SharedString::from(t("MobileSearchLabel")),
+                move || search_open.get() || matches!(store::route(), Route::Search),
+                move || search_open.update(|v| *v = !*v),
+            ))
+            .child(mobile_touch_icon(
+                icons::CLOCK,
+                move || SharedString::from(t("MobileHistoryLabel")),
+                || matches!(store::route(), Route::History),
+                || store::navigate(Route::History),
+            ))
+            .into_element()
         })
-        .into_element(),
-        mobile_touch_icon(
-            icons::SEARCH,
-            "Search",
-            move || search_open.get() || matches!(store::route(), Route::Search),
-            move || search_open.update(|v| *v = !*v),
-        )
-        .into_element(),
-        mobile_touch_icon(
-            icons::CLOCK,
-            "History",
-            || matches!(store::route(), Route::History),
-            || store::navigate(Route::History),
-        )
         .into_element(),
     ];
 

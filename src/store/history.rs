@@ -24,6 +24,13 @@ pub fn history_for(ct: ContentType, path_word: &str) -> Option<HistoryItem> {
     })
 }
 
+pub fn remove_history_entry(ct: ContentType, path_word: &str) {
+    if let Some(db_arc) = current_db() {
+        let _ = operations::remove_history(&db_arc.lock(), ct, path_word);
+        reload_shelf_and_history();
+    }
+}
+
 pub fn clear_all_history() {
     if let Some(db_arc) = current_db() {
         let _ = operations::clear_history(&db_arc.lock());

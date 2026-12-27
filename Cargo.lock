@@ -1904,8 +1904,8 @@ dependencies = [
 
 [[package]]
 name = "mochi"
-version = "2.2.3"
-source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v2.2.3#9b43d061e65df4177f97ecf6448fabe450f5b77d"
+version = "2.2.4"
+source = "git+https://github.com/Summe-rsnow/Mochi.git?tag=v2.2.4#c957dd315b7204bcbc422a40b597528b37b6a833"
 dependencies = [
  "base64",
  "bento",
@@ -1998,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-matcha"
-version = "1.8.3"
+version = "1.8.4"
 dependencies = [
  "aes",
  "bento",

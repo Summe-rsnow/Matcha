@@ -8,7 +8,7 @@ use crate::store;
 use crate::ui::{
     BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, action_sm, border_color, icons,
     metrics, paged_work_scroll_container, radius_tier, screen_toolbar, surface_color, t,
-    text_color_role,
+    text_color_role, tf,
 };
 
 pub fn search_screen() -> impl IntoElement {
@@ -75,6 +75,7 @@ pub fn search_screen() -> impl IntoElement {
                 for entry in entries {
                     let q_run = entry.query.clone();
                     let q_rm_tip = entry.query.clone();
+                    let q_tip = entry.query.clone();
                     let q_rm = entry.query.clone();
                     let q_lbl = entry.query.clone();
                     let q_chip = entry.query;
@@ -110,13 +111,17 @@ pub fn search_screen() -> impl IntoElement {
                                 crate::ui::IconKind::Subtle,
                                 icons::CLOSE,
                                 move || {
-                                    SharedString::from(format!(
-                                        "{} {}",
-                                        t("DownloadDeleteSelected"),
-                                        q_rm_tip
+                                    SharedString::from(tf(
+                                        "SearchHistoryRemoveOne",
+                                        &[("query", &q_rm_tip)],
                                     ))
                                 },
-                                move || SharedString::from(t("SearchHistoryClear")),
+                                move || {
+                                    SharedString::from(tf(
+                                        "SearchHistoryRemoveOne",
+                                        &[("query", &q_tip)],
+                                    ))
+                                },
                                 || false,
                                 move || store::remove_search_history(&q_rm),
                             )),
@@ -146,7 +151,16 @@ pub fn search_screen() -> impl IntoElement {
                         .child(action_sm(
                             ButtonKind::Ghost,
                             move || SharedString::from(t("SearchHistoryClear")),
-                            store::clear_search_history,
+                            || {
+                                store::open_confirm_dialog(
+                                    t("SearchHistoryClearConfirmTitle"),
+                                    t("SearchHistoryClearConfirmDesc"),
+                                    t("SearchHistoryClear"),
+                                    ButtonKind::Destructive,
+                                    true,
+                                    store::clear_search_history,
+                                );
+                            },
                         )),
                 )
                 .child(horizontal_fading_scroll(12.0).w_full().child(chips))
