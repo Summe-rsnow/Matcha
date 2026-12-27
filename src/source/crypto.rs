@@ -48,16 +48,17 @@ pub fn decrypt_copy_web_aes(raw: &str, key: &str) -> Result<String, String> {
 
 /// Extracts `(cct, contentKey)` variables from a CopyManga web chapter HTML page.
 pub(super) fn extract_web_chapter_aes_vars(html: &str) -> Result<(String, String), String> {
+    let loc = bento::bento_locale_untracked();
     let cct = WEB_CCT_RE
         .captures(html)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_owned())
-        .ok_or_else(|| "网页缺少章节密钥 cct".to_owned())?;
+        .ok_or_else(|| crate::i18n::t(loc, "ErrWebMissingCct").to_owned())?;
     let content_key = WEB_CONTENT_KEY_RE
         .captures(html)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_owned())
-        .ok_or_else(|| "网页缺少章节密文 contentKey".to_owned())?;
+        .ok_or_else(|| crate::i18n::t(loc, "ErrWebMissingContentKey").to_owned())?;
     Ok((cct, content_key))
 }
 

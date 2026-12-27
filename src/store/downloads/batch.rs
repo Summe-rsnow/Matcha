@@ -119,6 +119,7 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
 }
 
 pub fn pause_all_downloads() {
+    DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::SeqCst);
     DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
     global::<DownloadPausedState>().set(DownloadPausedState(true));
     let controls: Vec<DownloadTaskControl> =
@@ -129,6 +130,7 @@ pub fn pause_all_downloads() {
 }
 
 pub fn resume_all_downloads() {
+    DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::SeqCst);
     DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
     global::<DownloadPausedState>().set(DownloadPausedState(false));
     kick_download_worker();
@@ -237,10 +239,11 @@ pub fn delete_downloads_batch(task_ids: Vec<String>, delete_files: bool) {
     }
     reload_downloads();
     if !to_delete_files.is_empty() {
+        let cfg = global::<SettingsState>().get_untracked().0;
         spawn_root(async move {
             let _ = blocking(move || {
                 for t in to_delete_files {
-                    downloader::delete_task_files(&t);
+                    downloader::delete_task_files(&cfg, &t);
                 }
             })
             .await;

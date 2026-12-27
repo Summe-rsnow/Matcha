@@ -53,6 +53,9 @@ pub fn App() -> impl IntoElement {
     bento::theme_accent::bind_accent_theme(crate::MATCHA_THEME_JSON, || {
         store::settings().accent_color
     });
+    effect(move || {
+        store::on_app_lifecycle_change(lifecycle());
+    });
 
     // Forward OS / Android share-sheet text (`Application.on("openText")`) directly into search
     spawn(async move {

@@ -5,8 +5,9 @@ use bento::hotkey::toggle_window_visibility;
 use bento::keymap::{actions as keymap_actions, bind_desktop_keymap};
 use bento::shell::{
     about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
-    remember_window_placement, restore_and_focus_window, title_bar_brand_clickable,
-    title_bar_right_with_theme, title_bar_shell, toggle_window_fullscreen,
+    effective_safe_insets, remember_window_placement, restore_and_focus_window,
+    title_bar_brand_clickable, title_bar_right_with_theme, title_bar_shell,
+    toggle_window_fullscreen,
 };
 use bento::updater::UpdateStatus;
 use mochi::hud::bind_frameless_reader_chrome;
@@ -212,7 +213,8 @@ fn title_bar() -> impl IntoElement {
     title_bar_shell(48.0, left, center, right).bg(move || theme().sidebar)
 }
 
-fn sidebar() -> impl IntoElement {
+fn sidebar(is_mobile: bool) -> impl IntoElement {
+    let is_detail = move || matches!(store::route(), Route::Detail { .. });
     view()
         .w(px(208.0))
         .flex_shrink_0()
@@ -220,7 +222,30 @@ fn sidebar() -> impl IntoElement {
         .bg(move || theme().sidebar)
         .border_r_1()
         .border_color(move || color("sidebar-border"))
-        .p_3()
+        // On mobile/tablet expanded layouts, `mobile_top_bar` hides on Detail; pad the sidebar
+        // below the status bar / cutout (and keep bottom & left safe-area clearance).
+        .pt(move || {
+            if is_mobile && is_detail() {
+                px(effective_safe_insets().top + 12.0)
+            } else {
+                px(12.0)
+            }
+        })
+        .pr_3()
+        .pb(move || {
+            if is_mobile {
+                px(effective_safe_insets().bottom.max(12.0))
+            } else {
+                px(12.0)
+            }
+        })
+        .pl(move || {
+            if is_mobile {
+                px(effective_safe_insets().horizontal_safe_margin(12.0).0)
+            } else {
+                px(12.0)
+            }
+        })
         .gap_1()
         // Bookshelf first — matches unified root-screen mental model
         .child(sidebar_nav_item_reactive(
@@ -232,7 +257,7 @@ fn sidebar() -> impl IntoElement {
                 if u > 0 {
                     Some(u)
                 } else {
-                    let total = store::bookshelf().len();
+                    let total = store::bookshelf_count();
                     if total > 0 { Some(total) } else { None }
                 }
             },
@@ -268,7 +293,7 @@ fn sidebar() -> impl IntoElement {
                 if active > 0 {
                     Some(active)
                 } else {
-                    let total = store::downloads().len();
+                    let total = store::downloads_count();
                     if total > 0 { Some(total) } else { None }
                 }
             },
@@ -295,11 +320,12 @@ pub(super) fn expanded_shell(
     is_mobile: bool,
     mobile_search_open: Signal<bool>,
 ) -> impl IntoElement {
+    let is_detail = move || matches!(store::route(), Route::Detail { .. });
     view()
         .flex_1()
         .child(when(move || !is_mobile, title_bar))
         .child(when(
-            move || is_mobile && !matches!(store::route(), Route::Detail { .. }),
+            move || is_mobile && !is_detail(),
             move || mobile::mobile_top_bar(mobile_search_open),
         ))
         .child(
@@ -307,7 +333,7 @@ pub(super) fn expanded_shell(
                 .flex_1()
                 .min_h(px(0.0))
                 .flex_row()
-                .child(sidebar())
+                .child(sidebar(is_mobile))
                 .child(workspace::workspace()),
         )
 }

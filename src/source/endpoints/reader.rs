@@ -129,8 +129,9 @@ fn fetch_manga_chapter_pages_network(
     let html = fetch_web_html(settings, &format!("/comic/{enc}/chapter/{chap}"))?;
     let (cct, content_key) = extract_web_chapter_aes_vars(&html)?;
     let plain = decrypt_copy_web_aes(&content_key, &cct)?;
-    let arr: Value =
-        serde_json::from_str(&plain).map_err(|e| format!("解密后章节 JSON 解析失败: {e}"))?;
+    let loc = bento::bento_locale_untracked();
+    let arr: Value = serde_json::from_str(&plain)
+        .map_err(|e| crate::i18n::tf(loc, "ErrDecryptedChapterJson", &[("err", &e.to_string())]))?;
     let pages: Vec<String> = arr
         .as_array()
         .map(|a| {
@@ -141,7 +142,7 @@ fn fetch_manga_chapter_pages_network(
         })
         .unwrap_or_default();
     if pages.is_empty() {
-        return Err("未能获取漫画章节图片".to_owned());
+        return Err(crate::i18n::t(loc, "ErrNoMangaImages").to_owned());
     }
     Ok(pages)
 }
@@ -178,7 +179,9 @@ fn fetch_novel_volume_content_network(
     let vol = r.get("volume").unwrap_or(&r);
     let txt_addr = s_val(vol, "txt_addr");
     if txt_addr.is_empty() {
-        return Err("该轻小说分卷暂不可用或需要登录解锁".to_owned());
+        return Err(
+            crate::i18n::t(bento::bento_locale_untracked(), "ErrNovelVolumeUnavailable").to_owned(),
+        );
     }
     let enc_name = s_val(vol, "txt_encoding").to_ascii_lowercase();
     let bytes = fetch_bytes(settings, &txt_addr)?;

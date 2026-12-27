@@ -388,6 +388,66 @@ fn content_type_tab_button(ct: ContentType, label_key: &'static str) -> impl Int
         }))
 }
 
+/// Mobile-safe small action button (`>=48dp` touch target on mobile, compact on desktop)
+/// with an explicit accessibility label independent of its visible glyph.
+pub fn responsive_action_sm_a11y(
+    kind: ButtonKind,
+    label: impl Fn() -> SharedString + 'static,
+    a11y_label: impl Fn() -> SharedString + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let is_mobile = bento::shell::is_mobile_platform();
+    let is_destructive = matches!(kind, ButtonKind::Destructive);
+    let mut btn = base_button()
+        .on_press(on_press)
+        .accessibility_label(move || Some(a11y_label()))
+        .rounded(move || {
+            radius_tier(if is_mobile {
+                RadiusTier::Md
+            } else {
+                RadiusTier::Sm
+            })
+        })
+        .items_center()
+        .justify_center()
+        .bg(move || surface_color(SurfaceRole::Raised))
+        .border_1()
+        .border_color(move || {
+            if is_destructive {
+                theme().destructive.opacity(0.45)
+            } else {
+                border_color(BorderRole::Subtle)
+            }
+        })
+        .hover(|s| s.bg(move || control_color(ControlRole::Hover)))
+        .active(|s| {
+            s.bg(move || control_color(ControlRole::Pressed))
+                .scale(move || effective_scale(PRESS_SCALE))
+        })
+        .transition()
+        .ease_out()
+        .duration(move || effective_duration_for(MotionToken::Press))
+        .focus_visible(focus_ring)
+        .child(
+            text(label)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if is_destructive {
+                        theme().destructive
+                    } else {
+                        text_color_role(TextRole::Primary)
+                    }
+                }),
+        );
+    btn = if is_mobile {
+        btn.min_w(px(48.0)).min_h(px(48.0)).px_3()
+    } else {
+        btn.min_w(px(28.0)).h(px(28.0)).px_2p5()
+    };
+    btn
+}
+
 /// Mobile-safe small action button (`>=48dp` touch target on mobile, `action_sm` on desktop).
 pub fn responsive_action_sm(
     kind: ButtonKind,

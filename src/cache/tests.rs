@@ -105,9 +105,12 @@ fn startup_maintenance_cleans_orphans_dead_links_and_migrates_legacy() {
     .unwrap();
     std::fs::write(legacy_dir.join("untracked.img"), b"junk").unwrap();
 
-    // Plant an orphan file in covers_lru
+    // Plant a stale orphan file in covers_lru (backdated past the 60s concurrent-put grace window)
     let orphan = paths::covers_lru_dir(tmp.path()).join("orphan.img");
     std::fs::write(&orphan, b"orphan").unwrap();
+    if let Ok(f) = std::fs::File::options().write(true).open(&orphan) {
+        let _ = f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120));
+    }
 
     // Plant a cover entry then delete its backing file (dead link)
     cache.put_cover("https://img.example.com/dead.jpg", b"alive-bytes");
@@ -205,4 +208,39 @@ fn reconcile_with_disk_reflects_external_cache_file_deletion() {
     assert_eq!(st.cover_bytes, 0);
     assert_eq!(st.content_count, 0);
     assert_eq!(st.content_bytes, 0);
+}
+
+#[test]
+fn reconcile_disk_tier_keeps_future_mtime_and_removes_stale_orphans() {
+    let tmp = tempdir().unwrap();
+    let cache = MatchaCache::open(tmp.path().to_path_buf()).unwrap();
+
+    let covers_dir = paths::covers_lru_dir(tmp.path());
+    std::fs::create_dir_all(&covers_dir).unwrap();
+
+    let future_orphan = covers_dir.join("future_concurrent.img");
+    std::fs::write(&future_orphan, b"brand-new").unwrap();
+    let f = std::fs::File::options()
+        .write(true)
+        .open(&future_orphan)
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(300))
+        .unwrap();
+
+    let stale_orphan = covers_dir.join("stale_old.img");
+    std::fs::write(&stale_orphan, b"old-junk").unwrap();
+    let f2 = std::fs::File::options()
+        .write(true)
+        .open(&stale_orphan)
+        .unwrap();
+    f2.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+        .unwrap();
+
+    let (_dead, orphans) = cache.reconcile_with_disk();
+    assert_eq!(orphans, 1);
+    assert!(
+        future_orphan.exists(),
+        "orphan with mtime after now_sys must be treated as recent and kept"
+    );
+    assert!(!stale_orphan.exists(), "stale orphan should be removed");
 }

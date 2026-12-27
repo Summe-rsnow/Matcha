@@ -275,7 +275,9 @@ fn fetch_home_network(settings: &AppSettings, ct: ContentType) -> Result<HomeFee
                 });
             }
             if sections.is_empty() {
-                return Err("首页加载失败，请在「设置 -> 网络工具箱」测速或配置代理".to_owned());
+                return Err(
+                    crate::i18n::t(bento::bento_locale_untracked(), "ErrHomeLoadFailed").to_owned(),
+                );
             }
             if banners.is_empty() {
                 banners = recs.into_iter().chain(popular).take(6).collect();

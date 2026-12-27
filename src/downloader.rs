@@ -6,12 +6,117 @@
 //!   plus a hidden `.matcha_blocks_<volume_name>.json` for rich offline rendering in Matcha.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
 
 const MAX_GLOBAL_IMAGE_SLOTS: usize = 10;
 const PAGE_RETRY_DELAYS_MS: [u64; 4] = [600, 1500, 3000, 5000];
+
+static APP_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Updates whether the app is currently backgrounded (used on mobile to avoid
+/// burning retry budgets while the OS freezes sockets and threads).
+pub fn set_app_in_background(in_background: bool) {
+    APP_IN_BACKGROUND.store(in_background, Ordering::Release);
+}
+
+/// Returns whether the app is currently marked as backgrounded.
+pub fn is_app_in_background() -> bool {
+    APP_IN_BACKGROUND.load(Ordering::Acquire)
+}
+
+/// Classifies whether a download error is likely caused by transient network /
+/// mobile sleep interruption rather than a fatal content, config, or disk error.
+pub fn is_transient_network_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    const FATAL_MARKERS: &[&str] = &[
+        "cancelled",
+        "no images",
+        "invalid",
+        "blocked",
+        "ssrf",
+        "unsafe",
+        "forbidden",
+        "unauthorized",
+        "not found",
+        "http 400",
+        "http 401",
+        "http 403",
+        "http 404",
+        "permission denied",
+        "disk full",
+        "no space",
+        "too large",
+        "exceeds",
+        "failed to write page",
+        "代理配置无效",
+        "json 解析失败",
+        "json parse failed",
+        "解密后",
+        "decrypted chapter json",
+        "接口返回错误",
+        "接口返回空",
+        "api returned",
+        "网页缺少",
+        "missing key cct",
+        "missing ciphertext",
+        "未能获取漫画章节图片",
+        "failed to retrieve manga chapter images",
+        "暂不可用或需要登录解锁",
+        "unavailable or requires sign-in",
+    ];
+    if FATAL_MARKERS.iter().any(|m| lower.contains(m)) {
+        return false;
+    }
+
+    const TRANSIENT_MARKERS: &[&str] = &[
+        "timed out",
+        "timeout",
+        "超时",
+        "connection",
+        "连接",
+        "reset",
+        "aborted",
+        "refused",
+        "broken pipe",
+        "unexpected eof",
+        "early eof",
+        "eof",
+        "dns",
+        "resolve",
+        "unreachable",
+        "不可达",
+        "无法访问",
+        "unable to reach",
+        "network",
+        "网络",
+        "transport",
+        "socket",
+        "http 429",
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
+        "限流",
+        "rate-limited",
+        "读取响应失败",
+        "failed to read response:",
+        "下载失败:",
+        "download failed:",
+        "os error 10054",
+        "os error 10053",
+        "os error 104",
+        "os error 110",
+        "os error 111",
+        "os error 113",
+        "os error 32",
+        "tls",
+        "io error",
+        "empty image payload",
+    ];
+    TRANSIENT_MARKERS.iter().any(|m| lower.contains(m))
+}
 
 static IMAGE_SLOT_GATE: LazyLock<(Mutex<usize>, Condvar)> =
     LazyLock::new(|| (Mutex::new(0), Condvar::new()));
@@ -66,12 +171,23 @@ fn sleep_with_cancel(cancel: &Arc<AtomicBool>, total_ms: u64) -> bool {
 }
 
 fn write_file_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = dest.with_extension("part");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dest).or_else(|_| {
+    static TMP_NONCE: AtomicU64 = AtomicU64::new(1);
+    let parent = dest
+        .parent()
+        .ok_or_else(|| "Destination path has no parent directory".to_owned())?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let fname = dest.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+    let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{fname}.{}.{nonce}.tmp", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
         let _ = std::fs::remove_file(&tmp);
-        std::fs::write(dest, bytes).map_err(|e| e.to_string())
-    })
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 pub use mochi::image_cache::ext_from_bytes;
@@ -79,7 +195,6 @@ pub use mochi::image_cache::ext_from_bytes;
 use crate::db::models::{AppSettings, ContentType, DownloadStatus, DownloadTask};
 use crate::image_loader::{self, CacheImageKind};
 use crate::novel::NovelBlock;
-use crate::source;
 
 pub fn default_download_dir() -> PathBuf {
     crate::paths::default_download_dir()
@@ -109,7 +224,7 @@ pub fn ensure_work_cover(settings: &AppSettings, work_dir: &Path, cover_url: &st
     if let Ok(bytes) = image_loader::fetch_cached_bytes(settings, cover_url, CacheImageKind::Cover)
     {
         let ext = ext_from_bytes(&bytes);
-        let _ = std::fs::write(work_dir.join(format!("cover.{ext}")), &bytes);
+        let _ = write_file_atomic(&work_dir.join(format!("cover.{ext}")), &bytes);
     }
 }
 
@@ -176,6 +291,12 @@ pub fn download_single_manga_page_resilient(
             }
         }
         drop(_slot);
+        // While backgrounded on mobile (e.g. ColorOS freezer / screen-off),
+        // don't burn all retries against frozen sockets; let the worker park
+        // the task as Queued and auto-resume once the app returns foreground.
+        if is_app_in_background() && is_transient_network_error(&last_err) {
+            break;
+        }
         if let Some(&delay_ms) = PAGE_RETRY_DELAYS_MS.get(attempt)
             && sleep_with_cancel(cancel, delay_ms)
         {
@@ -265,7 +386,7 @@ pub fn download_novel_illustration(
     let bytes = image_loader::fetch_cached_bytes(settings, url, CacheImageKind::Content)?;
     let ext = ext_from_bytes(&bytes);
     let img_path = assets_dir.join(format!("{illus_num:03}.{ext}"));
-    std::fs::write(&img_path, &bytes)
+    write_file_atomic(&img_path, &bytes)
         .map_err(|e| format!("Failed to write illustration {illus_num}: {e}"))?;
     Ok(img_path.to_string_lossy().into_owned())
 }
@@ -289,154 +410,16 @@ pub fn save_novel_volume_files(
         }
     }
     let txt_path = work_dir.join(format!("{vol_safe}.txt"));
-    std::fs::write(&txt_path, &txt_out).map_err(|e| format!("Failed to write novel txt: {e}"))?;
+    write_file_atomic(&txt_path, txt_out.as_bytes())
+        .map_err(|e| format!("Failed to write novel txt: {e}"))?;
     let blocks_json_path = work_dir.join(format!(".matcha_blocks_{vol_safe}.json"));
     let blocks_json = serde_json::to_string(local_blocks)
         .map_err(|e| format!("Failed to serialize novel blocks: {e}"))?;
-    std::fs::write(&blocks_json_path, blocks_json)
+    write_file_atomic(&blocks_json_path, blocks_json.as_bytes())
         .map_err(|e| format!("Failed to write novel blocks cache: {e}"))?;
     Ok((
         txt_path.to_string_lossy().into_owned(),
         blocks_json_path.to_string_lossy().into_owned(),
-    ))
-}
-
-/// Downloads a manga chapter into `<download_dir>/<work_title>/<chapter_name>/001.<ext>`.
-pub fn download_manga_chapter(
-    settings: &AppSettings,
-    work_title: &str,
-    work_cover: &str,
-    path_word: &str,
-    chapter_id: &str,
-    chapter_name: &str,
-    cancel: &Arc<AtomicBool>,
-    mut on_progress: impl FnMut(usize, usize),
-) -> Result<(PathBuf, Vec<String>), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Cancelled".to_owned());
-    }
-    let root = resolve_download_dir(settings);
-    let work_dir = root.join(sanitize_filename_segment(work_title));
-    let chapter_dir = work_dir.join(sanitize_filename_segment(chapter_name));
-    std::fs::create_dir_all(&chapter_dir)
-        .map_err(|e| format!("Failed to create chapter dir: {e}"))?;
-
-    ensure_work_cover(settings, &work_dir, work_cover);
-
-    let page_urls = source::get_manga_chapter_pages(settings, path_word, chapter_id)?;
-    let total = page_urls.len();
-    if total == 0 {
-        return Err("Chapter contains no images".to_owned());
-    }
-    on_progress(0, total);
-
-    let mut local_files = Vec::with_capacity(total);
-    for (idx, url) in page_urls.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Cancelled".to_owned());
-        }
-        let bytes = image_loader::fetch_cached_bytes(settings, url, CacheImageKind::Content)?;
-        let ext = ext_from_bytes(&bytes);
-        let file_path = chapter_dir.join(format!("{:03}.{ext}", idx + 1));
-        std::fs::write(&file_path, &bytes)
-            .map_err(|e| format!("Failed to write page {}: {e}", idx + 1))?;
-        local_files.push(file_path.to_string_lossy().into_owned());
-        on_progress(idx + 1, total);
-    }
-
-    Ok((chapter_dir, local_files))
-}
-
-/// Downloads a light novel volume into `<download_dir>/<work_title>/<volume_name>.txt`
-/// plus local illustrations and a JSON block cache for rich offline reading in Matcha.
-pub fn download_novel_volume(
-    settings: &AppSettings,
-    work_title: &str,
-    work_cover: &str,
-    path_word: &str,
-    volume_id: &str,
-    volume_name: &str,
-    cancel: &Arc<AtomicBool>,
-    mut on_progress: impl FnMut(usize, usize),
-) -> Result<(PathBuf, Vec<String>, PathBuf), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Cancelled".to_owned());
-    }
-    let root = resolve_download_dir(settings);
-    let work_dir = root.join(sanitize_filename_segment(work_title));
-    std::fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create work dir: {e}"))?;
-
-    ensure_work_cover(settings, &work_dir, work_cover);
-
-    let blocks = source::get_novel_volume_content(settings, path_word, volume_id)?;
-    let illus_count = blocks
-        .iter()
-        .filter(|b| matches!(b, NovelBlock::Illustration { .. }))
-        .count();
-    let total = illus_count + 1;
-    on_progress(0, total);
-
-    let vol_safe = sanitize_filename_segment(volume_name);
-    let assets_dir = work_dir.join(format!("{vol_safe}_assets"));
-    let mut txt_out = String::new();
-    let mut local_blocks = Vec::with_capacity(blocks.len());
-    let mut illus_idx = 0usize;
-
-    for block in blocks {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Cancelled".to_owned());
-        }
-        match block {
-            NovelBlock::Heading { text, char_offset } => {
-                if !txt_out.is_empty() {
-                    txt_out.push_str("\n\n");
-                }
-                txt_out.push_str(&text);
-                local_blocks.push(NovelBlock::Heading { text, char_offset });
-            }
-            NovelBlock::Paragraph { text, char_offset } => {
-                if !txt_out.is_empty() {
-                    txt_out.push_str("\n\n");
-                }
-                txt_out.push_str(&text);
-                local_blocks.push(NovelBlock::Paragraph { text, char_offset });
-            }
-            NovelBlock::Illustration { src, char_offset } => {
-                illus_idx += 1;
-                let mut saved_src = src.clone();
-                if let Ok(bytes) =
-                    image_loader::fetch_cached_bytes(settings, &src, CacheImageKind::Content)
-                    && std::fs::create_dir_all(&assets_dir).is_ok()
-                {
-                    let ext = ext_from_bytes(&bytes);
-                    let img_path = assets_dir.join(format!("{illus_idx:03}.{ext}"));
-                    if std::fs::write(&img_path, &bytes).is_ok() {
-                        saved_src = img_path.to_string_lossy().into_owned();
-                    }
-                }
-                local_blocks.push(NovelBlock::Illustration {
-                    src: saved_src,
-                    char_offset,
-                });
-                on_progress(illus_idx, total);
-            }
-        }
-    }
-
-    let txt_path = work_dir.join(format!("{vol_safe}.txt"));
-    std::fs::write(&txt_path, &txt_out).map_err(|e| format!("Failed to write novel txt: {e}"))?;
-
-    let blocks_json_path = work_dir.join(format!(".matcha_blocks_{vol_safe}.json"));
-    let blocks_json = serde_json::to_string(&local_blocks)
-        .map_err(|e| format!("Failed to serialize novel blocks: {e}"))?;
-    std::fs::write(&blocks_json_path, blocks_json)
-        .map_err(|e| format!("Failed to write novel blocks cache: {e}"))?;
-
-    on_progress(total, total);
-    Ok((
-        work_dir,
-        vec![txt_path.to_string_lossy().into_owned()],
-        blocks_json_path,
     ))
 }
 
@@ -496,8 +479,17 @@ pub fn export_tasks_to_dir(
     tasks: &[DownloadTask],
     dest_root: &Path,
 ) -> Result<ExportSummary, String> {
-    std::fs::create_dir_all(dest_root)
-        .map_err(|e| format!("无法创建导出目录 {}: {e}", dest_root.display()))?;
+    let loc = bento::bento_locale_untracked();
+    std::fs::create_dir_all(dest_root).map_err(|e| {
+        crate::i18n::tf(
+            loc,
+            "ErrExportCreateDir",
+            &[
+                ("path", &dest_root.display().to_string()),
+                ("err", &e.to_string()),
+            ],
+        )
+    })?;
 
     let mut exported_chapters = 0usize;
     let mut exported_files = 0usize;
@@ -507,8 +499,16 @@ pub fn export_tasks_to_dir(
             continue;
         }
         let work_dest = dest_root.join(sanitize_filename_segment(&task.work_title));
-        std::fs::create_dir_all(&work_dest)
-            .map_err(|e| format!("无法创建作品导出目录 {}: {e}", work_dest.display()))?;
+        std::fs::create_dir_all(&work_dest).map_err(|e| {
+            crate::i18n::tf(
+                loc,
+                "ErrExportCreateWorkDir",
+                &[
+                    ("path", &work_dest.display().to_string()),
+                    ("err", &e.to_string()),
+                ],
+            )
+        })?;
 
         match task.content_type {
             ContentType::Manga => {
@@ -518,8 +518,16 @@ pub fn export_tasks_to_dir(
                     exported_files += copy_work_cover_if_present(src_work_dir, &work_dest);
                 }
                 let chapter_dest = work_dest.join(sanitize_filename_segment(&task.chapter_name));
-                std::fs::create_dir_all(&chapter_dest)
-                    .map_err(|e| format!("无法创建章节导出目录 {}: {e}", chapter_dest.display()))?;
+                std::fs::create_dir_all(&chapter_dest).map_err(|e| {
+                    crate::i18n::tf(
+                        loc,
+                        "ErrExportCreateChapterDir",
+                        &[
+                            ("path", &chapter_dest.display().to_string()),
+                            ("err", &e.to_string()),
+                        ],
+                    )
+                })?;
 
                 let mut ch_files = 0usize;
                 for src_str in &task.local_files {
@@ -528,8 +536,16 @@ pub fn export_tasks_to_dir(
                         && let Some(fname) = src.file_name()
                     {
                         let dest = chapter_dest.join(fname);
-                        std::fs::copy(src, &dest)
-                            .map_err(|e| format!("复制文件失败 {}: {e}", src.display()))?;
+                        std::fs::copy(src, &dest).map_err(|e| {
+                            crate::i18n::tf(
+                                loc,
+                                "ErrExportCopyFile",
+                                &[
+                                    ("path", &src.display().to_string()),
+                                    ("err", &e.to_string()),
+                                ],
+                            )
+                        })?;
                         ch_files += 1;
                     }
                 }
@@ -560,8 +576,16 @@ pub fn export_tasks_to_dir(
                         continue;
                     }
                     let dest = work_dest.join(fname);
-                    std::fs::copy(src, &dest)
-                        .map_err(|e| format!("复制轻小说文件失败 {}: {e}", src.display()))?;
+                    std::fs::copy(src, &dest).map_err(|e| {
+                        crate::i18n::tf(
+                            loc,
+                            "ErrExportCopyNovelFile",
+                            &[
+                                ("path", &src.display().to_string()),
+                                ("err", &e.to_string()),
+                            ],
+                        )
+                    })?;
                     vol_files += 1;
 
                     if let Some(stem) = src.file_stem().and_then(|s| s.to_str())
@@ -583,7 +607,7 @@ pub fn export_tasks_to_dir(
     }
 
     if exported_chapters == 0 {
-        return Err("本地源下载文件不存在，无法导出".to_owned());
+        return Err(crate::i18n::t(loc, "ErrExportNoSourceFiles").to_owned());
     }
 
     Ok(ExportSummary {
@@ -593,37 +617,56 @@ pub fn export_tasks_to_dir(
     })
 }
 
-/// Removes downloaded files on disk for a given task (best-effort).
-pub fn delete_task_files(task: &DownloadTask) {
+fn is_strictly_inside(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let canon_target = std::fs::canonicalize(candidate).ok()?;
+    if canon_target != canon_root && canon_target.starts_with(&canon_root) {
+        Some(canon_target)
+    } else {
+        None
+    }
+}
+
+/// Removes downloaded files on disk for a given task (best-effort), strictly refusing
+/// to delete anything outside `resolve_download_dir(settings)`.
+pub fn delete_task_files(settings: &AppSettings, task: &DownloadTask) {
+    let root = resolve_download_dir(settings);
+    if !root.exists() {
+        return;
+    }
     match task.content_type {
         ContentType::Manga => {
-            if !task.local_dir.is_empty() {
-                let dir = Path::new(&task.local_dir);
-                if dir.exists() {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
+            if !task.local_dir.is_empty()
+                && let Some(safe_dir) = is_strictly_inside(&root, Path::new(&task.local_dir))
+                && safe_dir.is_dir()
+            {
+                let _ = std::fs::remove_dir_all(safe_dir);
             }
         }
         ContentType::Novel => {
             for f in &task.local_files {
                 let p = Path::new(f);
-                if p.exists() {
-                    let _ = std::fs::remove_file(p);
+                if let Some(safe_file) = is_strictly_inside(&root, p)
+                    && safe_file.is_file()
+                {
+                    let _ = std::fs::remove_file(safe_file);
                 }
                 if let Some(stem) = p.file_stem().and_then(|s| s.to_str())
                     && let Some(parent) = p.parent()
                 {
                     let assets = parent.join(format!("{stem}_assets"));
-                    if assets.exists() {
-                        let _ = std::fs::remove_dir_all(assets);
+                    if let Some(safe_assets) = is_strictly_inside(&root, &assets)
+                        && safe_assets.is_dir()
+                    {
+                        let _ = std::fs::remove_dir_all(safe_assets);
                     }
                 }
             }
-            if let Some(ref blocks_path) = task.novel_blocks_path {
-                let p = Path::new(blocks_path);
-                if p.exists() {
-                    let _ = std::fs::remove_file(p);
-                }
+            if let Some(ref blocks_path) = task.novel_blocks_path
+                && let Some(safe_blocks) = is_strictly_inside(&root, Path::new(blocks_path))
+                && safe_blocks.is_file()
+            {
+                let _ = std::fs::remove_file(safe_blocks);
             }
         }
     }
@@ -733,5 +776,196 @@ mod tests {
                 .join("测试轻小说/.matcha_blocks_第一卷.json")
                 .exists()
         );
+    }
+
+    #[test]
+    fn classifies_transient_vs_fatal_download_errors() {
+        assert!(is_transient_network_error("request timed out after 20s"));
+        assert!(is_transient_network_error(
+            "transport error: Connection reset by peer (os error 10054)"
+        ));
+        assert!(is_transient_network_error("节点 foo 限流 (HTTP 429)"));
+        assert!(is_transient_network_error("读取响应失败: unexpected eof"));
+        assert!(is_transient_network_error("Empty image payload on page 3"));
+
+        assert!(!is_transient_network_error("Cancelled"));
+        assert!(!is_transient_network_error("Chapter contains no images"));
+        assert!(!is_transient_network_error("下载失败 (HTTP 404)"));
+        assert!(!is_transient_network_error(
+            "Failed to write page 1: disk full"
+        ));
+        assert!(!is_transient_network_error("代理配置无效: bad port"));
+        assert!(!is_transient_network_error(
+            "该轻小说分卷暂不可用或需要登录解锁"
+        ));
+    }
+
+    #[test]
+    fn classifies_localized_zh_and_en_errors_consistently() {
+        use crate::i18n::{self, Locale};
+
+        for loc in [Locale::ZhCn, Locale::EnUs] {
+            assert!(
+                is_transient_network_error(i18n::t(loc, "ErrAllApiNodesDown")),
+                "ErrAllApiNodesDown should be transient in {loc:?}"
+            );
+            assert!(
+                is_transient_network_error(i18n::t(loc, "ErrAllHotMirrorsDown")),
+                "ErrAllHotMirrorsDown should be transient in {loc:?}"
+            );
+            assert!(
+                is_transient_network_error(i18n::t(loc, "ErrWebUnreachable")),
+                "ErrWebUnreachable should be transient in {loc:?}"
+            );
+            assert!(
+                is_transient_network_error(&i18n::tf(
+                    loc,
+                    "ErrDownloadFailed",
+                    &[("err", "socket hangup")]
+                )),
+                "ErrDownloadFailed should be transient in {loc:?}"
+            );
+            assert!(
+                is_transient_network_error(&i18n::tf(
+                    loc,
+                    "ErrReadResponse",
+                    &[("err", "stream closed")]
+                )),
+                "ErrReadResponse should be transient in {loc:?}"
+            );
+
+            // Fatal errors must stay fatal even if the inner error contains "EOF".
+            assert!(
+                !is_transient_network_error(&i18n::tf(
+                    loc,
+                    "ErrJsonParse",
+                    &[("err", "EOF while parsing a value at line 1 column 0")]
+                )),
+                "ErrJsonParse(EOF) must be fatal in {loc:?}"
+            );
+            assert!(
+                !is_transient_network_error(&i18n::tf(
+                    loc,
+                    "ErrDecryptedChapterJson",
+                    &[("err", "EOF while parsing")]
+                )),
+                "ErrDecryptedChapterJson(EOF) must be fatal in {loc:?}"
+            );
+            assert!(
+                !is_transient_network_error(i18n::t(loc, "ErrApiError")),
+                "ErrApiError must be fatal in {loc:?}"
+            );
+            assert!(
+                !is_transient_network_error(i18n::t(loc, "ErrWebMissingCct")),
+                "ErrWebMissingCct must be fatal in {loc:?}"
+            );
+            assert!(
+                !is_transient_network_error(i18n::t(loc, "ErrWebMissingContentKey")),
+                "ErrWebMissingContentKey must be fatal in {loc:?}"
+            );
+            assert!(
+                !is_transient_network_error(i18n::t(loc, "ErrNoMangaImages")),
+                "ErrNoMangaImages must be fatal in {loc:?}"
+            );
+            assert!(
+                !is_transient_network_error(i18n::t(loc, "ErrNovelVolumeUnavailable")),
+                "ErrNovelVolumeUnavailable must be fatal in {loc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_file_atomic_creates_overwrites_and_leaves_no_tmp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("nested").join("page.jpg");
+
+        write_file_atomic(&target, b"first-version").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first-version");
+
+        write_file_atomic(&target, b"second-version-longer").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"second-version-longer");
+
+        let leftover_tmp: Vec<_> = std::fs::read_dir(target.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmp.is_empty(),
+            "atomic write left stray .tmp files"
+        );
+    }
+
+    #[test]
+    fn delete_task_files_refuses_paths_outside_download_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let download_root = tmp.path().join("downloads");
+        let outside_dir = tmp.path().join("outside_secret");
+        std::fs::create_dir_all(&download_root).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let outside_file = outside_dir.join("keep.txt");
+        let outside_blocks = outside_dir.join(".matcha_blocks_keep.json");
+        std::fs::write(&outside_file, b"important").unwrap();
+        std::fs::write(&outside_blocks, b"[]").unwrap();
+
+        let inside_chapter = download_root.join("WorkA").join("Ch1");
+        std::fs::create_dir_all(&inside_chapter).unwrap();
+        std::fs::write(inside_chapter.join("001.jpg"), b"img").unwrap();
+
+        let settings = AppSettings {
+            download_dir: download_root.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+
+        let make_task = |content_type: ContentType,
+                         local_dir: &Path,
+                         local_files: Vec<String>,
+                         novel_blocks_path: Option<String>| DownloadTask {
+            id: "test-task".to_owned(),
+            content_type,
+            path_word: "work".to_owned(),
+            work_title: "Work".to_owned(),
+            work_cover: String::new(),
+            chapter_id: "ch1".to_owned(),
+            chapter_name: "Ch1".to_owned(),
+            status: DownloadStatus::Completed,
+            progress: 1,
+            total: 1,
+            local_dir: local_dir.to_string_lossy().into_owned(),
+            local_files,
+            novel_blocks_path,
+            total_bytes: 0,
+            error: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+
+        // Attempting to delete outside directory or the download root itself must be refused.
+        let outside_manga = make_task(ContentType::Manga, &outside_dir, Vec::new(), None);
+        delete_task_files(&settings, &outside_manga);
+        assert!(outside_dir.is_dir());
+        assert!(outside_file.is_file());
+
+        let root_manga = make_task(ContentType::Manga, &download_root, Vec::new(), None);
+        delete_task_files(&settings, &root_manga);
+        assert!(download_root.is_dir());
+        assert!(inside_chapter.is_dir());
+
+        let outside_novel = make_task(
+            ContentType::Novel,
+            &outside_dir,
+            vec![outside_file.to_string_lossy().into_owned()],
+            Some(outside_blocks.to_string_lossy().into_owned()),
+        );
+        delete_task_files(&settings, &outside_novel);
+        assert!(outside_file.is_file());
+        assert!(outside_blocks.is_file());
+
+        // Valid path strictly inside download_root IS deleted.
+        let inside_manga = make_task(ContentType::Manga, &inside_chapter, Vec::new(), None);
+        delete_task_files(&settings, &inside_manga);
+        assert!(!inside_chapter.exists());
+        assert!(download_root.is_dir());
     }
 }

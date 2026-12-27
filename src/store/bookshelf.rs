@@ -19,6 +19,9 @@ use super::state::*;
 pub fn bookshelf() -> Vec<BookshelfItem> {
     global::<BookshelfState>().get().0
 }
+pub fn bookshelf_count() -> usize {
+    global::<BookshelfState>().with(|b| b.0.len())
+}
 pub fn bookshelf_checking() -> bool {
     global::<BookshelfCheckingState>().get().0
 }

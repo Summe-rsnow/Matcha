@@ -21,6 +21,51 @@ pub(super) fn network_section(
     proxy_port: Signal<String>,
     net_advanced_open: Signal<bool>,
 ) -> impl IntoElement {
+    let proxy_port_error = signal(Option::<String>::None);
+    let parse_valid_port = move || -> Option<u16> {
+        proxy_port
+            .get_untracked()
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|&p| p > 0)
+    };
+    let save_with_port_check = move |next_region: u8, next_mode: ProxyMode| -> bool {
+        let port = if next_mode == ProxyMode::None {
+            match parse_valid_port() {
+                Some(p) => {
+                    proxy_port_error.set(None);
+                    p
+                }
+                None => {
+                    proxy_port_error.set(None);
+                    store::settings().proxy_port
+                }
+            }
+        } else {
+            match parse_valid_port() {
+                Some(p) => {
+                    proxy_port_error.set(None);
+                    p
+                }
+                None => {
+                    let msg = t("SettingsProxyPortInvalid").to_owned();
+                    proxy_port_error.set(Some(msg.clone()));
+                    store::notices().notify_bad(msg);
+                    return false;
+                }
+            }
+        };
+        store::save_network_settings(
+            api_host.get_untracked(),
+            web_host.get_untracked(),
+            next_region,
+            next_mode,
+            proxy_host.get_untracked(),
+            port,
+        );
+        true
+    };
     card()
         .p_4()
         .gap_3p5()
@@ -106,40 +151,18 @@ pub(super) fn network_section(
                             move || cdn_region.get() == 0,
                             move || SharedString::from(t("SettingsCdnMainland")),
                             move || {
-                                cdn_region.set(0);
-                                let port = proxy_port
-                                    .get_untracked()
-                                    .trim()
-                                    .parse::<u16>()
-                                    .unwrap_or(7890);
-                                store::save_network_settings(
-                                    api_host.get_untracked(),
-                                    web_host.get_untracked(),
-                                    0,
-                                    proxy_mode.get_untracked(),
-                                    proxy_host.get_untracked(),
-                                    port,
-                                );
+                                if save_with_port_check(0, proxy_mode.get_untracked()) {
+                                    cdn_region.set(0);
+                                }
                             },
                         ))
                         .child(segmented_text_item(
                             move || cdn_region.get() == 1,
                             move || SharedString::from(t("SettingsCdnOverseas")),
                             move || {
-                                cdn_region.set(1);
-                                let port = proxy_port
-                                    .get_untracked()
-                                    .trim()
-                                    .parse::<u16>()
-                                    .unwrap_or(7890);
-                                store::save_network_settings(
-                                    api_host.get_untracked(),
-                                    web_host.get_untracked(),
-                                    1,
-                                    proxy_mode.get_untracked(),
-                                    proxy_host.get_untracked(),
-                                    port,
-                                );
+                                if save_with_port_check(1, proxy_mode.get_untracked()) {
+                                    cdn_region.set(1);
+                                }
                             },
                         )),
                 ),
@@ -166,18 +189,9 @@ pub(super) fn network_section(
                                     move || SharedString::from(t("SettingsProxyNone")),
                                     move || {
                                         proxy_mode.set(ProxyMode::None);
-                                        let port = proxy_port
-                                            .get_untracked()
-                                            .trim()
-                                            .parse::<u16>()
-                                            .unwrap_or(7890);
-                                        store::save_network_settings(
-                                            api_host.get_untracked(),
-                                            web_host.get_untracked(),
+                                        let _ = save_with_port_check(
                                             cdn_region.get_untracked(),
                                             ProxyMode::None,
-                                            proxy_host.get_untracked(),
-                                            port,
                                         );
                                     },
                                 ))
@@ -197,46 +211,52 @@ pub(super) fn network_section(
                     move || proxy_mode.get() != ProxyMode::None,
                     move || {
                         view()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
+                            .gap_1p5()
                             .child(
-                                view().flex_1().min_w(px(0.0)).child(
-                                    text_field(
-                                        move || proxy_host.get(),
-                                        "127.0.0.1",
-                                        move |v: &str| proxy_host.set(v.to_owned()),
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        view().flex_1().min_w(px(0.0)).child(
+                                            text_field(
+                                                move || proxy_host.get(),
+                                                "127.0.0.1",
+                                                move |v: &str| proxy_host.set(v.to_owned()),
+                                            )
+                                            .auto_correct(false),
+                                        ),
                                     )
-                                    .auto_correct(false),
-                                ),
-                            )
-                            .child(
-                                view().w(px(96.0)).child(
-                                    text_field(
-                                        move || proxy_port.get(),
-                                        "7890",
-                                        move |v: &str| proxy_port.set(v.to_owned()),
+                                    .child(
+                                        view().w(px(96.0)).child(
+                                            text_field(
+                                                move || proxy_port.get(),
+                                                "7890",
+                                                move |v: &str| {
+                                                    proxy_port.set(v.to_owned());
+                                                    proxy_port_error.set(None);
+                                                },
+                                            )
+                                            .auto_correct(false),
+                                        ),
                                     )
-                                    .auto_correct(false),
-                                ),
+                                    .child(action_sm(
+                                        ButtonKind::Primary,
+                                        move || SharedString::from(t("SettingsProxyApply")),
+                                        move || {
+                                            let _ = save_with_port_check(
+                                                cdn_region.get_untracked(),
+                                                proxy_mode.get_untracked(),
+                                            );
+                                        },
+                                    )),
                             )
-                            .child(action_sm(
-                                ButtonKind::Primary,
-                                move || SharedString::from(t("SettingsProxyApply")),
+                            .child(when(
+                                move || proxy_port_error.get().is_some(),
                                 move || {
-                                    let port = proxy_port
-                                        .get_untracked()
-                                        .trim()
-                                        .parse::<u16>()
-                                        .unwrap_or(7890);
-                                    store::save_network_settings(
-                                        api_host.get_untracked(),
-                                        web_host.get_untracked(),
-                                        cdn_region.get_untracked(),
-                                        proxy_mode.get_untracked(),
-                                        proxy_host.get_untracked(),
-                                        port,
-                                    );
+                                    text(move || proxy_port_error.get().unwrap_or_default())
+                                        .text_xs()
+                                        .text_color(move || theme().destructive)
                                 },
                             ))
                     },
@@ -334,18 +354,9 @@ pub(super) fn network_section(
                             ButtonKind::Secondary,
                             move || SharedString::from(t("SettingsApplyNet")),
                             move || {
-                                let port = proxy_port
-                                    .get_untracked()
-                                    .trim()
-                                    .parse::<u16>()
-                                    .unwrap_or(7890);
-                                store::save_network_settings(
-                                    api_host.get_untracked(),
-                                    web_host.get_untracked(),
+                                let _ = save_with_port_check(
                                     cdn_region.get_untracked(),
                                     proxy_mode.get_untracked(),
-                                    proxy_host.get_untracked(),
-                                    port,
                                 );
                             },
                         )))

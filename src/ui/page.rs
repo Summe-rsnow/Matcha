@@ -490,21 +490,28 @@ pub fn paged_work_scroll_container_with_header(
         }
 
         let gap = spec.gap;
+        let dup_counts = computed(move || {
+            paged_memo.with(|p| {
+                let mut map: HashMap<(crate::db::models::ContentType, String), usize> =
+                    HashMap::with_capacity(p.items.len());
+                for x in &p.items {
+                    *map.entry((x.content_type, x.path_word.clone()))
+                        .or_insert(0) += 1;
+                }
+                map
+            })
+        });
         let mut virtual_list = list(
             move || paged_memo.with(|p| p.items.len()),
             move |at| {
                 let cell_data = computed(move || {
-                    paged_memo.with(|p| {
-                        let item = p.items.get(at.index()).cloned()?;
-                        let dup = p
-                            .items
-                            .iter()
-                            .filter(|x| {
-                                x.content_type == item.content_type && x.path_word == item.path_word
-                            })
-                            .count();
-                        Some((item, dup))
-                    })
+                    let item = paged_memo.with(|p| p.items.get(at.index()).cloned())?;
+                    let dup = dup_counts.with(|m| {
+                        m.get(&(item.content_type, item.path_word.clone()))
+                            .copied()
+                            .unwrap_or(1)
+                    });
+                    Some((item, dup))
                 });
                 dynamic(move || {
                     let Some((item, dup)) = cell_data.get() else {

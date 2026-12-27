@@ -1847,3 +1847,101 @@ fn settings_about_motion_pref_search_history_and_narrow_detail_overflow() -> Res
     drop(guard);
     Ok(())
 }
+
+#[test]
+fn android_tablet_detail_sidebar_clears_status_bar() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-tablet-inset.redb");
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        operations::upsert_bookshelf(
+            &database,
+            &BookshelfItem {
+                content_type: ContentType::Manga,
+                path_word: "tablet-inset-manga".to_owned(),
+                title: "Tablet Inset Manga".to_owned(),
+                cover: String::new(),
+                authors: vec!["Author".to_owned()],
+                status_display: "连载中".to_owned(),
+                last_known_chapter_id: Some("ch-1".to_owned()),
+                last_known_chapter_name: Some("第 01 话".to_owned()),
+                has_update: false,
+                added_at: "2026-12-27T00:00:00Z".to_owned(),
+            },
+        )
+        .expect("seed bookshelf");
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = true;
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1024.0), Points(768.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Pad;
+    cfg.environment.safe_area.top = Points(48.0);
+    cfg.environment.safe_area.bottom = Points(24.0);
+    cfg.environment.safe_area.left = Points(20.0);
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("Tablet Inset Manga")?;
+
+    let shelf_before = app
+        .screen()
+        .layout("label:书架")?
+        .expect("sidebar Bookshelf button layout")
+        .bounds;
+    assert!(
+        shelf_before.origin.y.0 >= 60.0,
+        "sidebar should clear mobile top bar on Bookshelf, got y={}",
+        shelf_before.origin.y.0
+    );
+
+    app.press("label:Tablet Inset Manga")?;
+    app.wait_for("id:detail-screen")?;
+
+    let shelf_detail = app
+        .screen()
+        .layout("label:书架")?
+        .expect("sidebar Bookshelf button layout on Detail")
+        .bounds;
+    assert!(
+        shelf_detail.origin.y.0 >= 60.0,
+        "sidebar should clear status bar (48pt) + 12pt padding on Detail, got y={}",
+        shelf_detail.origin.y.0
+    );
+    assert!(
+        shelf_detail.origin.x.0 >= 20.0,
+        "sidebar should clear left safe area (20pt) on Detail, got x={}",
+        shelf_detail.origin.x.0
+    );
+    let settings_detail = app
+        .screen()
+        .layout("label:设置")?
+        .expect("sidebar Settings button layout on Detail")
+        .bounds;
+    assert!(
+        settings_detail.origin.y.0 + settings_detail.size.height.0 <= 768.0 - 24.0 + 0.5,
+        "sidebar bottom item should clear bottom safe area (24pt), got bottom={}",
+        settings_detail.origin.y.0 + settings_detail.size.height.0
+    );
+
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-screen", Duration::from_secs(2))?;
+    let shelf_after = app
+        .screen()
+        .layout("label:书架")?
+        .expect("sidebar Bookshelf button layout after back")
+        .bounds;
+    assert!(
+        shelf_after.origin.y.0 >= shelf_before.origin.y.0 - 0.5,
+        "sidebar should sit back below mobile top bar after leaving Detail, before={} after={}",
+        shelf_before.origin.y.0,
+        shelf_after.origin.y.0
+    );
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}

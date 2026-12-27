@@ -20,6 +20,10 @@ pub fn downloads() -> Vec<DownloadTask> {
     global::<DownloadsState>().get().0
 }
 
+pub fn downloads_count() -> usize {
+    global::<DownloadsState>().with(|d| d.0.len())
+}
+
 pub fn active_download_count() -> usize {
     global::<DownloadsState>().with(|d| {
         d.0.iter()
@@ -89,6 +93,44 @@ pub(super) fn save_download_task(task: &DownloadTask) {
         let _ = operations::upsert_download(&db_arc.lock(), task);
     }
     reload_downloads();
+}
+
+pub(super) fn update_download_task_in_memory(task: &DownloadTask) {
+    global::<DownloadsState>().update(|state| {
+        if let Some(slot) = state.0.iter_mut().find(|t| t.id == task.id) {
+            *slot = task.clone();
+        }
+    });
+}
+
+pub(super) async fn persist_download_task_async(task: &DownloadTask) {
+    if DOWNLOAD_CANCEL_FLAGS
+        .lock()
+        .get(&task.id)
+        .is_some_and(DownloadTaskControl::is_deleted)
+    {
+        return;
+    }
+    update_download_task_in_memory(task);
+    if let Some(db_arc) = current_db() {
+        let task_bg = task.clone();
+        let _ = blocking(move || {
+            let g = db_arc.lock();
+            if operations::get_download(
+                &g,
+                task_bg.content_type,
+                &task_bg.path_word,
+                &task_bg.chapter_id,
+            )
+            .ok()
+            .flatten()
+            .is_some()
+            {
+                let _ = operations::upsert_download(&g, &task_bg);
+            }
+        })
+        .await;
+    }
 }
 
 pub fn enqueue_download_chapters(

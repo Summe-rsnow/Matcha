@@ -592,7 +592,6 @@ impl MatchaCache {
             }
         }
 
-        let post_dead_epoch = epoch_atom.load(Ordering::Acquire);
         let mut removed_orphans = 0usize;
         if let Ok(entries) = std::fs::read_dir(dir) {
             let now_sys = std::time::SystemTime::now();
@@ -613,9 +612,12 @@ impl MatchaCache {
                     .metadata()
                     .ok()
                     .and_then(|m| m.modified().ok())
-                    .and_then(|mt| now_sys.duration_since(mt).ok())
-                    .is_some_and(|age| age < std::time::Duration::from_secs(60));
-                if is_recent && epoch_atom.load(Ordering::Acquire) != post_dead_epoch {
+                    .is_some_and(|mt| match now_sys.duration_since(mt) {
+                        Ok(age) => age < std::time::Duration::from_secs(60),
+                        // Concurrent write after `now_sys` snapshot or forward clock skew.
+                        Err(_) => true,
+                    });
+                if is_recent {
                     continue;
                 }
                 if std::fs::remove_file(&path).is_ok() {

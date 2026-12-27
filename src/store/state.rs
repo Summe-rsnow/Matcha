@@ -549,8 +549,24 @@ impl DownloadTaskControl {
 }
 
 pub(super) static DOWNLOAD_PAUSED: AtomicBool = AtomicBool::new(false);
+pub(super) static DOWNLOAD_AUTO_PAUSED_BY_BG: AtomicBool = AtomicBool::new(false);
+pub(super) static DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+pub(super) static DOWNLOAD_BG_RESUME_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) const DOWNLOAD_BG_RESUME_GRACE_MS: u64 = 15_000;
 pub(super) static DOWNLOAD_CANCEL_FLAGS: LazyLock<Mutex<HashMap<String, DownloadTaskControl>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(super) fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub(super) fn in_bg_resume_grace_window() -> bool {
+    crate::downloader::is_app_in_background()
+        || unix_now_ms() < DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS.load(Ordering::Acquire)
+}
 
 pub(super) fn root_owner() -> Option<Owner> {
     global::<RootOwnerState>().get_untracked().0
@@ -662,6 +678,9 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             SCOPE_VIEWABLE_RANGE.lock().clear();
             READER_VISIBLE_PATHS.lock().clear();
             READER_PREFETCH_PAUSED.store(false, Ordering::Release);
+            crate::downloader::set_app_in_background(false);
+            DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::Release);
+            DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS.store(0, Ordering::Release);
             *LAST_DETAIL_TELEMETRY.lock() = DetailTransitionTelemetry::default();
             super::keymap::load_persisted_keymap(Some(&arc.lock()));
             batch(|| {

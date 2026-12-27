@@ -13,7 +13,9 @@ use crate::source;
 
 use super::super::settings::locale;
 use super::super::state::*;
-use super::queue::{active_download_count, save_download_task};
+use super::queue::{
+    active_download_count, persist_download_task_async, update_download_task_in_memory,
+};
 
 fn notify_download_progress(work_title: &str, chapter_name: &str, progress: usize, total: usize) {
     let cfg = global::<SettingsState>().get_untracked().0;
@@ -65,10 +67,72 @@ fn notify_download_batch_finished() {
     bento::notifications::notify("matcha-download", title, body, false);
 }
 
+pub fn on_app_lifecycle_change(state: nsh_core::platform::Lifecycle) {
+    handle_download_lifecycle_transition(bento::shell::is_mobile_platform(), state);
+}
+
+fn handle_download_lifecycle_transition(is_mobile: bool, state: nsh_core::platform::Lifecycle) {
+    if !is_mobile {
+        return;
+    }
+    match state {
+        nsh_core::platform::Lifecycle::Background => {
+            downloader::set_app_in_background(true);
+            DOWNLOAD_BG_RESUME_SEQ.fetch_add(1, Ordering::AcqRel);
+        }
+        _ => {
+            let was_bg = downloader::is_app_in_background();
+            downloader::set_app_in_background(false);
+            if !was_bg {
+                return;
+            }
+            DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS.store(
+                unix_now_ms().saturating_add(DOWNLOAD_BG_RESUME_GRACE_MS),
+                Ordering::Release,
+            );
+            let seq = DOWNLOAD_BG_RESUME_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+            set_timeout_root(std::time::Duration::from_millis(800), move || {
+                if DOWNLOAD_BG_RESUME_SEQ.load(Ordering::Acquire) != seq
+                    || downloader::is_app_in_background()
+                    || DOWNLOAD_PAUSED.load(Ordering::SeqCst)
+                {
+                    return;
+                }
+                if !DOWNLOAD_AUTO_PAUSED_BY_BG.swap(false, Ordering::SeqCst) {
+                    return;
+                }
+                let queued = global::<DownloadsState>().with_untracked(|d| {
+                    d.0.iter()
+                        .filter(|t| t.status == DownloadStatus::Queued)
+                        .count()
+                });
+                if queued > 0 {
+                    let count_s = queued.to_string();
+                    notices().notify_info(i18n::tf(
+                        locale(),
+                        "NoticeResumingDownloads",
+                        &[("count", &count_s)],
+                    ));
+                    kick_download_worker();
+                }
+            });
+        }
+    }
+}
+
 pub(in crate::store) fn kick_download_worker() {
     if DOWNLOAD_PAUSED.load(Ordering::SeqCst) {
         return;
     }
+    if downloader::is_app_in_background() && bento::shell::is_mobile_platform() {
+        let has_queued = global::<DownloadsState>()
+            .with_untracked(|d| d.0.iter().any(|t| t.status == DownloadStatus::Queued));
+        if has_queued {
+            DOWNLOAD_AUTO_PAUSED_BY_BG.store(true, Ordering::SeqCst);
+        }
+        return;
+    }
+    DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::SeqCst);
     let max_workers = global::<SettingsState>()
         .get_untracked()
         .0
@@ -102,7 +166,7 @@ pub(in crate::store) fn kick_download_worker() {
         task.status = DownloadStatus::Downloading;
         task.error = None;
         task.updated_at = chrono::Utc::now().to_rfc3339();
-        save_download_task(&task);
+        update_download_task_in_memory(&task);
         notify_download_progress(
             &task.work_title,
             &task.chapter_name,
@@ -112,20 +176,41 @@ pub(in crate::store) fn kick_download_worker() {
 
         spawn_root(async move {
             let cfg = global::<SettingsState>().get_untracked().0;
-            let result = match task.content_type {
-                ContentType::Manga => run_manga_download_task(&cfg, &mut task, &ctrl).await,
-                ContentType::Novel => run_novel_download_task(&cfg, &mut task, &ctrl).await,
+            let result = if ctrl.is_deleted() {
+                Err("Cancelled".to_owned())
+            } else {
+                persist_download_task_async(&task).await;
+                if ctrl.is_deleted() {
+                    Err("Cancelled".to_owned())
+                } else {
+                    match task.content_type {
+                        ContentType::Manga => run_manga_download_task(&cfg, &mut task, &ctrl).await,
+                        ContentType::Novel => run_novel_download_task(&cfg, &mut task, &ctrl).await,
+                    }
+                }
             };
-
-            DOWNLOAD_CANCEL_FLAGS.lock().remove(&task.id);
 
             let stop_reason = ctrl.stop_reason();
             if stop_reason == STOP_DELETE {
+                DOWNLOAD_CANCEL_FLAGS.lock().remove(&task.id);
                 // Task was deleted while in-flight; do not resurrect it in DB.
                 let task_cleanup = task.clone();
-                let _ = blocking(move || downloader::delete_task_files(&task_cleanup)).await;
+                let cfg_cleanup = cfg.clone();
+                let _ =
+                    blocking(move || downloader::delete_task_files(&cfg_cleanup, &task_cleanup))
+                        .await;
             } else {
+                let mut completed_now = false;
+                let mut failed_now = false;
                 match result {
+                    Ok(()) if stop_reason == STOP_PAUSE => {
+                        task.status = DownloadStatus::Queued;
+                        task.error = None;
+                    }
+                    Ok(()) if stop_reason == STOP_CANCEL || cancel.load(Ordering::Acquire) => {
+                        task.status = DownloadStatus::Cancelled;
+                        task.error = None;
+                    }
                     Ok(()) => {
                         task.status = DownloadStatus::Completed;
                         task.error = None;
@@ -148,7 +233,7 @@ pub(in crate::store) fn kick_download_worker() {
                         .await
                         .unwrap_or(0);
                         task.total_bytes = total_bytes;
-                        DOWNLOAD_SESSION_COMPLETED.fetch_add(1, Ordering::SeqCst);
+                        completed_now = true;
                     }
                     Err(e) if cancel.load(Ordering::Acquire) || e == "Cancelled" => {
                         if stop_reason == STOP_PAUSE {
@@ -159,24 +244,67 @@ pub(in crate::store) fn kick_download_worker() {
                             task.error = None;
                         }
                     }
+                    Err(e)
+                        if bento::shell::is_mobile_platform()
+                            && in_bg_resume_grace_window()
+                            && downloader::is_transient_network_error(&e) =>
+                    {
+                        // Network/timeout drop during screen-off / background / wake grace window:
+                        // re-queue seamlessly instead of marking Failed (pages on disk are kept).
+                        log::info!(
+                            "Re-queuing download {} after background transient error: {e}",
+                            task.id
+                        );
+                        task.status = DownloadStatus::Queued;
+                        task.error = None;
+                        if downloader::is_app_in_background() {
+                            DOWNLOAD_AUTO_PAUSED_BY_BG.store(true, Ordering::SeqCst);
+                        }
+                    }
                     Err(e) => {
                         task.status = DownloadStatus::Failed;
                         task.error = Some(e);
-                        DOWNLOAD_SESSION_FAILED.fetch_add(1, Ordering::SeqCst);
+                        failed_now = true;
                     }
                 }
-                task.updated_at = chrono::Utc::now().to_rfc3339();
-                save_download_task(&task);
+                if ctrl.is_deleted() {
+                    DOWNLOAD_CANCEL_FLAGS.lock().remove(&task.id);
+                    let task_cleanup = task.clone();
+                    let cfg_cleanup = cfg.clone();
+                    let _ = blocking(move || {
+                        downloader::delete_task_files(&cfg_cleanup, &task_cleanup)
+                    })
+                    .await;
+                } else {
+                    if completed_now {
+                        DOWNLOAD_SESSION_COMPLETED.fetch_add(1, Ordering::SeqCst);
+                    } else if failed_now {
+                        DOWNLOAD_SESSION_FAILED.fetch_add(1, Ordering::SeqCst);
+                    }
+                    task.updated_at = chrono::Utc::now().to_rfc3339();
+                    persist_download_task_async(&task).await;
+                    DOWNLOAD_CANCEL_FLAGS.lock().remove(&task.id);
+                    if ctrl.is_deleted() {
+                        let task_cleanup = task.clone();
+                        let cfg_cleanup = cfg.clone();
+                        let _ = blocking(move || {
+                            downloader::delete_task_files(&cfg_cleanup, &task_cleanup)
+                        })
+                        .await;
+                    }
+                }
             }
 
             let prev = ACTIVE_DOWNLOAD_WORKERS.fetch_sub(1, Ordering::SeqCst);
             let remaining_active = prev.saturating_sub(1);
+            let bg_hold = downloader::is_app_in_background() && bento::shell::is_mobile_platform();
             let has_queued = !DOWNLOAD_PAUSED.load(Ordering::SeqCst)
+                && !bg_hold
                 && global::<DownloadsState>()
                     .with_untracked(|d| d.0.iter().any(|t| t.status == DownloadStatus::Queued));
             if has_queued {
                 kick_download_worker();
-            } else if remaining_active == 0 {
+            } else if remaining_active == 0 && !DOWNLOAD_AUTO_PAUSED_BY_BG.load(Ordering::SeqCst) {
                 notify_download_batch_finished();
             }
         });
@@ -212,7 +340,13 @@ async fn run_manga_download_task(
                 page_urls_res = Ok(urls);
                 break;
             }
-            Ok(Err(e)) => page_urls_res = Err(e),
+            Ok(Err(e)) => {
+                if downloader::is_app_in_background() && downloader::is_transient_network_error(&e)
+                {
+                    return Err(e);
+                }
+                page_urls_res = Err(e);
+            }
             Err(e) => page_urls_res = Err(e.to_string()),
         }
         if attempt < 2 {
@@ -229,7 +363,7 @@ async fn run_manga_download_task(
     task.total = page_urls.len();
     task.progress = 0;
     if !ctrl.is_deleted() {
-        save_download_task(task);
+        persist_download_task_async(task).await;
     }
 
     let img_conc = cfg.download_image_concurrency.clamp(1, 6) as usize;
@@ -239,6 +373,7 @@ async fn run_manga_download_task(
         .map(|(i, u)| (i + 1, u))
         .collect();
     let mut local_files = Vec::with_capacity(indexed.len());
+    let mut last_persist = std::time::Instant::now();
 
     for chunk in indexed.chunks(img_conc) {
         if cancel.load(Ordering::Relaxed) {
@@ -257,7 +392,14 @@ async fn run_manga_download_task(
         task.progress = local_files.len();
         task.updated_at = chrono::Utc::now().to_rfc3339();
         if !ctrl.is_deleted() {
-            save_download_task(task);
+            if last_persist.elapsed() >= std::time::Duration::from_millis(350)
+                || task.progress == task.total
+            {
+                persist_download_task_async(task).await;
+                last_persist = std::time::Instant::now();
+            } else {
+                update_download_task_in_memory(task);
+            }
         }
         notify_download_progress(
             &task.work_title,
@@ -284,12 +426,34 @@ async fn run_novel_download_task(
         .await
         .map_err(|e| e.to_string())??;
 
-    let cfg_content = cfg.clone();
-    let pw = task.path_word.clone();
-    let vid = task.chapter_id.clone();
-    let blocks = blocking(move || source::get_novel_volume_content(&cfg_content, &pw, &vid))
-        .await
-        .map_err(|e| e.to_string())??;
+    // Fetch novel volume content with up to 3 retries for mobile network hiccups
+    let mut blocks_res = Err("Not started".to_owned());
+    for attempt in 0..3 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".to_owned());
+        }
+        let cfg_content = cfg.clone();
+        let pw = task.path_word.clone();
+        let vid = task.chapter_id.clone();
+        match blocking(move || source::get_novel_volume_content(&cfg_content, &pw, &vid)).await {
+            Ok(Ok(b)) => {
+                blocks_res = Ok(b);
+                break;
+            }
+            Ok(Err(e)) => {
+                if downloader::is_app_in_background() && downloader::is_transient_network_error(&e)
+                {
+                    return Err(e);
+                }
+                blocks_res = Err(e);
+            }
+            Err(e) => blocks_res = Err(e.to_string()),
+        }
+        if attempt < 2 {
+            timer(std::time::Duration::from_millis(800 * (attempt as u64 + 1))).await;
+        }
+    }
+    let blocks = blocks_res?;
 
     let illus_total = blocks
         .iter()
@@ -299,11 +463,12 @@ async fn run_novel_download_task(
     task.total = illus_total + 1;
     task.progress = 0;
     if !ctrl.is_deleted() {
-        save_download_task(task);
+        persist_download_task_async(task).await;
     }
 
     let mut local_blocks = Vec::with_capacity(blocks.len());
     let mut illus_idx = 0usize;
+    let mut last_persist = std::time::Instant::now();
     for block in blocks {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".to_owned());
@@ -311,19 +476,42 @@ async fn run_novel_download_task(
         match block {
             NovelBlock::Illustration { src, char_offset } => {
                 illus_idx += 1;
-                let cfg_i = cfg.clone();
-                let dir_i = work_dir.clone();
-                let vname = task.chapter_name.clone();
-                let url_i = src.clone();
-                let saved = blocking(move || {
-                    downloader::download_novel_illustration(
-                        &cfg_i, &dir_i, &vname, illus_idx, &url_i,
-                    )
-                })
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-                .unwrap_or(src);
+                let mut saved_res = Err("Not started".to_owned());
+                for attempt in 0..3 {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("Cancelled".to_owned());
+                    }
+                    let cfg_i = cfg.clone();
+                    let dir_i = work_dir.clone();
+                    let vname = task.chapter_name.clone();
+                    let url_i = src.clone();
+                    match blocking(move || {
+                        downloader::download_novel_illustration(
+                            &cfg_i, &dir_i, &vname, illus_idx, &url_i,
+                        )
+                    })
+                    .await
+                    {
+                        Ok(Ok(path)) => {
+                            saved_res = Ok(path);
+                            break;
+                        }
+                        Ok(Err(e)) => {
+                            if downloader::is_app_in_background()
+                                && downloader::is_transient_network_error(&e)
+                            {
+                                return Err(e);
+                            }
+                            saved_res = Err(e);
+                        }
+                        Err(e) => saved_res = Err(e.to_string()),
+                    }
+                    if attempt < 2 {
+                        timer(std::time::Duration::from_millis(800 * (attempt as u64 + 1))).await;
+                    }
+                }
+                let saved = saved_res
+                    .map_err(|e| format!("Failed to download illustration {illus_idx}: {e}"))?;
                 local_blocks.push(NovelBlock::Illustration {
                     src: saved,
                     char_offset,
@@ -331,7 +519,14 @@ async fn run_novel_download_task(
                 task.progress = illus_idx;
                 task.updated_at = chrono::Utc::now().to_rfc3339();
                 if !ctrl.is_deleted() {
-                    save_download_task(task);
+                    if last_persist.elapsed() >= std::time::Duration::from_millis(350)
+                        || task.progress == task.total
+                    {
+                        persist_download_task_async(task).await;
+                        last_persist = std::time::Instant::now();
+                    } else {
+                        update_download_task_in_memory(task);
+                    }
                 }
             }
             other => local_blocks.push(other),

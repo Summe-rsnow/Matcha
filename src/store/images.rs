@@ -175,7 +175,7 @@ pub(super) fn insert_ui_image_cache(url: String, src: ImageSrc) {
         };
         let sig = sig?;
         for old_url in reg.touch_and_evict_unleased(&url, MAX_UI_IMAGE_CACHE_ENTRIES) {
-            if let Some(&old_sig) = reg.signals.get(&old_url) {
+            if let Some(old_sig) = reg.signals.remove(&old_url) {
                 to_clear.push(old_sig);
             }
         }
@@ -223,7 +223,7 @@ pub(super) fn trim_ui_image_cache_keeping(keep_urls: &HashSet<String>) {
         while let Some(url) = reg.lru.pop_front() {
             if keep_urls.contains(&url) || reg.is_leased(&url) || reg.lru.len() < target_keep {
                 kept.push_back(url);
-            } else if let Some(&sig) = reg.signals.get(&url) {
+            } else if let Some(sig) = reg.signals.remove(&url) {
                 reset.push(sig);
             }
         }

@@ -10,7 +10,8 @@ use crate::cache::policy::{
 use crate::store;
 use crate::ui::{
     ButtonKind, TextRole, action, action_busy, card, divider, icons, responsive_action_sm,
-    section_title_with_icon, setting_row, slider, t, text_color_role, text_field, toggle_switch,
+    responsive_action_sm_a11y, section_title_with_icon, setting_row, slider, t, text_color_role,
+    text_field,
 };
 
 fn format_mb_limit(mb: u64) -> String {
@@ -184,9 +185,9 @@ pub(super) fn storage_section(
                 .child(setting_row(
                     move || SharedString::from(t("SettingsDownloadNotify")),
                     move || SharedString::from(t("SettingsDownloadNotifyDesc")),
-                    toggle_switch(
+                    bento::ui::toggle_switch_labeled(
                         || store::settings().download_notifications,
-                        "Download notifications",
+                        move || SharedString::from(t("SettingsDownloadNotify")),
                         None,
                         store::set_download_notifications,
                     ),
@@ -207,9 +208,10 @@ pub(super) fn storage_section(
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
-                                .child(responsive_action_sm(
+                                .child(responsive_action_sm_a11y(
                                     ButtonKind::Secondary,
                                     || SharedString::from("-"),
+                                    move || SharedString::from(t("SettingsChapterConcurrencyDec")),
                                     || {
                                         let cur = store::settings().download_chapter_concurrency;
                                         store::set_download_chapter_concurrency(
@@ -231,9 +233,10 @@ pub(super) fn storage_section(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                                 )
-                                .child(responsive_action_sm(
+                                .child(responsive_action_sm_a11y(
                                     ButtonKind::Secondary,
                                     || SharedString::from("+"),
+                                    move || SharedString::from(t("SettingsChapterConcurrencyInc")),
                                     || {
                                         let cur = store::settings().download_chapter_concurrency;
                                         store::set_download_chapter_concurrency((cur + 1).min(6));
@@ -257,9 +260,10 @@ pub(super) fn storage_section(
                                 .flex_row()
                                 .items_center()
                                 .gap_1p5()
-                                .child(responsive_action_sm(
+                                .child(responsive_action_sm_a11y(
                                     ButtonKind::Secondary,
                                     || SharedString::from("-"),
+                                    move || SharedString::from(t("SettingsImageConcurrencyDec")),
                                     || {
                                         let cur = store::settings().download_image_concurrency;
                                         store::set_download_image_concurrency(
@@ -278,9 +282,10 @@ pub(super) fn storage_section(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                                 )
-                                .child(responsive_action_sm(
+                                .child(responsive_action_sm_a11y(
                                     ButtonKind::Secondary,
                                     || SharedString::from("+"),
+                                    move || SharedString::from(t("SettingsImageConcurrencyInc")),
                                     || {
                                         let cur = store::settings().download_image_concurrency;
                                         store::set_download_image_concurrency((cur + 1).min(6));
