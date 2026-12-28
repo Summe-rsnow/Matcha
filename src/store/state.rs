@@ -128,6 +128,8 @@ pub(super) struct RouteStackState(pub(super) Vec<(Route, ContentType)>);
 pub(super) struct ContentTypeState(pub(super) ContentType);
 #[derive(Clone, PartialEq)]
 pub(super) struct MobileBottomBarVisibleState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DownloadsManageModeState(pub(super) bool);
 impl Default for MobileBottomBarVisibleState {
     fn default() -> Self {
         Self(true)

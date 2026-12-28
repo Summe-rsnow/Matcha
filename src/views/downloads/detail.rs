@@ -206,7 +206,6 @@ pub(super) fn render_work_download_detail(
     sel_pw: String,
     pad: f32,
     is_mobile: bool,
-    manage_mode: Signal<bool>,
     selected_keys: Signal<HashSet<String>>,
 ) -> impl IntoElement {
     let tasks = computed(move || {
@@ -240,7 +239,11 @@ pub(super) fn render_work_download_detail(
             .pl(move || px(page_horizontal_padding().0))
             .pr(move || px(page_horizontal_padding().1))
             .pb(move || {
-                let extra = if manage_mode.get() { 96.0 } else { 0.0 };
+                let extra = if store::downloads_manage_mode() {
+                    96.0
+                } else {
+                    0.0
+                };
                 px(bottom_scroll_clearance() + extra)
             })
             .child(
@@ -256,7 +259,7 @@ pub(super) fn render_work_download_detail(
                             })
                         };
                         let is_checked = move || {
-                            manage_mode.get()
+                            store::downloads_manage_mode()
                                 && task.with(|opt| {
                                     opt.as_ref().is_some_and(|t| {
                                         selected_keys.with(|set| set.contains(&t.id))
@@ -371,7 +374,7 @@ pub(super) fn render_work_download_detail(
                             },
                             move || {
                                 if let Some(t) = task.get_untracked() {
-                                    if manage_mode.get_untracked() {
+                                    if store::downloads_manage_mode() {
                                         selected_keys.update(|set| {
                                             if !set.remove(&t.id) {
                                                 set.insert(t.id);
@@ -383,7 +386,7 @@ pub(super) fn render_work_download_detail(
                                 }
                             },
                             move || {
-                                if !manage_mode.get_untracked()
+                                if !store::downloads_manage_mode()
                                     && let Some(t) = task.get_untracked()
                                 {
                                     open_task_action_sheet(t);
@@ -397,14 +400,13 @@ pub(super) fn render_work_download_detail(
                         .items_center()
                         .gap_3()
                         .rounded(move || radius_tier(RadiusTier::Md))
-                        .child(when(
-                            move || manage_mode.get(),
-                            move || select_check_badge(is_checked),
-                        ))
+                        .child(when(store::downloads_manage_mode, move || {
+                            select_check_badge(is_checked)
+                        }))
                         .child(info_col);
 
                         let trailing = when(
-                            move || !manage_mode.get(),
+                            move || !store::downloads_manage_mode(),
                             move || {
                                 dynamic(move || match status() {
                                     DownloadStatus::Queued | DownloadStatus::Downloading => {

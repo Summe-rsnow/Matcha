@@ -16,12 +16,12 @@ use super::state::{
     CatLoadingState, CatThemesExpandedState, CatWorksState, CategoryFilterSheetOpenState,
     ConfirmDialogPayload, ConfirmDialogState, ContentTypeState, DetailMoreSheetOpenState,
     DetailState, DiscoverBannerIdxState, DiscoverSlotsState, DownloadFilter, DownloadFilterState,
-    FilterOptsLoadingState, FilterOptsState, MobileActionSheetPayload, MobileActionSheetState,
-    MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState, RankLoadingState,
-    RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState, ReaderHudState,
-    ReaderLoadingState, ReaderQsOpenState, ReaderReturnRouteState, Route, RouteStackState,
-    RouteState, SCROLL_TOP_SEQ, ScrollTopTickState, SearchFocusSeqState, SettingsSection,
-    SettingsSectionState, ShelfFilter, ShelfFilterState,
+    DownloadsManageModeState, FilterOptsLoadingState, FilterOptsState, MobileActionSheetPayload,
+    MobileActionSheetState, MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState,
+    RankLoadingState, RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState,
+    ReaderHudState, ReaderLoadingState, ReaderQsOpenState, ReaderReturnRouteState, Route,
+    RouteStackState, RouteState, SCROLL_TOP_SEQ, ScrollTopTickState, SearchFocusSeqState,
+    SettingsSection, SettingsSectionState, ShelfFilter, ShelfFilterState,
 };
 
 static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
@@ -37,6 +37,20 @@ pub fn set_mobile_bottom_bar_visible(visible: bool) {
     let sig = global::<MobileBottomBarVisibleState>();
     if sig.get_untracked().0 != visible {
         sig.set(MobileBottomBarVisibleState(visible));
+    }
+}
+
+pub fn downloads_manage_mode() -> bool {
+    global::<DownloadsManageModeState>().get().0
+}
+
+pub fn set_downloads_manage_mode(active: bool) {
+    let sig = global::<DownloadsManageModeState>();
+    if sig.get_untracked().0 != active {
+        sig.set(DownloadsManageModeState(active));
+    }
+    if !active {
+        set_mobile_bottom_bar_visible(true);
     }
 }
 
@@ -342,6 +356,7 @@ fn record_history_transition(cur: &Route, cur_ct: ContentType, next: &Route) {
 }
 
 pub fn navigate(next: Route) {
+    set_downloads_manage_mode(false);
     set_mobile_bottom_bar_visible(true);
     close_action_sheet();
     close_confirm_dialog();
@@ -366,6 +381,7 @@ pub fn navigate(next: Route) {
 }
 
 fn navigate_without_push(target: Route, target_ct: Option<ContentType>) {
+    set_downloads_manage_mode(false);
     set_mobile_bottom_bar_visible(true);
     close_action_sheet();
     close_confirm_dialog();
@@ -500,6 +516,10 @@ pub fn handle_mobile_back() -> bool {
             true
         }
         Route::Bookshelf => false,
+        Route::Downloads if downloads_manage_mode() => {
+            set_downloads_manage_mode(false);
+            true
+        }
         _ => {
             let popped = {
                 let mut val = None;

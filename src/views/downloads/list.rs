@@ -7,7 +7,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ContentType, DownloadStatus};
-use crate::store;
+use crate::store::{self, DownloadFilter};
 use crate::ui::{
     ActionSheetItem, ActionSheetTone, BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier,
     SurfaceRole, TextRole, ValueTone, border_color, bottom_scroll_clearance,
@@ -18,7 +18,7 @@ use crate::ui::{
 };
 
 use super::confirm_delete_tasks;
-use super::grouping::{WorkDownloadGroup, group_downloads, matches_filter};
+use super::grouping::{WorkDownloadGroup, group_downloads};
 use super::select_check_badge;
 
 fn group_active_label(g: &WorkDownloadGroup, paused: bool) -> String {
@@ -87,6 +87,7 @@ fn open_group_action_sheet(
         let del_title = title.clone();
         let mut items = vec![
             ActionSheetItem::new(t("DownloadViewChapters"), move || {
+                store::set_download_filter(DownloadFilter::All);
                 selected_keys.set(HashSet::new());
                 selected_work.set(Some((ct, pw_view.clone())));
             })
@@ -131,16 +132,9 @@ pub(super) fn render_grouped_work_list(
     pad: f32,
     is_mobile: bool,
     selected_work: Signal<Option<(ContentType, String)>>,
-    manage_mode: Signal<bool>,
     selected_keys: Signal<HashSet<String>>,
 ) -> impl IntoElement {
-    let groups = computed(move || {
-        let f = store::download_filter();
-        group_downloads(store::downloads())
-            .into_iter()
-            .filter(|g| g.tasks.iter().any(|t| matches_filter(t.status, f)))
-            .collect::<Vec<_>>()
-    });
+    let groups = computed(move || group_downloads(store::downloads()));
 
     when(
         move || groups.with(Vec::is_empty),
@@ -157,7 +151,11 @@ pub(super) fn render_grouped_work_list(
             .pl(move || px(page_horizontal_padding().0))
             .pr(move || px(page_horizontal_padding().1))
             .pb(move || {
-                let extra = if manage_mode.get() { 96.0 } else { 0.0 };
+                let extra = if store::downloads_manage_mode() {
+                    96.0
+                } else {
+                    0.0
+                };
                 px(bottom_scroll_clearance() + extra)
             })
             .child(
@@ -168,7 +166,7 @@ pub(super) fn render_grouped_work_list(
                         let group =
                             computed(move || groups.with(|list| list.get(at.index()).cloned()));
                         let is_checked = move || {
-                            manage_mode.get()
+                            store::downloads_manage_mode()
                                 && group.with(|opt| {
                                     opt.as_ref().is_some_and(|g| {
                                         selected_keys.with(|set| set.contains(&g.key))
@@ -317,20 +315,21 @@ pub(super) fn render_grouped_work_list(
                             },
                             move || {
                                 if let Some(g) = group.get_untracked() {
-                                    if manage_mode.get_untracked() {
+                                    if store::downloads_manage_mode() {
                                         selected_keys.update(|set| {
                                             if !set.remove(&g.key) {
                                                 set.insert(g.key);
                                             }
                                         });
                                     } else {
+                                        store::set_download_filter(DownloadFilter::All);
                                         selected_keys.set(HashSet::new());
                                         selected_work.set(Some((g.content_type, g.path_word)));
                                     }
                                 }
                             },
                             move || {
-                                if !manage_mode.get_untracked()
+                                if !store::downloads_manage_mode()
                                     && let Some(g) = group.get_untracked()
                                 {
                                     open_group_action_sheet(g, selected_work, selected_keys);
@@ -344,10 +343,9 @@ pub(super) fn render_grouped_work_list(
                         .items_center()
                         .gap_3()
                         .rounded(move || radius_tier(RadiusTier::Md))
-                        .child(when(
-                            move || manage_mode.get(),
-                            move || select_check_badge(is_checked),
-                        ))
+                        .child(when(store::downloads_manage_mode, move || {
+                            select_check_badge(is_checked)
+                        }))
                         .child(cover)
                         .child(info);
 
@@ -381,7 +379,7 @@ pub(super) fn render_grouped_work_list(
                             .duration(move || effective_duration_for(MotionToken::Hover))
                             .child(press_area)
                             .child(when(
-                                move || !manage_mode.get() && is_abnormal(),
+                                move || !store::downloads_manage_mode() && is_abnormal(),
                                 move || {
                                     view().flex_shrink_0().child(responsive_action_sm(
                                         ButtonKind::Secondary,
@@ -407,7 +405,7 @@ pub(super) fn render_grouped_work_list(
                                 },
                             ))
                             .child(when(
-                                move || !manage_mode.get(),
+                                move || !store::downloads_manage_mode(),
                                 || {
                                     view().flex_shrink_0().child(icons::svg_icon(
                                         icons::CHEVRON_RIGHT,
@@ -426,6 +424,7 @@ pub(super) fn render_grouped_work_list(
                                     move || SharedString::from(t("DownloadViewChapters")),
                                     move || {
                                         if let Some(g) = group.get_untracked() {
+                                            store::set_download_filter(DownloadFilter::All);
                                             selected_keys.set(HashSet::new());
                                             selected_work.set(Some((g.content_type, g.path_word)));
                                         }

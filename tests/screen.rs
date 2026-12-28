@@ -466,6 +466,17 @@ fn android_compact_shell_floating_dock_segmented_settings_and_back_stack() {
         !app.screen().shows("筛选条件"),
         "mobile category filter button must be icon-only without visible text label"
     );
+    let filter_btn_b = app
+        .screen()
+        .layout("id:category-filter-button")
+        .expect("layout query category-filter-button")
+        .expect("category-filter-button bounds")
+        .bounds;
+    assert!(
+        filter_btn_b.size.width.0 <= 34.0 && filter_btn_b.size.height.0 <= 34.0,
+        "mobile category filter button should be visually compact, got {:?}",
+        filter_btn_b.size
+    );
     app.press("id:mobile-bottom-dock >> 发现")
         .expect("return to Discover via bottom dock");
     assert!(app.screen().id("explore-flowing-indicator").is_ok());
@@ -1090,6 +1101,10 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
     assert!(app.screen().shows("测试下载漫画 A"));
     assert!(app.screen().shows("测试下载轻小说 B"));
     assert!(app.screen().shows("5 项异常"));
+    assert!(
+        app.screen().id("downloads-detail-filter-bar").is_err(),
+        "status filter bar must not appear on the outer grouped download list"
+    );
 
     app.press("id:downloads-more-menu")
         .expect("open Downloads overflow menu");
@@ -1104,6 +1119,7 @@ fn virtualized_bookshelf_and_downloads_handle_large_lists_and_filters() {
 
     app.press("测试下载漫画 A")
         .expect("open work download detail");
+    assert!(app.screen().id("downloads-detail-filter-bar").is_ok());
     assert!(app.screen().shows("第 01 话 · 10/10"));
     assert!(
         app.screen()
@@ -1633,6 +1649,94 @@ fn mobile_cards_use_long_press_instead_of_more_button() -> Result<(), String> {
     // Short press still opens Detail.
     app.press("id:card-press-region")?;
     app.wait_for("id:detail-hero-cover")?;
+
+    drop(app);
+    drop(dir);
+    drop(guard);
+    Ok(())
+}
+
+#[test]
+fn mobile_downloads_hides_dock_in_batch_mode_and_moves_filters_to_detail() -> Result<(), String> {
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("matcha-mobile-dl.redb");
+    {
+        let database = db::open_at(&db_path).expect("open db");
+        for (cid, status) in [
+            ("ch-1", DownloadStatus::Completed),
+            ("ch-2", DownloadStatus::Failed),
+        ] {
+            operations::upsert_download(
+                &database,
+                &DownloadTask {
+                    id: DownloadTask::task_key(ContentType::Manga, "mob-dl-work", cid),
+                    content_type: ContentType::Manga,
+                    path_word: "mob-dl-work".to_owned(),
+                    work_title: "移动端下载作品".to_owned(),
+                    work_cover: String::new(),
+                    chapter_id: cid.to_owned(),
+                    chapter_name: format!("第 {cid}"),
+                    status,
+                    progress: if status == DownloadStatus::Completed {
+                        5
+                    } else {
+                        0
+                    },
+                    total: 5,
+                    local_dir: dir.path().to_string_lossy().into_owned(),
+                    local_files: Vec::new(),
+                    novel_blocks_path: None,
+                    total_bytes: if status == DownloadStatus::Completed {
+                        1024
+                    } else {
+                        0
+                    },
+                    error: (status == DownloadStatus::Failed).then(|| "failed".to_owned()),
+                    created_at: format!("2026-12-09T00:0{}:00Z", if cid == "ch-1" { 1 } else { 2 }),
+                    updated_at: "2026-12-09T00:02:00Z".to_owned(),
+                },
+            )
+            .expect("seed download task");
+        }
+    }
+
+    *PENDING_DB.lock().unwrap() = Some(db_path);
+    *PENDING_MOBILE.lock().unwrap() = true;
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMatchaApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(390.0), Points(844.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Phone;
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("id:mobile-bottom-dock")?;
+
+    app.press("id:mobile-bottom-dock >> 下载")?;
+    app.wait_for("移动端下载作品")?;
+
+    // Outer grouped list must NOT show status filter chips.
+    assert!(app.screen().id("downloads-detail-filter-bar").is_err());
+    assert!(app.screen().id("mobile-bottom-dock").is_ok());
+
+    // Enter batch manage mode -> floating dock MUST hide so batch bar is unobstructed.
+    app.press("id:downloads-more-menu")?;
+    app.wait_for("批量管理")?;
+    app.press("批量管理")?;
+    app.wait_for("id:downloads-batch-bar")?;
+    assert!(
+        app.screen().id("mobile-bottom-dock").is_err(),
+        "floating bottom dock must be hidden during downloads batch manage mode"
+    );
+
+    // Exit batch manage mode -> floating dock returns.
+    app.press("完成")?;
+    app.wait_for_gone("id:downloads-batch-bar", Duration::from_secs(2))?;
+    assert!(app.screen().id("mobile-bottom-dock").is_ok());
+
+    // Drill into work detail -> status filter bar appears.
+    app.press("移动端下载作品")?;
+    app.wait_for("id:downloads-detail-filter-bar")?;
+    app.wait_for("失败/已取消")?;
 
     drop(app);
     drop(dir);
