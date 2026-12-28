@@ -519,6 +519,9 @@ pub fn downloads_screen() -> impl IntoElement {
     let selected_work: Signal<Option<(ContentType, String)>> = signal(None);
     let selected_keys: Signal<HashSet<String>> = signal(HashSet::new());
 
+    // Self-heal idle queued downloads whenever the user visits the Downloads screen.
+    store::ensure_download_scheduler_running();
+
     effect(move || {
         if !store::downloads_manage_mode() {
             selected_keys.set(HashSet::new());
@@ -935,30 +938,39 @@ pub fn downloads_screen() -> impl IntoElement {
                             .child(when(
                                 move || active_total.get() > 0,
                                 move || {
-                                    when(store::downloads_paused, move || {
-                                        status_badge(
-                                            move || {
-                                                SharedString::from(format!(
-                                                    "{} {}",
-                                                    active_total.get(),
-                                                    t("DownloadPausedBadge")
-                                                ))
-                                            },
-                                            ValueTone::Warn,
-                                        )
-                                    })
-                                    .otherwise(move || {
-                                        status_badge(
-                                            move || {
-                                                SharedString::from(format!(
-                                                    "{} {}",
-                                                    active_total.get(),
-                                                    t("DownloadStatusDownloading")
-                                                ))
-                                            },
-                                            ValueTone::Info,
-                                        )
-                                    })
+                                    status_badge(
+                                        move || {
+                                            let key = match store::download_engine_mode() {
+                                                store::DownloadEngineMode::PausedByUser => {
+                                                    "DownloadPausedBadge"
+                                                }
+                                                store::DownloadEngineMode::PausedByBackground => {
+                                                    "DownloadBgPausedBadge"
+                                                }
+                                                store::DownloadEngineMode::RetryingBackoff => {
+                                                    "DownloadRetryingBadge"
+                                                }
+                                                store::DownloadEngineMode::Idle
+                                                | store::DownloadEngineMode::Running => {
+                                                    "DownloadStatusDownloading"
+                                                }
+                                            };
+                                            SharedString::from(format!(
+                                                "{} {}",
+                                                active_total.get(),
+                                                t(key)
+                                            ))
+                                        },
+                                        move || match store::download_engine_mode() {
+                                            store::DownloadEngineMode::PausedByUser
+                                            | store::DownloadEngineMode::PausedByBackground => {
+                                                ValueTone::Warn
+                                            }
+                                            store::DownloadEngineMode::RetryingBackoff
+                                            | store::DownloadEngineMode::Idle
+                                            | store::DownloadEngineMode::Running => ValueTone::Info,
+                                        },
+                                    )
                                 },
                             )),
                     )

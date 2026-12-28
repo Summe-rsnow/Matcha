@@ -230,9 +230,9 @@ fn mobile_bottom_bar() -> impl IntoElement {
 }
 
 pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElement {
-    let show_top_bar = move || !matches!(store::route(), Route::Detail { .. });
+    let show_top_bar = move || !store::is_detail_mounted();
     let show_bottom_bar = move || {
-        !matches!(store::route(), Route::Detail { .. })
+        !store::is_detail_mounted()
             && !(matches!(store::route(), Route::Downloads) && store::downloads_manage_mode())
     };
     let show_explore_subtabs = move || store::route().is_explore();

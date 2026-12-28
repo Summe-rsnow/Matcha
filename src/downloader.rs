@@ -157,6 +157,29 @@ fn find_existing_page_file(dir: &Path, page_num: usize) -> Option<String> {
     None
 }
 
+/// Counts valid already-downloaded manga pages on disk (`1..=total`) for accurate checkpoint resume.
+pub fn count_existing_manga_pages(chapter_dir: &Path, total: usize) -> usize {
+    (1..=total)
+        .filter(|&num| find_existing_page_file(chapter_dir, num).is_some())
+        .count()
+}
+
+/// Counts valid already-downloaded light-novel illustrations on disk (`1..=total`) for resume.
+pub fn count_existing_novel_illustrations(
+    work_dir: &Path,
+    volume_name: &str,
+    total: usize,
+) -> usize {
+    let vol_safe = sanitize_filename_segment(volume_name);
+    let assets_dir = work_dir.join(format!("{vol_safe}_assets"));
+    if !assets_dir.is_dir() {
+        return 0;
+    }
+    (1..=total)
+        .filter(|&num| find_existing_page_file(&assets_dir, num).is_some())
+        .count()
+}
+
 fn sleep_with_cancel(cancel: &Arc<AtomicBool>, total_ms: u64) -> bool {
     let mut remaining = total_ms;
     while remaining > 0 {
@@ -379,10 +402,31 @@ pub fn download_novel_illustration(
     illus_num: usize,
     url: &str,
 ) -> Result<String, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    download_novel_illustration_resilient(settings, work_dir, volume_name, illus_num, url, &cancel)
+}
+
+/// Downloads a light-novel illustration with checkpoint resume (skips valid files already on disk)
+/// and cancellation awareness.
+pub fn download_novel_illustration_resilient(
+    settings: &AppSettings,
+    work_dir: &Path,
+    volume_name: &str,
+    illus_num: usize,
+    url: &str,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".to_owned());
+    }
     let vol_safe = sanitize_filename_segment(volume_name);
     let assets_dir = work_dir.join(format!("{vol_safe}_assets"));
     std::fs::create_dir_all(&assets_dir)
         .map_err(|e| format!("Failed to create assets dir: {e}"))?;
+    if let Some(existing) = find_existing_page_file(&assets_dir, illus_num) {
+        return Ok(existing);
+    }
+    let _slot = ImageSlotGuard::acquire();
     let bytes = image_loader::fetch_cached_bytes(settings, url, CacheImageKind::Content)?;
     let ext = ext_from_bytes(&bytes);
     let img_path = assets_dir.join(format!("{illus_num:03}.{ext}"));

@@ -263,6 +263,19 @@ pub fn route() -> Route {
     global::<RouteState>().get().0
 }
 
+pub fn reader_return_route() -> Option<Route> {
+    global::<ReaderReturnRouteState>().get().0
+}
+
+/// Returns `true` when the Detail screen is active or kept mounted beneath an
+/// immersive reader launched from Detail, so exiting the reader fades directly
+/// back into the intact Detail page without flashing the previous tab behind it.
+pub fn is_detail_mounted() -> bool {
+    let r = route();
+    matches!(r, Route::Detail { .. })
+        || (r.is_reader() && matches!(reader_return_route(), Some(Route::Detail { .. })))
+}
+
 pub fn active_tab_route() -> Route {
     match route() {
         Route::Detail { .. } | Route::MangaReader { .. } | Route::NovelReader { .. } => {

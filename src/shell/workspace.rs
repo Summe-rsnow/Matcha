@@ -11,7 +11,7 @@ use crate::views;
 
 pub(super) fn workspace() -> impl IntoElement {
     let active_tab = computed(store::active_tab_route);
-    let is_detail = move || matches!(store::route(), Route::Detail { .. });
+    let is_detail = store::is_detail_mounted;
 
     // Keep Bookshelf / Discover / Category / Rank mounted once visited so switching
     // between core tabs never unmounts heavy cover grids or drops scroll/image state.

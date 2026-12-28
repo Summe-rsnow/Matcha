@@ -14,6 +14,7 @@ use super::super::settings::locale;
 use super::super::state::*;
 use super::super::*;
 use super::batch::delete_downloads_batch;
+use super::engine::DOWNLOAD_ENGINE;
 use super::worker::kick_download_worker;
 
 pub fn downloads() -> Vec<DownloadTask> {
@@ -104,11 +105,7 @@ pub(super) fn update_download_task_in_memory(task: &DownloadTask) {
 }
 
 pub(super) async fn persist_download_task_async(task: &DownloadTask) {
-    if DOWNLOAD_CANCEL_FLAGS
-        .lock()
-        .get(&task.id)
-        .is_some_and(DownloadTaskControl::is_deleted)
-    {
+    if DOWNLOAD_ENGINE.lock().is_task_deleted(&task.id) {
         return;
     }
     update_download_task_in_memory(task);
@@ -204,14 +201,19 @@ pub fn downloads_paused() -> bool {
     global::<DownloadPausedState>().get().0
 }
 
+pub fn download_engine_mode() -> super::engine::DownloadEngineMode {
+    global::<DownloadEngineModeState>().get().0
+}
+
 pub fn exporting_downloads() -> bool {
     global::<ExportingState>().get().0
 }
 
 pub fn cancel_download(task_id: String) {
-    if let Some(ctrl) = DOWNLOAD_CANCEL_FLAGS.lock().get(&task_id) {
+    if let Some(ctrl) = DOWNLOAD_ENGINE.lock().control_for(&task_id) {
         ctrl.signal_stop(STOP_CANCEL);
     }
+    DOWNLOAD_ENGINE.lock().clear_retry_state(&task_id);
     if let Some(mut task) =
         global::<DownloadsState>().with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
         && matches!(
@@ -223,6 +225,7 @@ pub fn cancel_download(task_id: String) {
         task.updated_at = chrono::Utc::now().to_rfc3339();
         save_download_task(&task);
     }
+    kick_download_worker();
 }
 
 pub fn retry_download(task_id: String) {
@@ -230,11 +233,14 @@ pub fn retry_download(task_id: String) {
         global::<DownloadsState>().with_untracked(|d| d.0.iter().find(|t| t.id == task_id).cloned())
     {
         task.status = DownloadStatus::Queued;
-        task.progress = 0;
-        task.total = 0;
         task.error = None;
         task.updated_at = chrono::Utc::now().to_rfc3339();
         save_download_task(&task);
+        let mut engine = DOWNLOAD_ENGINE.lock();
+        engine.clear_retry_state(&task_id);
+        engine.set_user_paused(false);
+        drop(engine);
+        global::<DownloadPausedState>().set(DownloadPausedState(false));
         kick_download_worker();
     }
 }

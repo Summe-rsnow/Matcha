@@ -226,7 +226,7 @@ fn title_bar() -> impl IntoElement {
 }
 
 fn sidebar(is_mobile: bool) -> impl IntoElement {
-    let is_detail = move || matches!(store::route(), Route::Detail { .. });
+    let is_detail = store::is_detail_mounted;
     view()
         .w(px(208.0))
         .flex_shrink_0()
@@ -332,7 +332,7 @@ pub(super) fn expanded_shell(
     is_mobile: bool,
     mobile_search_open: Signal<bool>,
 ) -> impl IntoElement {
-    let is_detail = move || matches!(store::route(), Route::Detail { .. });
+    let is_detail = store::is_detail_mounted;
     view()
         .flex_1()
         .child(when(move || !is_mobile, title_bar))

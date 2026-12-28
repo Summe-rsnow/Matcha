@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use crate::SyncMutex as Mutex;
@@ -405,6 +405,8 @@ pub(super) struct CacheStatsState(pub(super) crate::cache::CacheStats);
 pub(super) struct CacheRefreshBusyState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DownloadPausedState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DownloadEngineModeState(pub(super) super::downloads::DownloadEngineMode);
 
 pub(super) const SINGLE_PAGE_PREFETCH_AHEAD: usize = 4;
 pub(super) const DOUBLE_PAGE_PREFETCH_AHEAD: usize = 8;
@@ -538,9 +540,6 @@ pub(super) static CHAPTER_PAGES_CACHE: LazyLock<Mutex<HashMap<(String, String), 
     LazyLock::new(|| Mutex::new(HashMap::new()));
 pub(super) static IN_FLIGHT_CHAPTER_PAGES: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
-pub(super) static ACTIVE_DOWNLOAD_WORKERS: AtomicUsize = AtomicUsize::new(0);
-pub(super) static DOWNLOAD_SESSION_COMPLETED: AtomicUsize = AtomicUsize::new(0);
-pub(super) static DOWNLOAD_SESSION_FAILED: AtomicUsize = AtomicUsize::new(0);
 pub(super) const STOP_NONE: u8 = 0;
 pub(super) const STOP_PAUSE: u8 = 1;
 pub(super) const STOP_CANCEL: u8 = 2;
@@ -572,26 +571,6 @@ impl DownloadTaskControl {
     pub(super) fn is_deleted(&self) -> bool {
         self.stop_reason() == STOP_DELETE
     }
-}
-
-pub(super) static DOWNLOAD_PAUSED: AtomicBool = AtomicBool::new(false);
-pub(super) static DOWNLOAD_AUTO_PAUSED_BY_BG: AtomicBool = AtomicBool::new(false);
-pub(super) static DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
-pub(super) static DOWNLOAD_BG_RESUME_SEQ: AtomicU64 = AtomicU64::new(0);
-pub(super) const DOWNLOAD_BG_RESUME_GRACE_MS: u64 = 15_000;
-pub(super) static DOWNLOAD_CANCEL_FLAGS: LazyLock<Mutex<HashMap<String, DownloadTaskControl>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-pub(super) fn unix_now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-pub(super) fn in_bg_resume_grace_window() -> bool {
-    crate::downloader::is_app_in_background()
-        || unix_now_ms() < DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS.load(Ordering::Acquire)
 }
 
 pub(super) fn root_owner() -> Option<Owner> {
@@ -650,7 +629,17 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
     };
     match opened {
         Ok(arc) => {
-            let (loaded_settings, loc, shelf, shelf_covers, hist, search_hist, dls, manga_modes) = {
+            let (
+                loaded_settings,
+                loc,
+                shelf,
+                shelf_covers,
+                hist,
+                search_hist,
+                dls,
+                has_resumable_downloads,
+                manga_modes,
+            ) = {
                 let database = arc.lock();
                 let loaded_settings = operations::get_settings(&database).unwrap_or_default();
                 let loc = Locale::from_code(&loaded_settings.language);
@@ -659,14 +648,17 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                 let hist = operations::get_history(&database).unwrap_or_default();
                 let search_hist = operations::get_search_history(&database).unwrap_or_default();
                 let mut dls = operations::get_downloads(&database).unwrap_or_default();
+                let mut has_resumable_downloads = false;
                 for t in &mut dls {
-                    if matches!(
-                        t.status,
-                        DownloadStatus::Downloading | DownloadStatus::Queued
-                    ) {
-                        t.status = DownloadStatus::Cancelled;
-                        t.error = Some("Interrupted".to_owned());
+                    if t.status == DownloadStatus::Downloading {
+                        // Roll interrupted in-flight tasks back to Queued so checkpoint
+                        // resume picks them right back up after an OS process kill/restart.
+                        t.status = DownloadStatus::Queued;
+                        t.error = None;
                         let _ = operations::upsert_download(&database, t);
+                    }
+                    if t.status == DownloadStatus::Queued {
+                        has_resumable_downloads = true;
                     }
                 }
                 let manga_modes =
@@ -679,6 +671,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
                     hist,
                     search_hist,
                     dls,
+                    has_resumable_downloads,
                     manga_modes,
                 )
             };
@@ -704,9 +697,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             SCOPE_VIEWABLE_RANGE.lock().clear();
             READER_VISIBLE_PATHS.lock().clear();
             READER_PREFETCH_PAUSED.store(false, Ordering::Release);
-            crate::downloader::set_app_in_background(false);
-            DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::Release);
-            DOWNLOAD_BG_RESUME_GRACE_UNTIL_MS.store(0, Ordering::Release);
+            super::downloads::reset_engine_for_new_session();
             *LAST_DETAIL_TELEMETRY.lock() = DetailTransitionTelemetry::default();
             super::keymap::load_persisted_keymap(Some(&arc.lock()));
             batch(|| {
@@ -756,6 +747,9 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             }
             if auto_fetch {
                 super::explore::load_discover();
+                if has_resumable_downloads {
+                    super::downloads::schedule_startup_resume();
+                }
             }
         }
         Err(err) => {

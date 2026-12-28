@@ -1,8 +1,7 @@
 //! Batch pause/resume/retry/cancel/delete and local folder export actions.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::path::{Path, PathBuf};
 
 use nsh_core::prelude::*;
 
@@ -13,8 +12,19 @@ use crate::i18n;
 
 use super::super::settings::locale;
 use super::super::state::*;
+use super::engine::DOWNLOAD_ENGINE;
 use super::queue::reload_downloads;
 use super::worker::kick_download_worker;
+
+fn format_export_display_dir(path: &Path) -> String {
+    let raw = path.display().to_string();
+    for prefix in ["/storage/emulated/0/", "/sdcard/"] {
+        if let Some(rest) = raw.strip_prefix(prefix) {
+            return rest.to_owned();
+        }
+    }
+    raw
+}
 
 fn resolve_mobile_export_dir() -> Result<PathBuf, String> {
     let candidates = [
@@ -97,7 +107,7 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
             Ok(Ok(summary)) => {
                 let chapters_s = summary.exported_chapters.to_string();
                 let files_s = summary.exported_files.to_string();
-                let dir_s = summary.dest_dir.display().to_string();
+                let dir_s = format_export_display_dir(&summary.dest_dir);
                 notices().notify_ok(i18n::tf(
                     loc,
                     "NoticeExportedChapters",
@@ -119,19 +129,20 @@ pub fn export_downloads_to_local(task_ids: Vec<String>) {
 }
 
 pub fn pause_all_downloads() {
-    DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::SeqCst);
-    DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
+    let controls = {
+        let mut engine = DOWNLOAD_ENGINE.lock();
+        engine.set_user_paused(true);
+        engine.all_controls()
+    };
     global::<DownloadPausedState>().set(DownloadPausedState(true));
-    let controls: Vec<DownloadTaskControl> =
-        DOWNLOAD_CANCEL_FLAGS.lock().values().cloned().collect();
     for ctrl in controls {
         ctrl.signal_stop(STOP_PAUSE);
     }
+    kick_download_worker();
 }
 
 pub fn resume_all_downloads() {
-    DOWNLOAD_AUTO_PAUSED_BY_BG.store(false, Ordering::SeqCst);
-    DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+    DOWNLOAD_ENGINE.lock().set_user_paused(false);
     global::<DownloadPausedState>().set(DownloadPausedState(false));
     kick_download_worker();
 }
@@ -146,7 +157,7 @@ pub fn retry_downloads_batch(task_ids: Vec<String>) {
     let id_set: HashSet<String> = task_ids.into_iter().collect();
     let now = chrono::Utc::now().to_rfc3339();
     let tasks = global::<DownloadsState>().get_untracked().0;
-    let mut changed = false;
+    let mut changed_ids = Vec::new();
     {
         let g = db_arc.lock();
         for mut t in tasks {
@@ -154,18 +165,22 @@ pub fn retry_downloads_batch(task_ids: Vec<String>) {
                 && matches!(t.status, DownloadStatus::Failed | DownloadStatus::Cancelled)
             {
                 t.status = DownloadStatus::Queued;
-                t.progress = 0;
-                t.total = 0;
                 t.error = None;
                 t.updated_at = now.clone();
                 if operations::upsert_download(&g, &t).is_ok() {
-                    changed = true;
+                    changed_ids.push(t.id);
                 }
             }
         }
     }
-    if changed {
-        DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+    if !changed_ids.is_empty() {
+        {
+            let mut engine = DOWNLOAD_ENGINE.lock();
+            for id in &changed_ids {
+                engine.clear_retry_state(id);
+            }
+            engine.set_user_paused(false);
+        }
         global::<DownloadPausedState>().set(DownloadPausedState(false));
         reload_downloads();
         kick_download_worker();
@@ -181,11 +196,12 @@ pub fn cancel_downloads_batch(task_ids: Vec<String>) {
     };
     let id_set: HashSet<String> = task_ids.into_iter().collect();
     {
-        let flags = DOWNLOAD_CANCEL_FLAGS.lock();
+        let mut engine = DOWNLOAD_ENGINE.lock();
         for id in &id_set {
-            if let Some(ctrl) = flags.get(id) {
+            if let Some(ctrl) = engine.control_for(id) {
                 ctrl.signal_stop(STOP_CANCEL);
             }
+            engine.clear_retry_state(id);
         }
     }
     let now = chrono::Utc::now().to_rfc3339();
@@ -206,6 +222,7 @@ pub fn cancel_downloads_batch(task_ids: Vec<String>) {
         }
     }
     reload_downloads();
+    kick_download_worker();
 }
 
 pub fn delete_downloads_batch(task_ids: Vec<String>, delete_files: bool) {
@@ -217,11 +234,12 @@ pub fn delete_downloads_batch(task_ids: Vec<String>, delete_files: bool) {
     };
     let id_set: HashSet<String> = task_ids.into_iter().collect();
     {
-        let flags = DOWNLOAD_CANCEL_FLAGS.lock();
+        let mut engine = DOWNLOAD_ENGINE.lock();
         for id in &id_set {
-            if let Some(ctrl) = flags.get(id) {
+            if let Some(ctrl) = engine.control_for(id) {
                 ctrl.signal_stop(STOP_DELETE);
             }
+            engine.clear_retry_state(id);
         }
     }
     let tasks = global::<DownloadsState>().get_untracked().0;
