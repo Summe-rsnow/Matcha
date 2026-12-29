@@ -317,5 +317,6 @@
   "KeymapResetAllConfirmTitle": "恢复默认快捷键",
   "KeymapResetAllConfirmDesc": "确定要将所有快捷键恢复为默认绑定吗？",
   "MobileSearchLabel": "搜索",
-  "MobileHistoryLabel": "历史"
+  "MobileHistoryLabel": "历史",
+  "ErrMobileExportPermission": "无法写入系统公共存储目录（可能受 Android 存储权限限制），最后尝试：{err}"
 }

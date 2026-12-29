@@ -94,39 +94,67 @@ fn fetch_manga_chapter_pages_network(
         }
     };
 
+    let mut primary_err: Option<String> = None;
+
     // 1) Fast HOT mirror
-    if let Ok(r) = hot_get(
+    match hot_get(
         settings,
         &format!("/api/v3/comic/{enc}/chapter/{chap}"),
         &[("platform", "3")],
     ) {
-        let pages = parse_pages(&r);
-        if !pages.is_empty() {
-            return Ok(pages);
+        Ok(r) => {
+            let pages = parse_pages(&r);
+            if !pages.is_empty() {
+                return Ok(pages);
+            }
+        }
+        Err(e) => {
+            if is_non_fallback_error(&e) {
+                return Err(e);
+            }
+            primary_err = Some(e);
         }
     }
 
     // 2) Copy API v3
-    if let Ok(r) = api_get(
+    let api_res = match api_get(
         settings,
         &format!("/api/v3/comic/{enc}/chapter2/{chap}"),
         &[],
-    )
-    .or_else(|_| {
-        api_get(
+    ) {
+        Ok(r) => Ok(r),
+        Err(e) if is_non_fallback_error(&e) => return Err(e),
+        Err(_) => api_get(
             settings,
             &format!("/api/v3/comic/{enc}/chapter/{chap}"),
             &[],
-        )
-    }) {
-        let pages = parse_pages(&r);
-        if !pages.is_empty() {
-            return Ok(pages);
+        ),
+    };
+    match api_res {
+        Ok(r) => {
+            let pages = parse_pages(&r);
+            if !pages.is_empty() {
+                return Ok(pages);
+            }
+        }
+        Err(e) => {
+            if is_non_fallback_error(&e) {
+                return Err(e);
+            }
+            primary_err = Some(e);
         }
     }
 
-    // 3) Web AES decrypt fallback
-    let html = fetch_web_html(settings, &format!("/comic/{enc}/chapter/{chap}"))?;
+    // 3) Web AES decrypt fallback (preserve primary API error if fallback also fails)
+    let html = match fetch_web_html(settings, &format!("/comic/{enc}/chapter/{chap}")) {
+        Ok(h) => h,
+        Err(web_err) => {
+            return Err(match primary_err {
+                Some(api_e) => format!("{api_e}; {web_err}"),
+                None => web_err,
+            });
+        }
+    };
     let (cct, content_key) = extract_web_chapter_aes_vars(&html)?;
     let plain = decrypt_copy_web_aes(&content_key, &cct)?;
     let loc = bento::bento_locale_untracked();
@@ -145,6 +173,14 @@ fn fetch_manga_chapter_pages_network(
         return Err(crate::i18n::t(loc, "ErrNoMangaImages").to_owned());
     }
     Ok(pages)
+}
+
+fn is_non_fallback_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("代理配置无效")
+        || lower.contains("invalid proxy")
+        || lower.contains("blocked request")
+        || lower.contains("已阻止访问内网")
 }
 
 pub fn get_novel_volume_content(

@@ -1,6 +1,5 @@
 //! Page export, network settings persistence, and Mochi §06 `ReaderImageHooks` wiring.
 
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -79,13 +78,21 @@ pub fn save_manga_page_image(page_idx: usize) {
             }
             candidates.push(downloader::resolve_download_dir(&cfg).join("saved_images"));
 
-            match mochi::image_cache::save_page_bytes_to_dirs(&filename, &bytes, &candidates) {
-                Ok(dest) => {
+            match blocking(move || {
+                mochi::image_cache::save_page_bytes_to_dirs(&filename, &bytes, &candidates)
+            })
+            .await
+            {
+                Ok(Ok(dest)) => {
                     let path_s = dest.display().to_string();
                     notices().notify_ok(i18n::tf(loc, "NoticeSavedImage", &[("path", &path_s)]));
                 }
-                Err(last_err) => {
+                Ok(Err(last_err)) => {
                     notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &last_err)]));
+                }
+                Err(e) => {
+                    let err_s = e.to_string();
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &err_s)]));
                 }
             }
         } else {
@@ -175,16 +182,8 @@ pub fn reader_hook_stats() -> ReaderHookStats {
 /// Builds Matcha's [`mochi::ReaderImageHooks`] connecting chapter-switch cancellation,
 /// visible-first request priority, and `Lifecycle::Background` prefetch pause & cache trim.
 pub fn reader_image_hooks() -> ReaderImageHooks {
-    // Mochi's `on_chapter_change` effect runs once on mount with the initial
-    // chapter index. That notification is not a chapter switch: advancing the
-    // gate there would invalidate the in-flight chapter-page request started
-    // by `open_manga_reader` and leave `ReaderLoadingState(true)` forever.
-    let mounted = Rc::new(Cell::new(false));
     ReaderImageHooks {
         on_chapter_change: Some(Rc::new(move |_chapter_idx| {
-            if !mounted.replace(true) {
-                return;
-            }
             CHAPTER_GATE.advance();
             READER_VISIBLE_PATHS.lock().clear();
             HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);

@@ -245,15 +245,32 @@ pub fn check_bookshelf_updates() {
                         .first()
                         .map(|g| g.path_word.clone())
                         .unwrap_or_else(|| "default".to_owned());
-                    let chapters = source::get_chapters_cached(
+                    let chapters_res = source::get_chapters_cached(
                         &cfg,
                         item.content_type,
                         &item.path_word,
                         &default_group,
                         true,
                     )
-                    .map(|o| o.data)
-                    .unwrap_or_default();
+                    .map(|o| o.data);
+                    let chapters = match chapters_res {
+                        Ok(list) => list,
+                        Err(e) => {
+                            log::warn!(
+                                "Preserving cached chapters for {} after refresh error: {e}",
+                                item.path_word
+                            );
+                            operations::get_shelf_meta(
+                                &db_arc.lock(),
+                                item.content_type,
+                                &item.path_word,
+                            )
+                            .ok()
+                            .flatten()
+                            .map(|m| m.chapters)
+                            .unwrap_or_default()
+                        }
+                    };
 
                     if cover_changed && !old_cover.is_empty() {
                         image_loader::remove_cached_cover(&old_cover);

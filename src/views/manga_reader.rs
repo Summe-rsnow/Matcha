@@ -13,6 +13,7 @@ pub fn manga_reader_screen(win: WindowRef) -> impl IntoElement {
     let host = MangaReaderHost {
         is_active: Rc::new(|| matches!(store::route(), Route::MangaReader { .. })),
         loading: Rc::new(store::reader_loading),
+        error: Some(Rc::new(store::reader_error)),
         images: Rc::new(store::manga_pages),
         image_src: Rc::new(|idx| {
             store::manga_pages()

@@ -20,9 +20,11 @@ pub use media::{
     ReaderHookStats, reader_hook_stats, reader_image_hooks, save_manga_page_image,
     save_network_settings,
 };
+pub(in crate::store) use novel::clear_pending_novel_start_at_end;
 pub use novel::{
     novel_blocks, novel_char_offset, novel_next_volume, novel_prev_volume,
-    novel_prev_volume_at_end, open_novel_reader, set_novel_char_offset, switch_novel_volume,
+    novel_prev_volume_at_end, novel_reader_char_offset, open_novel_reader, set_novel_char_offset,
+    switch_novel_volume,
 };
 pub use prefetch::prefetch_manga_around;
 

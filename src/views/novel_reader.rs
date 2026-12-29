@@ -15,7 +15,7 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
         loading: Rc::new(store::reader_loading),
         error: Rc::new(store::reader_error),
         blocks: Rc::new(store::novel_blocks),
-        char_offset: Rc::new(store::novel_char_offset),
+        char_offset: Rc::new(store::novel_reader_char_offset),
         set_char_offset: Rc::new(store::set_novel_char_offset),
         settings: Rc::new(|| {
             let s = store::settings();

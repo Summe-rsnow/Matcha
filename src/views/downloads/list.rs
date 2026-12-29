@@ -55,11 +55,7 @@ fn group_meta_line(g: &WorkDownloadGroup) -> String {
     }
 }
 
-fn open_group_action_sheet(
-    g: WorkDownloadGroup,
-    selected_work: Signal<Option<(ContentType, String)>>,
-    selected_keys: Signal<HashSet<String>>,
-) {
+fn open_group_action_sheet(g: WorkDownloadGroup, selected_keys: Signal<HashSet<String>>) {
     let completed_ids: Vec<String> = g
         .tasks
         .iter()
@@ -89,7 +85,7 @@ fn open_group_action_sheet(
             ActionSheetItem::new(t("DownloadViewChapters"), move || {
                 store::set_download_filter(DownloadFilter::All);
                 selected_keys.set(HashSet::new());
-                selected_work.set(Some((ct, pw_view.clone())));
+                store::set_downloads_selected_work(Some((ct, pw_view.clone())));
             })
             .with_icon(icons::LIST)
             .with_tone(ActionSheetTone::Primary),
@@ -131,7 +127,6 @@ fn open_group_action_sheet(
 pub(super) fn render_grouped_work_list(
     pad: f32,
     is_mobile: bool,
-    selected_work: Signal<Option<(ContentType, String)>>,
     selected_keys: Signal<HashSet<String>>,
 ) -> impl IntoElement {
     let groups = computed(move || group_downloads(store::downloads()));
@@ -324,7 +319,10 @@ pub(super) fn render_grouped_work_list(
                                     } else {
                                         store::set_download_filter(DownloadFilter::All);
                                         selected_keys.set(HashSet::new());
-                                        selected_work.set(Some((g.content_type, g.path_word)));
+                                        store::set_downloads_selected_work(Some((
+                                            g.content_type,
+                                            g.path_word,
+                                        )));
                                     }
                                 }
                             },
@@ -332,7 +330,7 @@ pub(super) fn render_grouped_work_list(
                                 if !store::downloads_manage_mode()
                                     && let Some(g) = group.get_untracked()
                                 {
-                                    open_group_action_sheet(g, selected_work, selected_keys);
+                                    open_group_action_sheet(g, selected_keys);
                                 }
                             },
                             is_mobile,
@@ -426,7 +424,10 @@ pub(super) fn render_grouped_work_list(
                                         if let Some(g) = group.get_untracked() {
                                             store::set_download_filter(DownloadFilter::All);
                                             selected_keys.set(HashSet::new());
-                                            selected_work.set(Some((g.content_type, g.path_word)));
+                                            store::set_downloads_selected_work(Some((
+                                                g.content_type,
+                                                g.path_word,
+                                            )));
                                         }
                                     },
                                 ))

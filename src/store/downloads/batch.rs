@@ -50,8 +50,10 @@ fn resolve_mobile_export_dir() -> Result<PathBuf, String> {
             }
         }
     }
-    Err(format!(
-        "无法写入系统公共存储目录（可能受 Android 存储权限限制），最后尝试：{last_err}"
+    Err(i18n::tf(
+        bento::bento_locale_untracked(),
+        "ErrMobileExportPermission",
+        &[("err", &last_err)],
     ))
 }
 
@@ -233,11 +235,16 @@ pub fn delete_downloads_batch(task_ids: Vec<String>, delete_files: bool) {
         return;
     };
     let id_set: HashSet<String> = task_ids.into_iter().collect();
+    let stop_signal = if delete_files {
+        STOP_DELETE
+    } else {
+        STOP_REMOVE
+    };
     {
         let mut engine = DOWNLOAD_ENGINE.lock();
         for id in &id_set {
             if let Some(ctrl) = engine.control_for(id) {
-                ctrl.signal_stop(STOP_DELETE);
+                ctrl.signal_stop(stop_signal);
             }
             engine.clear_retry_state(id);
         }

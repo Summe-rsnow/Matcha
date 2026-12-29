@@ -44,7 +44,13 @@ pub fn quick_continue_reading(ct: ContentType, path_word: String, title: String,
             let pos = hist
                 .as_ref()
                 .filter(|h| target_id.as_deref() == Some(h.chapter_id.as_str()))
-                .map(|h| h.position)
+                .map(|h| {
+                    if h.position == usize::MAX {
+                        0
+                    } else {
+                        h.position
+                    }
+                })
                 .unwrap_or(0);
             if let Some(cid) = target_id {
                 match ct {
@@ -150,7 +156,13 @@ pub fn quick_continue_reading(ct: ContentType, path_word: String, title: String,
                 let pos = hist2
                     .as_ref()
                     .filter(|h| target_id.as_deref() == Some(h.chapter_id.as_str()))
-                    .map(|h| h.position)
+                    .map(|h| {
+                        if h.position == usize::MAX {
+                            0
+                        } else {
+                            h.position
+                        }
+                    })
                     .unwrap_or(0);
                 batch(|| {
                     global::<DetailState>().set(DetailState(Some(detail)));

@@ -22,9 +22,25 @@ use super::state::{
 };
 
 const MAX_UI_IMAGE_CACHE_ENTRIES: usize = 240;
+const MAX_CONCURRENT_UI_IMAGES: usize = 10;
+const MAX_CONCURRENT_PREFETCH_IMAGES: usize = 8;
 
-static IN_FLIGHT_IMAGES: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+struct PendingImageRequest {
+    url: String,
+    kind: image_loader::CacheImageKind,
+    is_visible: bool,
+    gate_epoch: Option<u64>,
+}
+
+#[derive(Default)]
+struct ImageFetchScheduler {
+    in_flight: HashSet<String>,
+    queued: HashSet<String>,
+    queue: VecDeque<PendingImageRequest>,
+}
+
+static IMAGE_SCHEDULER: LazyLock<Mutex<ImageFetchScheduler>> =
+    LazyLock::new(|| Mutex::new(ImageFetchScheduler::default()));
 
 /// Fine-grained loading state for a single remote image URL.
 #[derive(Clone, PartialEq)]
@@ -145,7 +161,10 @@ pub(super) fn reset_image_signals_for_new_owner() {
         reg.lru.clear();
         reg.active_refs.clear();
     });
-    IN_FLIGHT_IMAGES.lock().clear();
+    let mut sched = IMAGE_SCHEDULER.lock();
+    sched.in_flight.clear();
+    sched.queued.clear();
+    sched.queue.clear();
 }
 
 fn ensure_signal_for(url: &str) -> Option<Signal<ImageLoadState>> {
@@ -310,40 +329,54 @@ pub fn request_content_image_visible(url: &str) {
     request_image_with_kind(url, image_loader::CacheImageKind::Content, true);
 }
 
-fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind, is_visible: bool) {
-    if url.trim().is_empty() {
-        return;
+fn pop_next_image_request(sched: &mut ImageFetchScheduler) -> Option<PendingImageRequest> {
+    let active = sched.in_flight.len();
+    if active >= MAX_CONCURRENT_UI_IMAGES {
+        return None;
     }
-    if kind == image_loader::CacheImageKind::Content
-        && !is_visible
-        && READER_PREFETCH_PAUSED.load(Ordering::Acquire)
-    {
-        return;
-    }
-    let Some(sig) = ensure_signal_for(url) else {
-        return;
-    };
-    if matches!(sig.get_untracked(), ImageLoadState::Ready(_)) {
-        return;
-    }
-    {
-        let mut inflight = IN_FLIGHT_IMAGES.lock();
-        if !inflight.insert(url.to_owned()) {
-            return;
+    let prefetch_paused = READER_PREFETCH_PAUSED.load(Ordering::Acquire);
+    let allow_prefetch = active < MAX_CONCURRENT_PREFETCH_IMAGES && !prefetch_paused;
+
+    let pos = sched.queue.iter().position(|req| {
+        if let Some(epoch) = req.gate_epoch
+            && !CHAPTER_GATE.is_current(epoch)
+        {
+            return true;
         }
+        req.kind != image_loader::CacheImageKind::Content || req.is_visible || allow_prefetch
+    })?;
+    let req = sched.queue.remove(pos)?;
+    sched.queued.remove(&req.url);
+    if let Some(epoch) = req.gate_epoch
+        && !CHAPTER_GATE.is_current(epoch)
+    {
+        HOOK_STALE_CANCELS.fetch_add(1, Ordering::AcqRel);
+        return pop_next_image_request(sched);
     }
-    if matches!(sig.get_untracked(), ImageLoadState::Failed) {
-        sig.set(ImageLoadState::Loading);
-    }
-    let u = url.to_owned();
+    sched.in_flight.insert(req.url.clone());
+    Some(req)
+}
+
+fn spawn_image_request(req: PendingImageRequest) {
+    let PendingImageRequest {
+        url: u,
+        kind,
+        gate_epoch,
+        ..
+    } = req;
     let cfg = global::<SettingsState>().get_untracked().0;
-    let gate_epoch =
-        (kind == image_loader::CacheImageKind::Content).then(|| CHAPTER_GATE.current());
     spawn_root(async move {
         let u_bg = u.clone();
         let res =
             blocking(move || image_loader::fetch_image_src_with_kind(&cfg, &u_bg, kind)).await;
-        IN_FLIGHT_IMAGES.lock().remove(&u);
+        let next = {
+            let mut sched = IMAGE_SCHEDULER.lock();
+            sched.in_flight.remove(&u);
+            pop_next_image_request(&mut sched)
+        };
+        if let Some(next_req) = next {
+            spawn_image_request(next_req);
+        }
         if let Some(epoch) = gate_epoch
             && !CHAPTER_GATE.is_current(epoch)
         {
@@ -360,6 +393,63 @@ fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind, is_vis
             }
         }
     });
+}
+
+fn request_image_with_kind(url: &str, kind: image_loader::CacheImageKind, is_visible: bool) {
+    if url.trim().is_empty() {
+        return;
+    }
+    if kind == image_loader::CacheImageKind::Content
+        && !is_visible
+        && READER_PREFETCH_PAUSED.load(Ordering::Acquire)
+    {
+        return;
+    }
+    let Some(sig) = ensure_signal_for(url) else {
+        return;
+    };
+    if matches!(sig.get_untracked(), ImageLoadState::Ready(_)) {
+        return;
+    }
+    let gate_epoch =
+        (kind == image_loader::CacheImageKind::Content).then(|| CHAPTER_GATE.current());
+    let req = PendingImageRequest {
+        url: url.to_owned(),
+        kind,
+        is_visible,
+        gate_epoch,
+    };
+    let to_spawn = {
+        let mut sched = IMAGE_SCHEDULER.lock();
+        if sched.in_flight.contains(url) {
+            return;
+        }
+        if sched.queued.contains(url) {
+            // Promote visible request to the front if it was previously queued as prefetch.
+            if is_visible
+                && let Some(pos) = sched.queue.iter().position(|r| r.url == url)
+                && let Some(mut existing) = sched.queue.remove(pos)
+            {
+                existing.is_visible = true;
+                existing.gate_epoch = gate_epoch;
+                sched.queue.push_front(existing);
+            }
+            return;
+        }
+        sched.queued.insert(req.url.clone());
+        if is_visible {
+            sched.queue.push_front(req);
+        } else {
+            sched.queue.push_back(req);
+        }
+        pop_next_image_request(&mut sched)
+    };
+    if matches!(sig.get_untracked(), ImageLoadState::Failed) {
+        sig.set(ImageLoadState::Loading);
+    }
+    if let Some(next_req) = to_spawn {
+        spawn_image_request(next_req);
+    }
 }
 
 #[cfg(test)]
@@ -405,6 +495,49 @@ mod tests {
         }
 
         drop(leases);
+        reset_image_signals_for_new_owner();
+    }
+
+    #[test]
+    fn image_scheduler_caps_concurrency_and_prioritizes_visible() {
+        reset_image_signals_for_new_owner();
+        let mut sched = ImageFetchScheduler::default();
+
+        for i in 0..(MAX_CONCURRENT_UI_IMAGES + 4) {
+            sched.queued.insert(format!("p-{i}"));
+            sched.queue.push_back(PendingImageRequest {
+                url: format!("p-{i}"),
+                kind: image_loader::CacheImageKind::Content,
+                is_visible: false,
+                gate_epoch: None,
+            });
+        }
+        let mut started_prefetch = 0usize;
+        while pop_next_image_request(&mut sched).is_some() {
+            started_prefetch += 1;
+        }
+        assert_eq!(started_prefetch, MAX_CONCURRENT_PREFETCH_IMAGES);
+
+        // Visible requests still fill remaining reserved slots up to MAX_CONCURRENT_UI_IMAGES.
+        for i in 0..4 {
+            sched.queued.insert(format!("v-{i}"));
+            sched.queue.push_front(PendingImageRequest {
+                url: format!("v-{i}"),
+                kind: image_loader::CacheImageKind::Content,
+                is_visible: true,
+                gate_epoch: None,
+            });
+        }
+        let mut started_visible = 0usize;
+        while let Some(req) = pop_next_image_request(&mut sched) {
+            assert!(req.is_visible);
+            started_visible += 1;
+        }
+        assert_eq!(
+            started_visible,
+            MAX_CONCURRENT_UI_IMAGES - MAX_CONCURRENT_PREFETCH_IMAGES
+        );
+        assert_eq!(sched.in_flight.len(), MAX_CONCURRENT_UI_IMAGES);
         reset_image_signals_for_new_owner();
     }
 }

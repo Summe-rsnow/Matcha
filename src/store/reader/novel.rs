@@ -1,6 +1,6 @@
 //! Light-novel reader session lifecycle, volume switching, and offline loading.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nsh_core::prelude::*;
 
@@ -12,6 +12,13 @@ use crate::source;
 use crate::store::state::*;
 use crate::store::*;
 
+/// Dedicated start-at-end flag so `usize::MAX` is never stored in `NovelOffsetState` or `redb` history.
+static PENDING_NOVEL_START_AT_END: AtomicBool = AtomicBool::new(false);
+
+pub(in crate::store) fn clear_pending_novel_start_at_end() {
+    PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
+}
+
 pub fn novel_blocks() -> Vec<NovelBlock> {
     global::<NovelBlocksState>().get().0
 }
@@ -20,8 +27,22 @@ pub fn novel_char_offset() -> usize {
     global::<NovelOffsetState>().get().0
 }
 
+/// Reader-facing char offset passed to `Mochi`: returns `usize::MAX` transiently only while
+/// aligning a freshly loaded volume opened via `novel_prev_volume_at_end`.
+pub fn novel_reader_char_offset() -> usize {
+    let blocks_ready = !global::<ReaderLoadingState>().get().0
+        && !global::<NovelBlocksState>().with(|b| b.0.is_empty());
+    if blocks_ready && PENDING_NOVEL_START_AT_END.load(Ordering::Acquire) {
+        usize::MAX
+    } else {
+        novel_char_offset()
+    }
+}
+
 pub fn set_novel_char_offset(offset: usize) {
-    global::<NovelOffsetState>().set(NovelOffsetState(offset));
+    PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
+    let safe_offset = if offset == usize::MAX { 0 } else { offset };
+    global::<NovelOffsetState>().set(NovelOffsetState(safe_offset));
     let pw = global::<ReaderPathWordState>().get_untracked().0;
     let vid = global::<ReaderChapterIdState>().get_untracked().0;
     let title = global::<ReaderWorkTitleState>().get_untracked().0;
@@ -39,7 +60,7 @@ pub fn set_novel_char_offset(offset: usize) {
         &cover,
         &vid,
         &ch_name,
-        offset,
+        safe_offset,
     );
 }
 
@@ -64,7 +85,22 @@ pub fn open_novel_reader(
     READER_VISIBLE_PATHS.lock().clear();
     READER_PREFETCH_PAUSED.store(false, Ordering::Release);
 
-    let preloaded_blocks: Option<Vec<NovelBlock>> = {
+    let start_at_end = initial_offset == usize::MAX;
+    let safe_initial = if start_at_end { 0 } else { initial_offset };
+    PENDING_NOVEL_START_AT_END.store(start_at_end, Ordering::SeqCst);
+
+    // Check completed offline downloads BEFORE remote disk cache so downloaded volumes win.
+    let has_offline_download = global::<DownloadsState>().with_untracked(|d| {
+        let dl_key =
+            crate::db::models::DownloadTask::task_key(ContentType::Novel, &path_word, &volume_id);
+        d.0.iter().any(|t| {
+            t.id == dl_key && t.status == DownloadStatus::Completed && t.novel_blocks_path.is_some()
+        })
+    });
+
+    let preloaded_blocks: Option<Vec<NovelBlock>> = if has_offline_download {
+        None
+    } else {
         let cfg = global::<SettingsState>().get_untracked().0;
         source::peek_novel_volume_content_cached(&cfg, &path_word, &volume_id)
     };
@@ -83,7 +119,7 @@ pub fn open_novel_reader(
             global::<ReaderChapterIdxState>().set(ReaderChapterIdxState(idx));
             global::<ReaderChapterIdState>().set(ReaderChapterIdState(volume_id.clone()));
             global::<NovelBlocksState>().set(NovelBlocksState(blocks));
-            global::<NovelOffsetState>().set(NovelOffsetState(initial_offset));
+            global::<NovelOffsetState>().set(NovelOffsetState(safe_initial));
             global::<ReaderLoadingState>().set(ReaderLoadingState(false));
             global::<ReaderErrorState>().set(ReaderErrorState(None));
             global::<ReaderHudState>().set(ReaderHudState(true));
@@ -101,7 +137,7 @@ pub fn open_novel_reader(
             &cover,
             &volume_id,
             &vol_name,
-            initial_offset,
+            safe_initial,
         );
         return;
     }
@@ -114,7 +150,7 @@ pub fn open_novel_reader(
         global::<ReaderChapterIdxState>().set(ReaderChapterIdxState(idx));
         global::<ReaderChapterIdState>().set(ReaderChapterIdState(volume_id.clone()));
         global::<NovelBlocksState>().set(NovelBlocksState(Vec::new()));
-        global::<NovelOffsetState>().set(NovelOffsetState(initial_offset));
+        global::<NovelOffsetState>().set(NovelOffsetState(safe_initial));
         global::<ReaderLoadingState>().set(ReaderLoadingState(true));
         global::<ReaderErrorState>().set(ReaderErrorState(None));
         global::<ReaderHudState>().set(ReaderHudState(true));
@@ -132,7 +168,7 @@ pub fn open_novel_reader(
         &cover,
         &volume_id,
         &vol_name,
-        initial_offset,
+        safe_initial,
     );
     load_novel_volume_async(path_word, volume_id);
 }

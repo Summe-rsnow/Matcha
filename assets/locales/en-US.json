@@ -317,5 +317,6 @@
   "KeymapResetAllConfirmTitle": "Reset Keyboard Shortcuts",
   "KeymapResetAllConfirmDesc": "Reset all keyboard shortcuts to their default bindings?",
   "MobileSearchLabel": "Search",
-  "MobileHistoryLabel": "History"
+  "MobileHistoryLabel": "History",
+  "ErrMobileExportPermission": "Unable to write to public shared storage (may be restricted by Android storage permissions). Last attempt: {err}"
 }

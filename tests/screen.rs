@@ -741,6 +741,8 @@ fn manga_scroll_reader_gap_toggle_chapter_switch_page_reset_and_picker_focus() {
     assert!(app.screen().id("reader-chapter-picker-popup").is_ok());
     assert!(app.screen().shows("第 20 话"));
     app.press_key("escape").expect("close chapter picker");
+    app.wait_for_gone("id:reader-chapter-picker-popup", Duration::from_secs(2))
+        .expect("chapter picker must dismiss before switching chapter");
 
     // 4. Scrolling/stepping back to previous chapter lands on its last page (6 / 6),
     //    while top HUD previous-chapter button lands on page 1 (1 / 6)
@@ -1143,7 +1145,9 @@ fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
     let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("matcha-shared-x.redb");
-    let cover_alpha = dir.path().join("alpha-cover.png");
+    let cover_dir = dir.path().join("cache");
+    std::fs::create_dir_all(&cover_dir).unwrap();
+    let cover_alpha = cover_dir.join("alpha-cover.png");
     std::fs::write(&cover_alpha, make_valid_png([220, 40, 40])).unwrap();
     let cover_alpha_str = cover_alpha.to_string_lossy().into_owned();
 
@@ -1745,26 +1749,18 @@ fn mobile_downloads_hides_dock_in_batch_mode_and_moves_filters_to_detail() -> Re
 }
 
 #[test]
-fn reader_mount_notification_does_not_invalidate_in_flight_chapter_pages() {
+fn reader_chapter_change_hook_advances_gate_without_mount_skip_workaround() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let hooks = store::reader_image_hooks();
     let notify = hooks.on_chapter_change.as_ref().expect("chapter hook");
     let before = store::reader_hook_stats();
 
-    // First notification is Mochi's mount effect, not a chapter switch.
-    notify(0);
-    let after_mount = store::reader_hook_stats();
-    assert_eq!(after_mount.chapter_gate_epoch, before.chapter_gate_epoch);
-    assert_eq!(
-        after_mount.chapter_change_count,
-        before.chapter_change_count
-    );
-
-    // A real chapter switch still cancels stale image decodes.
+    // Mochi v2.3.0 suppresses initial-mount firing upstream, so every callback
+    // delivered to Matcha's hook is a real chapter switch that advances the gate.
     notify(1);
     let after_switch = store::reader_hook_stats();
-    assert!(after_switch.chapter_gate_epoch > after_mount.chapter_gate_epoch);
-    assert!(after_switch.chapter_change_count > after_mount.chapter_change_count);
+    assert!(after_switch.chapter_gate_epoch > before.chapter_gate_epoch);
+    assert!(after_switch.chapter_change_count > before.chapter_change_count);
 }
 
 #[test]
@@ -1773,7 +1769,9 @@ fn view_mode_toggle_separates_shared_element_keys_and_list_card_renders_cleanly(
     let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("matcha-view-mode.redb");
-    let cover_alpha = dir.path().join("alpha-cover.png");
+    let cover_dir = dir.path().join("cache");
+    std::fs::create_dir_all(&cover_dir).unwrap();
+    let cover_alpha = cover_dir.join("alpha-cover.png");
     std::fs::write(&cover_alpha, make_valid_png([40, 180, 120])).unwrap();
     let cover_alpha_str = cover_alpha.to_string_lossy().into_owned();
 

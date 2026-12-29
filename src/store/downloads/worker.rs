@@ -17,7 +17,8 @@ use super::engine::{
     STARTUP_RESUME_DELAY_MS, TaskFinishOutcome, unix_now_ms,
 };
 use super::queue::{
-    active_download_count, persist_download_task_async, update_download_task_in_memory,
+    active_download_count, persist_download_task_async, persist_download_task_cas_async,
+    update_download_task_in_memory, update_download_task_in_memory_if_status,
 };
 
 fn sync_engine_mode_signal() {
@@ -279,14 +280,19 @@ pub(in crate::store) fn kick_download_worker() {
 
         let ctrl = DownloadTaskControl::new();
         let cancel = Arc::clone(&ctrl.cancel);
-        DOWNLOAD_ENGINE
+        let dispatch_gen = DOWNLOAD_ENGINE
             .lock()
             .record_task_started(task.id.clone(), ctrl.clone());
 
         task.status = DownloadStatus::Downloading;
         task.error = None;
         task.updated_at = chrono::Utc::now().to_rfc3339();
-        update_download_task_in_memory(&task);
+        if !update_download_task_in_memory_if_status(&task, &[DownloadStatus::Queued]) {
+            DOWNLOAD_ENGINE
+                .lock()
+                .release_task_slot(&task.id, dispatch_gen);
+            continue;
+        }
         notify_download_progress(
             &task.work_title,
             &task.chapter_name,
@@ -296,11 +302,15 @@ pub(in crate::store) fn kick_download_worker() {
 
         spawn_root(async move {
             let cfg = global::<SettingsState>().get_untracked().0;
-            let result = if ctrl.is_deleted() {
+            let result = if ctrl.is_removed() {
                 Err("Cancelled".to_owned())
             } else {
-                persist_download_task_async(&task).await;
-                if ctrl.is_deleted() {
+                let claimed = persist_download_task_cas_async(
+                    &task,
+                    &[DownloadStatus::Queued, DownloadStatus::Downloading],
+                )
+                .await;
+                if !claimed || ctrl.is_removed() {
                     Err("Cancelled".to_owned())
                 } else {
                     match task.content_type {
@@ -319,6 +329,7 @@ pub(in crate::store) fn kick_download_worker() {
 
             let outcome = DOWNLOAD_ENGINE.lock().finish_task(
                 &task.id,
+                dispatch_gen,
                 result,
                 stop_reason,
                 cancelled_flag,
@@ -328,6 +339,7 @@ pub(in crate::store) fn kick_download_worker() {
             );
 
             match outcome {
+                TaskFinishOutcome::RemovedKeepFiles => {}
                 TaskFinishOutcome::Deleted => {
                     let task_cleanup = task.clone();
                     let cfg_cleanup = cfg.clone();
@@ -335,6 +347,9 @@ pub(in crate::store) fn kick_download_worker() {
                         downloader::delete_task_files(&cfg_cleanup, &task_cleanup)
                     })
                     .await;
+                    DOWNLOAD_ENGINE
+                        .lock()
+                        .release_task_slot(&task.id, dispatch_gen);
                 }
                 TaskFinishOutcome::Completed => {
                     task.status = DownloadStatus::Completed;
@@ -358,14 +373,16 @@ pub(in crate::store) fn kick_download_worker() {
                     .await
                     .unwrap_or(0);
                     task.updated_at = chrono::Utc::now().to_rfc3339();
-                    persist_download_task_async(&task).await;
+                    let _ = persist_download_task_cas_async(&task, &[DownloadStatus::Downloading])
+                        .await;
                 }
                 TaskFinishOutcome::RequeueImmediate { reason } => {
                     log::info!("Re-queuing download {} ({reason:?})", task.id);
                     task.status = DownloadStatus::Queued;
                     task.error = None;
                     task.updated_at = chrono::Utc::now().to_rfc3339();
-                    persist_download_task_async(&task).await;
+                    let _ = persist_download_task_cas_async(&task, &[DownloadStatus::Downloading])
+                        .await;
                 }
                 TaskFinishOutcome::RequeueWithBackoff {
                     error,
@@ -379,28 +396,24 @@ pub(in crate::store) fn kick_download_worker() {
                     task.status = DownloadStatus::Queued;
                     task.error = None;
                     task.updated_at = chrono::Utc::now().to_rfc3339();
-                    persist_download_task_async(&task).await;
+                    let _ = persist_download_task_cas_async(&task, &[DownloadStatus::Downloading])
+                        .await;
                 }
                 TaskFinishOutcome::Cancelled => {
                     task.status = DownloadStatus::Cancelled;
                     task.error = None;
                     task.updated_at = chrono::Utc::now().to_rfc3339();
-                    persist_download_task_async(&task).await;
+                    // CAS guard: never overwrite a concurrently retried `Queued` row back to `Cancelled`.
+                    let _ = persist_download_task_cas_async(&task, &[DownloadStatus::Downloading])
+                        .await;
                 }
                 TaskFinishOutcome::Failed { error } => {
                     task.status = DownloadStatus::Failed;
                     task.error = Some(error);
                     task.updated_at = chrono::Utc::now().to_rfc3339();
-                    persist_download_task_async(&task).await;
-                }
-            }
-
-            if ctrl.is_deleted() {
-                let task_cleanup = task.clone();
-                let cfg_cleanup = cfg.clone();
-                let _ =
-                    blocking(move || downloader::delete_task_files(&cfg_cleanup, &task_cleanup))
+                    let _ = persist_download_task_cas_async(&task, &[DownloadStatus::Downloading])
                         .await;
+                }
             }
 
             kick_download_worker();
@@ -427,7 +440,7 @@ async fn run_manga_download_task(
 
     // Persist `local_dir` immediately so deleting a partially downloaded task cleans up disk files.
     task.local_dir = chapter_dir.to_string_lossy().into_owned();
-    if !ctrl.is_deleted() {
+    if !ctrl.is_removed() {
         persist_download_task_async(task).await;
     }
 
@@ -472,7 +485,7 @@ async fn run_manga_download_task(
             .unwrap_or(0);
     task.total = total_pages;
     task.progress = existing_count.min(total_pages);
-    if !ctrl.is_deleted() {
+    if !ctrl.is_removed() {
         persist_download_task_async(task).await;
     }
 
@@ -501,7 +514,7 @@ async fn run_manga_download_task(
         local_files.extend(batch_files);
         task.progress = local_files.len().max(existing_count).min(total_pages);
         task.updated_at = chrono::Utc::now().to_rfc3339();
-        if !ctrl.is_deleted() {
+        if !ctrl.is_removed() {
             if last_persist.elapsed() >= std::time::Duration::from_millis(350)
                 || task.progress == task.total
             {
@@ -538,7 +551,7 @@ async fn run_novel_download_task(
 
     // Persist `local_dir` immediately so deleting a partially downloaded task cleans up disk files.
     task.local_dir = work_dir.to_string_lossy().into_owned();
-    if !ctrl.is_deleted() {
+    if !ctrl.is_removed() {
         persist_download_task_async(task).await;
     }
 
@@ -584,7 +597,7 @@ async fn run_novel_download_task(
     .unwrap_or(0);
     task.total = illus_total + 1;
     task.progress = existing_illus.min(illus_total);
-    if !ctrl.is_deleted() {
+    if !ctrl.is_removed() {
         persist_download_task_async(task).await;
     }
 
@@ -641,7 +654,7 @@ async fn run_novel_download_task(
                 });
                 task.progress = illus_idx.max(existing_illus).min(illus_total);
                 task.updated_at = chrono::Utc::now().to_rfc3339();
-                if !ctrl.is_deleted() {
+                if !ctrl.is_removed() {
                     if last_persist.elapsed() >= std::time::Duration::from_millis(350)
                         || task.progress == task.total
                     {

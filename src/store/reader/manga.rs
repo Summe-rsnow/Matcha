@@ -86,10 +86,20 @@ pub fn open_manga_reader(
     READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     let start_at_end = initial_page == usize::MAX;
 
-    // Resolve offline or cached chapter pages synchronously BEFORE mutating state so
-    // switching back and forth between cached chapters happens in ONE atomic batch
-    // without flickering loading=true / pages=[] or ever setting MangaPageIdxState(usize::MAX).
-    let preloaded_pages: Option<Vec<String>> = {
+    // Check whether a completed offline download exists BEFORE consulting remote memory/API
+    // caches so downloaded chapters are always preferred (especially offline).
+    let has_offline_download = global::<DownloadsState>().with_untracked(|d| {
+        let key =
+            crate::db::models::DownloadTask::task_key(ContentType::Manga, &path_word, &chapter_id);
+        d.0.iter().any(|t| {
+            t.id == key && t.status == DownloadStatus::Completed && !t.local_files.is_empty()
+        })
+    });
+
+    // Resolve cached chapter pages synchronously ONLY when no completed offline download exists.
+    let preloaded_pages: Option<Vec<String>> = if has_offline_download {
+        None
+    } else {
         let key = (path_word.clone(), chapter_id.clone());
         let mut found = CHAPTER_PAGES_CACHE.lock().get(&key).cloned();
         if found.is_none() {
@@ -240,9 +250,19 @@ fn resolve_loaded_manga_page(requested: usize, page_count: usize) -> usize {
 }
 
 fn load_manga_pages_async(path_word: String, chapter_id: String) {
-    // 1. Memory chapter pages cache (e.g. from cross-chapter prefetch)
     let key = (path_word.clone(), chapter_id.clone());
-    if let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned() {
+    let has_offline_download = global::<DownloadsState>().with_untracked(|d| {
+        let dl_key =
+            crate::db::models::DownloadTask::task_key(ContentType::Manga, &path_word, &chapter_id);
+        d.0.iter().any(|t| {
+            t.id == dl_key && t.status == DownloadStatus::Completed && !t.local_files.is_empty()
+        })
+    });
+
+    // 1. Memory chapter pages cache (only when no completed offline download exists)
+    if !has_offline_download
+        && let Some(cached_pages) = CHAPTER_PAGES_CACHE.lock().get(&key).cloned()
+    {
         let requested = if PENDING_MANGA_START_AT_END.swap(false, Ordering::SeqCst) {
             usize::MAX
         } else {
@@ -325,6 +345,44 @@ fn load_manga_pages_async(path_word: String, chapter_id: String) {
     });
 }
 
+/// Computes the next page index (or `None` to advance chapter / `Some(prev)` to step back)
+/// for `manga_step_page`, honoring `PageFlip`-only double spread so odd-page resumes and
+/// scroll mode never skip the last page.
+fn compute_manga_step(
+    cur: usize,
+    total: usize,
+    delta: i32,
+    is_page_flip: bool,
+    is_double_layout: bool,
+    rtl: bool,
+) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    let dir = if rtl && is_page_flip { -delta } else { delta };
+    let is_double = is_page_flip && is_double_layout;
+    let step = if is_double { 2 } else { 1 };
+    if dir > 0 {
+        if is_double {
+            // If resumed on an odd index or short tail, never skip `total - 1` silently:
+            // `[cur, cur + 1]` already covers `total - 1` when `cur + 1 >= total - 1`.
+            if cur + 2 >= total {
+                None
+            } else {
+                Some((cur + 2).min(total - 1))
+            }
+        } else if cur + 1 >= total {
+            None
+        } else {
+            Some(cur + 1)
+        }
+    } else if cur == 0 {
+        None
+    } else {
+        Some(cur.saturating_sub(step))
+    }
+}
+
 /// Advances or rewinds the active manga reader page by `delta` (`+1` or `-1`), honoring RTL & double-spread.
 pub fn manga_step_page(delta: i32) {
     if reader_loading() {
@@ -335,23 +393,46 @@ pub fn manga_step_page(delta: i32) {
         return;
     }
     let s = global::<SettingsState>().get_untracked().0;
-    let dir =
-        if s.rtl && global::<ReaderReadingModeState>().get_untracked().0 == ReadingMode::PageFlip {
-            -delta
-        } else {
-            delta
-        };
-    let step = if s.layout == PageLayout::Double { 2 } else { 1 };
+    let is_page_flip =
+        global::<ReaderReadingModeState>().get_untracked().0 == ReadingMode::PageFlip;
+    let is_double_layout = s.layout == PageLayout::Double;
     let cur = manga_page_index();
-    if dir > 0 {
-        if cur + step >= pages.len() {
-            manga_next_chapter();
-        } else {
-            set_manga_page_index(cur + step);
-        }
-    } else if cur == 0 {
-        manga_prev_chapter_at_end();
-    } else {
-        set_manga_page_index(cur.saturating_sub(step));
+    let dir = if s.rtl && is_page_flip { -delta } else { delta };
+    match compute_manga_step(
+        cur,
+        pages.len(),
+        delta,
+        is_page_flip,
+        is_double_layout,
+        s.rtl,
+    ) {
+        Some(next) => set_manga_page_index(next),
+        None if dir > 0 => manga_next_chapter(),
+        None => manga_prev_chapter_at_end(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manga_step_respects_scroll_mode_and_double_spread_tail() {
+        // Scroll mode with Double layout preference must step by 1 (never skip last page).
+        assert_eq!(compute_manga_step(4, 6, 1, false, true, false), Some(5));
+        assert_eq!(compute_manga_step(5, 6, 1, false, true, false), None);
+
+        // Double PageFlip: `[3, 4]` with total 6 still has page 5 ahead; `[4, 5]` ends chapter.
+        assert_eq!(compute_manga_step(3, 6, 1, true, true, false), Some(5));
+        assert_eq!(compute_manga_step(4, 6, 1, true, true, false), None);
+        assert_eq!(compute_manga_step(3, 5, 1, true, true, false), None);
+
+        // Stepping back from odd resume index 1 clamps to 0.
+        assert_eq!(compute_manga_step(1, 6, -1, true, true, false), Some(0));
+        assert_eq!(compute_manga_step(0, 6, -1, true, true, false), None);
+
+        // RTL inverts direction only in PageFlip mode.
+        assert_eq!(compute_manga_step(2, 6, 1, true, true, true), Some(0));
+        assert_eq!(compute_manga_step(2, 6, 1, false, true, true), Some(3));
     }
 }

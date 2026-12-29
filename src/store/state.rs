@@ -130,6 +130,8 @@ pub(super) struct ContentTypeState(pub(super) ContentType);
 pub(super) struct MobileBottomBarVisibleState(pub(super) bool);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct DownloadsManageModeState(pub(super) bool);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DownloadsSelectedWorkState(pub(super) Option<(ContentType, String)>);
 impl Default for MobileBottomBarVisibleState {
     fn default() -> Self {
         Self(true)
@@ -543,7 +545,8 @@ pub(super) static IN_FLIGHT_CHAPTER_PAGES: LazyLock<Mutex<HashSet<(String, Strin
 pub(super) const STOP_NONE: u8 = 0;
 pub(super) const STOP_PAUSE: u8 = 1;
 pub(super) const STOP_CANCEL: u8 = 2;
-pub(super) const STOP_DELETE: u8 = 3;
+pub(super) const STOP_REMOVE: u8 = 3;
+pub(super) const STOP_DELETE: u8 = 4;
 
 #[derive(Clone)]
 pub(super) struct DownloadTaskControl {
@@ -568,8 +571,9 @@ impl DownloadTaskControl {
         self.reason.load(Ordering::Acquire)
     }
 
-    pub(super) fn is_deleted(&self) -> bool {
-        self.stop_reason() == STOP_DELETE
+    /// Returns `true` once the task row has been removed from the queue (keep files or delete files).
+    pub(super) fn is_removed(&self) -> bool {
+        self.stop_reason() >= STOP_REMOVE
     }
 }
 
@@ -698,12 +702,15 @@ pub fn init_with_db_path(db_path: Option<PathBuf>, auto_fetch: bool) {
             READER_VISIBLE_PATHS.lock().clear();
             READER_PREFETCH_PAUSED.store(false, Ordering::Release);
             super::downloads::reset_engine_for_new_session();
+            super::history::reset_pending_history_for_new_session();
+            super::reader::clear_pending_novel_start_at_end();
             *LAST_DETAIL_TELEMETRY.lock() = DetailTransitionTelemetry::default();
             super::keymap::load_persisted_keymap(Some(&arc.lock()));
             batch(|| {
                 global::<DbHandle>().set(DbHandle(Some(arc)));
                 global::<RouteState>().set(RouteState(Route::Bookshelf));
                 global::<RouteStackState>().set(RouteStackState(Vec::new()));
+                global::<DownloadsSelectedWorkState>().set(DownloadsSelectedWorkState(None));
                 global::<DetailTransitionState>().set(DetailTransitionState::default());
                 global::<SearchFocusSeqState>().set(SearchFocusSeqState(0));
                 global::<SettingsState>().set(SettingsState(loaded_settings.clone()));

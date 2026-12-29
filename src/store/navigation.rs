@@ -16,12 +16,12 @@ use super::state::{
     CatLoadingState, CatThemesExpandedState, CatWorksState, CategoryFilterSheetOpenState,
     ConfirmDialogPayload, ConfirmDialogState, ContentTypeState, DetailMoreSheetOpenState,
     DetailState, DiscoverBannerIdxState, DiscoverSlotsState, DownloadFilter, DownloadFilterState,
-    DownloadsManageModeState, FilterOptsLoadingState, FilterOptsState, MobileActionSheetPayload,
-    MobileActionSheetState, MobileBottomBarVisibleState, PrevContentTypeState, PrevRouteState,
-    RankLoadingState, RankWorksState, ReaderChapterIdState, ReaderCpOpenState, ReaderErrorState,
-    ReaderHudState, ReaderLoadingState, ReaderQsOpenState, ReaderReturnRouteState, Route,
-    RouteStackState, RouteState, SCROLL_TOP_SEQ, ScrollTopTickState, SearchFocusSeqState,
-    SettingsSection, SettingsSectionState, ShelfFilter, ShelfFilterState,
+    DownloadsManageModeState, DownloadsSelectedWorkState, FilterOptsLoadingState, FilterOptsState,
+    MobileActionSheetPayload, MobileActionSheetState, MobileBottomBarVisibleState,
+    PrevContentTypeState, PrevRouteState, RankLoadingState, RankWorksState, ReaderChapterIdState,
+    ReaderCpOpenState, ReaderErrorState, ReaderHudState, ReaderLoadingState, ReaderQsOpenState,
+    ReaderReturnRouteState, Route, RouteStackState, RouteState, SCROLL_TOP_SEQ, ScrollTopTickState,
+    SearchFocusSeqState, SettingsSection, SettingsSectionState, ShelfFilter, ShelfFilterState,
 };
 
 static SCROLL_OFFSETS: LazyLock<Mutex<HashMap<String, f32>>> =
@@ -51,6 +51,17 @@ pub fn set_downloads_manage_mode(active: bool) {
     }
     if !active {
         set_mobile_bottom_bar_visible(true);
+    }
+}
+
+pub fn downloads_selected_work() -> Option<(ContentType, String)> {
+    global::<DownloadsSelectedWorkState>().get().0
+}
+
+pub fn set_downloads_selected_work(work: Option<(ContentType, String)>) {
+    let sig = global::<DownloadsSelectedWorkState>();
+    if sig.get_untracked().0 != work {
+        sig.set(DownloadsSelectedWorkState(work));
     }
 }
 
@@ -370,6 +381,9 @@ fn record_history_transition(cur: &Route, cur_ct: ContentType, next: &Route) {
 
 pub fn navigate(next: Route) {
     set_downloads_manage_mode(false);
+    if !matches!(next, Route::Downloads) {
+        set_downloads_selected_work(None);
+    }
     set_mobile_bottom_bar_visible(true);
     close_action_sheet();
     close_confirm_dialog();
@@ -472,6 +486,8 @@ pub fn navigate_back() {
 }
 
 pub fn go_back_from_reader() {
+    super::reader::clear_pending_novel_start_at_end();
+    super::history::flush_pending_history_async();
     let return_route = global::<ReaderReturnRouteState>().get_untracked().0;
     let target = if let Some(prev) = return_route {
         prev
@@ -531,6 +547,11 @@ pub fn handle_mobile_back() -> bool {
         Route::Bookshelf => false,
         Route::Downloads if downloads_manage_mode() => {
             set_downloads_manage_mode(false);
+            true
+        }
+        Route::Downloads if downloads_selected_work().is_some() => {
+            set_downloads_selected_work(None);
+            set_download_filter(DownloadFilter::All);
             true
         }
         _ => {

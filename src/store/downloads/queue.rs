@@ -96,38 +96,61 @@ pub(super) fn save_download_task(task: &DownloadTask) {
     reload_downloads();
 }
 
-pub(super) fn update_download_task_in_memory(task: &DownloadTask) {
+pub(super) fn update_download_task_in_memory_if_status(
+    task: &DownloadTask,
+    allowed: &[DownloadStatus],
+) -> bool {
+    let mut updated = false;
     global::<DownloadsState>().update(|state| {
-        if let Some(slot) = state.0.iter_mut().find(|t| t.id == task.id) {
+        if let Some(slot) = state.0.iter_mut().find(|t| t.id == task.id)
+            && allowed.contains(&slot.status)
+        {
             *slot = task.clone();
+            updated = true;
         }
     });
+    updated
 }
 
-pub(super) async fn persist_download_task_async(task: &DownloadTask) {
-    if DOWNLOAD_ENGINE.lock().is_task_deleted(&task.id) {
-        return;
+pub(super) fn update_download_task_in_memory(task: &DownloadTask) {
+    let _ = update_download_task_in_memory_if_status(task, &[DownloadStatus::Downloading]);
+}
+
+/// Persists `task` only if the task has not been removed and its current DB/memory status
+/// matches `allowed` (CAS guard preventing exiting workers from overwriting a retried row).
+pub(super) async fn persist_download_task_cas_async(
+    task: &DownloadTask,
+    allowed: &'static [DownloadStatus],
+) -> bool {
+    if DOWNLOAD_ENGINE.lock().is_task_removed(&task.id) {
+        return false;
     }
-    update_download_task_in_memory(task);
+    if !update_download_task_in_memory_if_status(task, allowed) {
+        return false;
+    }
     if let Some(db_arc) = current_db() {
         let task_bg = task.clone();
-        let _ = blocking(move || {
+        return blocking(move || {
             let g = db_arc.lock();
-            if operations::get_download(
+            if let Ok(Some(existing)) = operations::get_download(
                 &g,
                 task_bg.content_type,
                 &task_bg.path_word,
                 &task_bg.chapter_id,
-            )
-            .ok()
-            .flatten()
-            .is_some()
+            ) && allowed.contains(&existing.status)
             {
-                let _ = operations::upsert_download(&g, &task_bg);
+                return operations::upsert_download(&g, &task_bg).is_ok();
             }
+            false
         })
-        .await;
+        .await
+        .unwrap_or(false);
     }
+    true
+}
+
+pub(super) async fn persist_download_task_async(task: &DownloadTask) {
+    let _ = persist_download_task_cas_async(task, &[DownloadStatus::Downloading]).await;
 }
 
 pub fn enqueue_download_chapters(

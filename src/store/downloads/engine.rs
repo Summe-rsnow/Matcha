@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use crate::SyncMutex as Mutex;
 
-use super::super::state::{DownloadTaskControl, STOP_CANCEL, STOP_DELETE, STOP_PAUSE};
+use super::super::state::{DownloadTaskControl, STOP_CANCEL, STOP_DELETE, STOP_PAUSE, STOP_REMOVE};
 
 pub(super) const MAX_AUTO_RETRIES: u8 = 4;
 pub(super) const AUTO_RETRY_BACKOFF_MS: [u64; 4] = [2_000, 5_000, 12_000, 30_000];
@@ -64,6 +64,9 @@ pub(super) enum TaskFinishOutcome {
     Failed {
         error: String,
     },
+    /// Task removed from queue while keeping any files already on disk.
+    RemovedKeepFiles,
+    /// Task removed and disk files must be deleted while holding the task slot.
     Deleted,
 }
 
@@ -76,8 +79,10 @@ pub(super) struct DownloadEngine {
     bg_socket_paused: bool,
     bg_grace_until_ms: u64,
     lifecycle_seq: u64,
+    next_dispatch_gen: u64,
     backoff_wake_target_ms: Option<u64>,
     running_tasks: HashSet<String>,
+    task_dispatch_gens: HashMap<String, u64>,
     controls: HashMap<String, DownloadTaskControl>,
     retry_attempts: HashMap<String, u8>,
     retry_not_before_ms: HashMap<String, u64>,
@@ -92,8 +97,10 @@ impl DownloadEngine {
         self.bg_socket_paused = false;
         self.bg_grace_until_ms = 0;
         self.lifecycle_seq = self.lifecycle_seq.wrapping_add(1);
+        self.next_dispatch_gen = self.next_dispatch_gen.wrapping_add(1);
         self.backoff_wake_target_ms = None;
         self.running_tasks.clear();
+        self.task_dispatch_gens.clear();
         self.controls.clear();
         self.retry_attempts.clear();
         self.retry_not_before_ms.clear();
@@ -171,16 +178,33 @@ impl DownloadEngine {
         self.controls.values().cloned().collect()
     }
 
-    pub(super) fn is_task_deleted(&self, task_id: &str) -> bool {
+    pub(super) fn is_task_removed(&self, task_id: &str) -> bool {
         self.controls
             .get(task_id)
-            .is_some_and(DownloadTaskControl::is_deleted)
+            .is_some_and(DownloadTaskControl::is_removed)
     }
 
-    pub(super) fn record_task_started(&mut self, task_id: String, ctrl: DownloadTaskControl) {
+    pub(super) fn record_task_started(
+        &mut self,
+        task_id: String,
+        ctrl: DownloadTaskControl,
+    ) -> u64 {
+        self.next_dispatch_gen = self.next_dispatch_gen.wrapping_add(1);
+        let dispatch_gen = self.next_dispatch_gen;
         self.retry_not_before_ms.remove(&task_id);
         self.running_tasks.insert(task_id.clone());
+        self.task_dispatch_gens
+            .insert(task_id.clone(), dispatch_gen);
         self.controls.insert(task_id, ctrl);
+        dispatch_gen
+    }
+
+    pub(super) fn release_task_slot(&mut self, task_id: &str, dispatch_gen: u64) {
+        if self.task_dispatch_gens.get(task_id).copied() == Some(dispatch_gen) {
+            self.task_dispatch_gens.remove(task_id);
+            self.running_tasks.remove(task_id);
+            self.controls.remove(task_id);
+        }
     }
 
     pub(super) fn clear_backoff_wake(&mut self) {
@@ -275,9 +299,11 @@ impl DownloadEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_task(
         &mut self,
         task_id: &str,
+        dispatch_gen: u64,
         result: Result<(), String>,
         stop_reason: u8,
         cancelled_flag: bool,
@@ -285,12 +311,20 @@ impl DownloadEngine {
         is_transient_err: bool,
         now_ms: u64,
     ) -> TaskFinishOutcome {
-        self.running_tasks.remove(task_id);
         self.controls.remove(task_id);
 
         if stop_reason == STOP_DELETE {
+            // Keep `running_tasks` + `task_dispatch_gens` held until async file cleanup finishes
+            // so a re-enqueued task cannot start writing into the same directory mid-delete.
             self.clear_retry_state(task_id);
             return TaskFinishOutcome::Deleted;
+        }
+
+        self.release_task_slot(task_id, dispatch_gen);
+
+        if stop_reason == STOP_REMOVE {
+            self.clear_retry_state(task_id);
+            return TaskFinishOutcome::RemovedKeepFiles;
         }
 
         match result {
@@ -382,11 +416,11 @@ mod tests {
     fn foreground_resume_always_unblocks_even_when_bg_tasks_finished_cleanly() {
         let mut engine = DownloadEngine::default();
         let ctrl1 = DownloadTaskControl::new();
-        engine.record_task_started("ch-1".to_owned(), ctrl1);
+        let g1 = engine.record_task_started("ch-1".to_owned(), ctrl1);
 
         // App goes to background; active task finishes cleanly while 2 chapters remain queued.
         engine.on_lifecycle_background();
-        let outcome = engine.finish_task("ch-1", Ok(()), STOP_NONE, false, true, false, 1_000);
+        let outcome = engine.finish_task("ch-1", g1, Ok(()), STOP_NONE, false, true, false, 1_000);
         assert_eq!(outcome, TaskFinishOutcome::Completed);
 
         // While still in background without a socket error, engine does NOT emit Idle!
@@ -409,11 +443,12 @@ mod tests {
     #[test]
     fn bg_transient_error_requeues_without_burning_budget_and_pauses_until_foreground() {
         let mut engine = DownloadEngine::default();
-        engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+        let g1 = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
         engine.on_lifecycle_background();
 
         let outcome = engine.finish_task(
             "ch-1",
+            g1,
             Err("connection reset".to_owned()),
             STOP_NONE,
             false,
@@ -456,10 +491,11 @@ mod tests {
         let mut now = 10_000u64;
 
         for expected_attempt in 1..=MAX_AUTO_RETRIES {
-            engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+            let g = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
             let expected_delay = AUTO_RETRY_BACKOFF_MS[(expected_attempt - 1) as usize];
             let outcome = engine.finish_task(
                 "ch-1",
+                g,
                 Err("timeout".to_owned()),
                 STOP_NONE,
                 false,
@@ -495,9 +531,10 @@ mod tests {
         }
 
         // Next transient failure exhausts budget and marks Failed.
-        engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+        let g = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
         let outcome = engine.finish_task(
             "ch-1",
+            g,
             Err("timeout".to_owned()),
             STOP_NONE,
             false,
@@ -517,9 +554,10 @@ mod tests {
     #[test]
     fn manual_resume_clears_backoff_and_bg_pause() {
         let mut engine = DownloadEngine::default();
-        engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+        let g = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
         let _ = engine.finish_task(
             "ch-1",
+            g,
             Err("timeout".to_owned()),
             STOP_NONE,
             false,
@@ -550,10 +588,10 @@ mod tests {
         let mut engine = DownloadEngine::default();
         assert_eq!(engine.plan_dispatch(&[], 2, 0), DispatchDecision::Idle);
 
-        engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+        let g = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
         assert_eq!(engine.plan_dispatch(&[], 2, 0), DispatchDecision::Full);
 
-        engine.finish_task("ch-1", Ok(()), STOP_NONE, false, true, false, 100);
+        engine.finish_task("ch-1", g, Ok(()), STOP_NONE, false, true, false, 100);
         assert_eq!(
             engine.plan_dispatch(&queued(&["ch-2"]), 2, 100),
             DispatchDecision::Dispatch {
@@ -562,5 +600,54 @@ mod tests {
         );
         assert_eq!(engine.plan_dispatch(&[], 2, 100), DispatchDecision::Idle);
         assert_eq!(engine.take_session_summary(), (1, 0));
+    }
+
+    #[test]
+    fn delete_holds_slot_until_cleanup_and_remove_keeps_files() {
+        let mut engine = DownloadEngine::default();
+        let g1 = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+        let outcome = engine.finish_task(
+            "ch-1",
+            g1,
+            Err("Cancelled".to_owned()),
+            STOP_DELETE,
+            true,
+            false,
+            false,
+            100,
+        );
+        assert_eq!(outcome, TaskFinishOutcome::Deleted);
+        assert_eq!(
+            engine.plan_dispatch(&queued(&["ch-1"]), 2, 100),
+            DispatchDecision::Full,
+            "re-enqueued task must wait until delete_task_files completes"
+        );
+        // Releasing a stale generation does not unlock, releasing g1 does.
+        engine.release_task_slot("ch-1", g1.wrapping_add(99));
+        assert_eq!(
+            engine.plan_dispatch(&queued(&["ch-1"]), 2, 100),
+            DispatchDecision::Full
+        );
+        engine.release_task_slot("ch-1", g1);
+        assert_eq!(
+            engine.plan_dispatch(&queued(&["ch-1"]), 2, 100),
+            DispatchDecision::Dispatch {
+                task_ids: queued(&["ch-1"])
+            }
+        );
+
+        let g2 = engine.record_task_started("ch-1".to_owned(), DownloadTaskControl::new());
+        let outcome_rm = engine.finish_task(
+            "ch-1",
+            g2,
+            Err("Cancelled".to_owned()),
+            STOP_REMOVE,
+            true,
+            false,
+            false,
+            200,
+        );
+        assert_eq!(outcome_rm, TaskFinishOutcome::RemovedKeepFiles);
+        assert_eq!(engine.active_worker_count(), 0);
     }
 }
