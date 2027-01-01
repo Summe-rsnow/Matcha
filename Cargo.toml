@@ -15,8 +15,8 @@ nsh-core = { version = "=0.12.0", features = ["svg"] }
 nsh-base = { version = "=0.12.0", default-features = false }
 bento = { git = "https://github.com/Summe-rsnow/Bento.git", tag = "v2.4.2", default-features = false, features = ["desktop", "mobile", "updater", "keymap", "tray", "autostart"] }
 # bento = { path = "../Bento", default-features = false, features = ["desktop", "mobile", "updater", "keymap", "tray", "autostart"] }
-mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v2.4.2" }
-# mochi = { path = "../Mochi" }
+mochi = { git = "https://github.com/Summe-rsnow/Mochi.git", tag = "v2.4.2", features = ["db"] }
+# mochi = { path = "../Mochi", features = ["db"] }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
