@@ -8,41 +8,17 @@ use std::path::{Path, PathBuf};
 
 /// Root application data directory (`matcha.redb` lives here).
 pub fn data_dir() -> PathBuf {
-    #[cfg(not(target_os = "android"))]
-    {
-        dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Matcha")
-    }
-    #[cfg(target_os = "android")]
-    {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/data/data/com.xcmm.matcha/files"))
-            .join("Matcha")
-    }
+    mochi::paths::app_data_dir("Matcha", "com.xcmm.matcha")
 }
 
 /// Default `redb` database file for user data (bookshelf, history, downloads, settings).
 pub fn default_db_path() -> PathBuf {
-    data_dir().join("matcha.redb")
+    mochi::paths::app_db_path("Matcha", "com.xcmm.matcha", "matcha.redb")
 }
 
 /// Root cache directory (`cache.redb`, `covers_pinned/`, `covers_lru/`, `content/`).
 pub fn default_cache_root_dir() -> PathBuf {
-    #[cfg(not(target_os = "android"))]
-    {
-        data_dir().join("cache")
-    }
-    #[cfg(target_os = "android")]
-    {
-        let app_cache = PathBuf::from("/data/data/com.xcmm.matcha/cache");
-        if app_cache.is_dir() || std::fs::create_dir_all(&app_cache).is_ok() {
-            app_cache.join("MatchaCache")
-        } else {
-            data_dir().join("cache")
-        }
-    }
+    mochi::paths::app_cache_dir("Matcha", "com.xcmm.matcha", "MatchaCache")
 }
 
 /// Derives an isolated cache root beside an explicit database path (used by tests),

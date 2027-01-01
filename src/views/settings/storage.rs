@@ -1,6 +1,7 @@
 //! Settings — Storage, Downloads & 3-tier Disk Cache subsection.
 
 use bento::format::format_bytes;
+use nsh_core::element::LinkedSignal;
 use nsh_core::prelude::*;
 
 use crate::cache::policy::{
@@ -69,7 +70,7 @@ fn format_mb_limit(mb: u64) -> String {
 fn cache_tier_row(
     label_key: &'static str,
     subtitle: impl Fn() -> SharedString + 'static,
-    value_signal: Signal<f64>,
+    value_signal: LinkedSignal<f64>,
     min: u64,
     max: u64,
     step: u64,
@@ -203,9 +204,9 @@ fn cache_tier_row(
 
 pub(super) fn storage_section(
     download_dir: Signal<String>,
-    api_limit_sig: Signal<f64>,
-    cover_mb_sig: Signal<f64>,
-    content_mb_sig: Signal<f64>,
+    api_limit_sig: LinkedSignal<f64>,
+    cover_mb_sig: LinkedSignal<f64>,
+    content_mb_sig: LinkedSignal<f64>,
 ) -> impl IntoElement {
     let commit_limits = move || {
         store::set_cache_limits(

@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use mochi::image_cache::cached_image_from_bytes;
 pub use mochi::{BoundedImageCache, ImageCacheStats};
@@ -69,23 +68,7 @@ fn is_allowed_local_image_path(settings: &AppSettings, raw: &str) -> Option<Path
 }
 
 fn write_bytes_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    static NONCE: AtomicU64 = AtomicU64::new(1);
-    let parent = dest
-        .parent()
-        .ok_or_else(|| "Destination path has no parent directory".to_owned())?;
-    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let fname = dest.file_name().and_then(|s| s.to_str()).unwrap_or("cover");
-    let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{fname}.{}.{nonce}.tmp", std::process::id()));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
-    if let Err(e) = std::fs::rename(&tmp, dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
-    Ok(())
+    bento::fs::write_bytes_atomic(dest, bytes).map_err(|e| e.to_string())
 }
 
 /// Classifies which disk cache tier an image belongs to.

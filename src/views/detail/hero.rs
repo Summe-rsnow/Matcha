@@ -3,7 +3,8 @@
 
 use std::collections::HashSet;
 
-use bento::motion::{MotionToken, trigger_layout_animation};
+use bento::motion::MotionToken;
+use mochi::detail::{detail_author_line, expandable_brief_block};
 use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
@@ -11,7 +12,7 @@ use crate::db::models::{ContentType, ReadingMode};
 use crate::store;
 use crate::ui::{
     BorderRole, ButtonKind, ControlRole, PRESS_ICON_SCALE, RadiusTier, SurfaceRole, TextRole,
-    ValueTone, action, border_color, card, content_type_badge_with_text_reactive, control_color,
+    ValueTone, border_color, card, content_type_badge_with_text_reactive, control_color,
     effective_duration_for, effective_scale, focus_ring, icons, radius_tier,
     remote_cover_image_reactive, segmented_text_group, segmented_text_item, shared_element_slot,
     shared_element_transition, skeleton_bar, skeleton_block, status_badge, styled_menu,
@@ -55,7 +56,6 @@ pub(super) fn detail_hero_card(
             .unwrap_or(ContentType::Manga)
     };
     let is_preview = store::detail_preview_only;
-    let brief_expanded = signal(false);
 
     let theme_pills = dynamic(move || {
         let Some(d) = store::detail() else {
@@ -319,70 +319,23 @@ pub(super) fn detail_hero_card(
                     },
                 )),
         )
-        .child(
-            text(|| {
-                store::detail()
-                    .map(|d| {
-                        d.authors
-                            .iter()
-                            .map(|a| a.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" / ")
-                    })
-                    .unwrap_or_default()
-            })
-            .w_full()
-            .min_w(px(0.0))
-            .number_of_lines(1)
-            .truncate()
-            .text_xs()
-            .text_color(move || text_color_role(TextRole::Secondary)),
-        );
-
-    let brief_el = when(
-        || store::detail().is_some_and(|d| !d.brief.trim().is_empty()),
-        move || {
-            let has_long_brief = move || {
-                store::detail().is_some_and(|d| {
-                    let t = d.brief.trim();
-                    t.chars().count() > 72 || t.contains('\n')
+        .child(detail_author_line(|| {
+            store::detail()
+                .map(|d| {
+                    d.authors
+                        .iter()
+                        .map(|a| a.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" / ")
                 })
-            };
-            view()
-                .w_full()
-                .gap_1()
-                .child(dynamic(move || {
-                    let expanded = brief_expanded.get();
-                    let body = text(|| store::detail().map(|d| d.brief).unwrap_or_default())
-                        .text_xs()
-                        .text_color(move || text_color_role(TextRole::Secondary));
-                    if expanded {
-                        body.into_element()
-                    } else {
-                        body.number_of_lines(3).into_element()
-                    }
-                }))
-                .child(when(has_long_brief, move || {
-                    view()
-                        .test_id("detail-brief-toggle")
-                        .flex_row()
-                        .justify_end()
-                        .child(action(
-                            ButtonKind::Ghost,
-                            move || {
-                                SharedString::from(if brief_expanded.get() {
-                                    t("DetailBriefCollapse")
-                                } else {
-                                    t("DetailBriefExpand")
-                                })
-                            },
-                            move || {
-                                trigger_layout_animation(MotionToken::Layout);
-                                brief_expanded.update(|v| *v = !*v);
-                            },
-                        ))
-                }))
-        },
+                .unwrap_or_default()
+        }));
+
+    let brief_el = expandable_brief_block(
+        || store::detail().map(|d| d.brief).unwrap_or_default(),
+        || SharedString::from(t("DetailBriefExpand")),
+        || SharedString::from(t("DetailBriefCollapse")),
+        true,
     );
 
     if is_mobile {

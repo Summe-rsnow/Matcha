@@ -186,16 +186,7 @@ impl MatchaCache {
         let _ = std::fs::create_dir_all(paths::content_cache_dir(&cache_root));
 
         let db_path = cache_root.join("cache.redb");
-        let db = match Database::create(&db_path) {
-            Ok(d) => d,
-            Err(first_err) => {
-                // Cache DB is rebuildable: if corrupted, recreate cleanly.
-                log::warn!("cache.redb open failed ({first_err}); recreating clean cache db");
-                let _ = std::fs::remove_file(&db_path);
-                Database::create(&db_path)
-                    .map_err(|e| format!("Failed to recreate cache.redb: {e}"))?
-            }
-        };
+        let db = mochi::db_support::open_or_recreate_cache_db(&db_path, "Matcha cache")?;
 
         let tx = db
             .begin_write()

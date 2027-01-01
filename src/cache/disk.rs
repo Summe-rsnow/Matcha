@@ -222,18 +222,8 @@ impl MatchaCache {
             return;
         }
         let target_path = dir.join(file_name);
-        // Atomic-ish write via unique temp sibling to avoid concurrent clobbering or half-written files.
-        static TMP_NONCE: AtomicU64 = AtomicU64::new(1);
-        let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = dir.join(format!(".{file_name}.{}.{nonce}.tmp", std::process::id()));
-        if std::fs::write(&tmp_path, bytes).is_err() {
+        if bento::fs::write_bytes_atomic(&target_path, bytes).is_err() {
             return;
-        }
-        if std::fs::rename(&tmp_path, &target_path).is_err() {
-            let _ = std::fs::remove_file(&tmp_path);
-            if std::fs::write(&target_path, bytes).is_err() {
-                return;
-            }
         }
 
         let now = now_ms();

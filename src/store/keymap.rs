@@ -1,11 +1,10 @@
 //! Desktop Keymap registry, `matcha.keymap.v1` persistence, and recording state for Matcha.
 
 use bento::keymap::{
-    DesktopKeymap, KeymapAction, KeymapRebindError, KeymapRegistry, KeymapScope, PersistedKeymap,
+    DesktopKeymap, KeymapAction, KeymapRebindError, KeymapRegistry, KeymapScope, KeymapStore,
     actions,
 };
 use nsh_core::prelude::*;
-use nsh_core::storage::Storage;
 use redb::Database;
 
 use crate::db::operations;
@@ -81,57 +80,49 @@ pub fn build_matcha_keymap_registry() -> KeymapRegistry {
 }
 
 #[derive(Clone, Copy)]
-struct DesktopKeymapSlot(DesktopKeymap);
+struct DesktopKeymapSlot(KeymapStore);
 
 impl Default for DesktopKeymapSlot {
     fn default() -> Self {
-        Self(DesktopKeymap::new(build_matcha_keymap_registry()))
+        Self(KeymapStore::new(
+            KEYMAP_STORAGE_KEY,
+            build_matcha_keymap_registry(),
+        ))
     }
+}
+
+fn keymap_store() -> KeymapStore {
+    global::<DesktopKeymapSlot>().with_untracked(|slot| slot.0)
 }
 
 /// Returns the surface-global [`DesktopKeymap`] controller for Matcha.
 pub fn desktop_keymap() -> DesktopKeymap {
-    global::<DesktopKeymapSlot>().with_untracked(|slot| slot.0)
+    keymap_store().keymap()
+}
+
+fn mirror_to_db(json: Option<String>) {
+    if let Some(json) = json
+        && let Some(db_arc) = current_db()
+    {
+        let db_guard = db_arc.lock();
+        if let Err(err) = operations::save_keymap_json(&db_guard, &json) {
+            log::warn!("Failed to persist Matcha keymap to redb: {err}");
+        }
+    }
 }
 
 pub(super) fn load_persisted_keymap(db: Option<&Database>) {
-    desktop_keymap().reset_all();
-    let raw =
-        Storage::get_item(KEYMAP_STORAGE_KEY).or_else(|| db.and_then(operations::get_keymap_json));
-    let Some(raw) = raw else {
-        return;
-    };
-    match PersistedKeymap::from_json_str(&raw) {
-        Ok(persisted) => desktop_keymap().apply_persisted(&persisted),
-        Err(err) => log::warn!("Failed to parse persisted Matcha keymap: {err}"),
-    }
+    keymap_store().load_with_fallback(|| db.and_then(operations::get_keymap_json));
 }
 
 /// Persists the current desktop keymap snapshot under `matcha.keymap.v1` in `Storage` & `redb`.
 pub fn persist_desktop_keymap() {
-    persist_keymap();
-}
-
-fn persist_keymap() {
-    match desktop_keymap().to_persisted().to_json_string() {
-        Ok(json) => {
-            if let Err(err) = Storage::set_item(KEYMAP_STORAGE_KEY, json.clone()) {
-                log::warn!("Failed to persist Matcha keymap to Storage: {err}");
-            }
-            if let Some(db_arc) = current_db() {
-                let db_guard = db_arc.lock();
-                if let Err(err) = operations::save_keymap_json(&db_guard, &json) {
-                    log::warn!("Failed to persist Matcha keymap to redb: {err}");
-                }
-            }
-        }
-        Err(err) => log::warn!("Failed to serialize Matcha keymap: {err}"),
-    }
+    mirror_to_db(keymap_store().persist());
 }
 
 /// Returns the active platform-formatted shortcut label for `action_id` (reactively tracked).
 pub fn desktop_keymap_label(action_id: &str) -> Option<String> {
-    desktop_keymap().display_label(action_id)
+    keymap_store().display_label(action_id)
 }
 
 /// Validates and rebinds `action_id` to `new_shortcut`, persisting overrides under `matcha.keymap.v1`.
@@ -139,8 +130,7 @@ pub fn rebind_desktop_shortcut(
     action_id: &str,
     new_shortcut: &str,
 ) -> Result<(), KeymapRebindError> {
-    desktop_keymap().rebind(action_id, new_shortcut)?;
-    persist_keymap();
+    mirror_to_db(keymap_store().rebind(action_id, new_shortcut)?);
     Ok(())
 }
 
@@ -149,45 +139,43 @@ pub fn replace_desktop_shortcut_conflicts(
     action_id: &str,
     new_shortcut: &str,
 ) -> Result<Vec<String>, KeymapRebindError> {
-    let displaced = desktop_keymap().rebind_replacing_conflicts(action_id, new_shortcut)?;
-    persist_keymap();
+    let (displaced, json) = keymap_store().rebind_replacing_conflicts(action_id, new_shortcut)?;
+    mirror_to_db(json);
     Ok(displaced)
 }
 
 /// Explicitly unbinds `action_id` and persists.
 pub fn unbind_desktop_shortcut(action_id: &str) -> Result<(), KeymapRebindError> {
-    desktop_keymap().unbind(action_id)?;
-    persist_keymap();
+    mirror_to_db(keymap_store().unbind(action_id)?);
     Ok(())
 }
 
 /// Restores `action_id` to its default shortcut and persists.
 pub fn reset_desktop_shortcut(action_id: &str) -> Result<(), KeymapRebindError> {
-    desktop_keymap().reset_action(action_id)?;
-    persist_keymap();
+    mirror_to_db(keymap_store().reset_action(action_id)?);
     Ok(())
 }
 
 /// Restores all desktop shortcuts to defaults and persists.
 pub fn reset_all_desktop_shortcuts() {
-    desktop_keymap().reset_all();
-    persist_keymap();
+    mirror_to_db(keymap_store().reset_all());
     notices().notify_info(i18n::t(locale(), "NoticeKeymapResetAll"));
 }
 
 /// Marks whether a shortcut-recording input is active (suspends bound commands while recording).
 pub fn set_keymap_recording(recording: bool) {
-    desktop_keymap().set_recording(recording);
+    keymap_store().set_recording(recording);
 }
 
 /// Reactively returns `true` when shortcut recording is active.
 pub fn is_keymap_recording() -> bool {
-    desktop_keymap().is_recording()
+    keymap_store().is_recording()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bento::keymap::PersistedKeymap;
     use nsh_core::platform::Os;
 
     #[test]

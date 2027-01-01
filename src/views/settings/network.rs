@@ -1,6 +1,7 @@
 //! Settings — Network Toolbox subsection (one-click speed test, hosts, CDN, proxy).
 
 use nsh_base::theme;
+use nsh_core::element::LinkedSignal;
 use nsh_core::prelude::*;
 
 use crate::db::models::ProxyMode;
@@ -13,8 +14,8 @@ use crate::ui::{
 };
 
 pub(super) fn network_section(
-    api_host: Signal<String>,
-    web_host: Signal<String>,
+    api_host: LinkedSignal<String>,
+    web_host: LinkedSignal<String>,
     cdn_region: Signal<u8>,
     proxy_mode: Signal<ProxyMode>,
     proxy_host: Signal<String>,

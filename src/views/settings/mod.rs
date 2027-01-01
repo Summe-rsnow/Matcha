@@ -9,6 +9,7 @@ mod storage;
 use bento::shell::horizontal_fading_scroll;
 use bento::ui::page_scroll_body_adaptive;
 use bento::updater::about_panel_with_tagline;
+use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
 use crate::store::{self, SettingsSection};
@@ -19,9 +20,8 @@ use crate::ui::{
 
 pub fn settings_screen() -> impl IntoElement {
     let init = untracked(store::settings);
-    let init_cache = untracked(store::cache_stats);
-    let api_host = signal(init.api_host);
-    let web_host = signal(init.web_host);
+    let api_host = linked_signal(|| store::settings().api_host);
+    let web_host = linked_signal(|| store::settings().web_host);
     let cdn_region = signal(init.cdn_region);
     let proxy_mode = signal(init.proxy_mode);
     let proxy_host = signal(init.proxy_host);
@@ -29,26 +29,11 @@ pub fn settings_screen() -> impl IntoElement {
     let download_dir = signal(init.download_dir);
     let net_advanced_open = signal(false);
 
-    let api_limit_sig = signal(init_cache.api_limit as f64);
-    let cover_mb_sig = signal(init_cache.cover_limit_mb as f64);
-    let content_mb_sig = signal(init_cache.content_limit_mb as f64);
+    let api_limit_sig = linked_signal(|| store::cache_stats().api_limit as f64);
+    let cover_mb_sig = linked_signal(|| store::cache_stats().cover_limit_mb as f64);
+    let content_mb_sig = linked_signal(|| store::cache_stats().content_limit_mb as f64);
 
     store::refresh_cache_stats();
-    effect(move || {
-        let s = store::settings();
-        if api_host.get_untracked() != s.api_host {
-            api_host.set(s.api_host);
-        }
-        if web_host.get_untracked() != s.web_host {
-            web_host.set(s.web_host);
-        }
-    });
-    effect(move || {
-        let st = store::cache_stats();
-        api_limit_sig.set(st.api_limit as f64);
-        cover_mb_sig.set(st.cover_limit_mb as f64);
-        content_mb_sig.set(st.content_limit_mb as f64);
-    });
 
     let m = metrics();
     let is_mobile = m.is_mobile;

@@ -1,9 +1,8 @@
 //! Light-novel reader session lifecycle, volume switching, and offline loading.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use mochi::{NovelFlipCallback, NovelFlipHandle};
 use nsh_core::prelude::*;
 
 use crate::db::models::{ChapterItem, ContentType, DownloadStatus};
@@ -17,24 +16,12 @@ use crate::store::*;
 /// Dedicated start-at-end flag so `usize::MAX` is never stored in `NovelOffsetState` or `redb` history.
 static PENDING_NOVEL_START_AT_END: AtomicBool = AtomicBool::new(false);
 
-type NovelFlipCb = Rc<dyn Fn(i32)>;
-
-thread_local! {
-    /// Active novel reader animated page-flip callback (`dir > 0` next, `dir < 0` prev).
-    static NOVEL_FLIP_CB: RefCell<Option<NovelFlipCb>> = const { RefCell::new(None) };
-}
-
-pub fn set_novel_flip_handler(cb: Option<NovelFlipCb>) {
-    NOVEL_FLIP_CB.with(|slot| {
-        *slot.borrow_mut() = cb;
-    });
+pub fn set_novel_flip_handler(cb: Option<NovelFlipCallback>) {
+    NovelFlipHandle::bind(cb);
 }
 
 pub fn novel_step_page(delta: i32) {
-    let cb = NOVEL_FLIP_CB.with(|slot| slot.borrow().clone());
-    if let Some(cb) = cb {
-        cb(delta);
-    }
+    NovelFlipHandle::step(delta);
 }
 
 pub(in crate::store) fn clear_pending_novel_start_at_end() {

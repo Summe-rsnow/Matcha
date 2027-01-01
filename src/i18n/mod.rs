@@ -2,11 +2,11 @@
 //! via [`bento::LocaleCatalog`].
 
 pub use bento::BentoLocale as Locale;
-use bento::LocaleCatalog;
 
-static MATCHA_LOCALES: LocaleCatalog = LocaleCatalog::new(
-    include_str!("../../assets/locales/zh-CN.json"),
-    include_str!("../../assets/locales/en-US.json"),
+bento::define_locale_bundle!(
+    MATCHA_LOCALES,
+    "../../assets/locales/zh-CN.json",
+    "../../assets/locales/en-US.json",
 );
 
 pub fn t(locale: Locale, key: &'static str) -> &'static str {

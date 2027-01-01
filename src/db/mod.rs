@@ -5,7 +5,7 @@ pub mod operations;
 
 use std::path::{Path, PathBuf};
 
-use redb::{Database, DatabaseError, StorageError};
+use redb::Database;
 
 use crate::db::models::{
     BOOKSHELF_TABLE, DOWNLOADS_TABLE, HISTORY_TABLE, MANGA_READING_MODES_TABLE,
@@ -20,55 +20,8 @@ pub fn open_default() -> Result<Database, String> {
     open_at(&default_db_path())
 }
 
-fn is_corrupt_db_error(err: &DatabaseError) -> bool {
-    match err {
-        DatabaseError::Storage(StorageError::Corrupted(_)) | DatabaseError::UpgradeRequired(_) => {
-            true
-        }
-        DatabaseError::Storage(StorageError::Io(io_err)) => {
-            io_err.kind() == std::io::ErrorKind::InvalidData
-        }
-        _ => false,
-    }
-}
-
 pub fn open_at(path: &Path) -> Result<Database, String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create Matcha data dir: {e}"))?;
-    }
-    let db = match Database::create(path) {
-        Ok(d) => d,
-        Err(first_err) if path.is_file() && is_corrupt_db_error(&first_err) => {
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let file_name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("matcha.redb");
-            let mut backup = path.with_file_name(format!("{file_name}.corrupt-{ts}"));
-            let mut seq = 1u32;
-            while backup.exists() {
-                backup = path.with_file_name(format!("{file_name}.corrupt-{ts}-{seq}"));
-                seq += 1;
-            }
-            log::warn!(
-                "Matcha db open failed ({first_err}); quarantining {} to {} and recreating",
-                path.display(),
-                backup.display()
-            );
-            if let Err(rename_err) = std::fs::rename(path, &backup) {
-                log::warn!("Failed to quarantine corrupt db ({rename_err}); attempting remove");
-                let _ = std::fs::remove_file(path);
-            }
-            Database::create(path).map_err(|e| format!("Failed to recreate Matcha db: {e}"))?
-        }
-        Err(first_err) => {
-            return Err(format!("Failed to open Matcha db: {first_err}"));
-        }
-    };
+    let db = mochi::db_support::open_or_quarantine_db(path, "Matcha")?;
     let tx = db
         .begin_write()
         .map_err(|e| format!("Failed to begin init tx: {e}"))?;
@@ -153,7 +106,7 @@ mod tests {
 
         let err = open_at(&db_path).expect_err("second open while locked must fail");
         assert!(
-            err.contains("Failed to open Matcha db"),
+            err.contains("open Matcha redb database"),
             "unexpected error: {err}"
         );
 
