@@ -17,12 +17,14 @@ use crate::store::*;
 /// Dedicated start-at-end flag so `usize::MAX` is never stored in `NovelOffsetState` or `redb` history.
 static PENDING_NOVEL_START_AT_END: AtomicBool = AtomicBool::new(false);
 
+type NovelFlipCb = Rc<dyn Fn(i32)>;
+
 thread_local! {
     /// Active novel reader animated page-flip callback (`dir > 0` next, `dir < 0` prev).
-    static NOVEL_FLIP_CB: RefCell<Option<Rc<dyn Fn(i32)>>> = const { RefCell::new(None) };
+    static NOVEL_FLIP_CB: RefCell<Option<NovelFlipCb>> = const { RefCell::new(None) };
 }
 
-pub fn set_novel_flip_handler(cb: Option<Rc<dyn Fn(i32)>>) {
+pub fn set_novel_flip_handler(cb: Option<NovelFlipCb>) {
     NOVEL_FLIP_CB.with(|slot| {
         *slot.borrow_mut() = cb;
     });
