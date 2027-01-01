@@ -1,5 +1,5 @@
 //! Local Bookshelf screen with Comic/Novel filter, update checker,
-//! virtualized grid/list rendering (`virtual_list`), and platform-tuned quick actions.
+//! virtualized grid/list rendering (`list()`), and platform-tuned quick actions.
 
 mod banner;
 mod cards;

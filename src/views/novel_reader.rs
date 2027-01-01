@@ -67,6 +67,7 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
         go_back: Rc::new(store::go_back_from_reader),
         image_src_for: Rc::new(store::image_src_for),
         request_image: Rc::new(store::request_content_image),
+        on_bind_flip: Some(Rc::new(store::set_novel_flip_handler)),
     };
     mochi::novel_reader_screen_with_hooks(win, host, store::reader_image_hooks())
 }

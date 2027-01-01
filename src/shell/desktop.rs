@@ -88,16 +88,16 @@ pub(super) fn install_desktop_hooks(
             keymap_actions::WINDOW_FULLSCREEN => {
                 toggle_window_fullscreen(&win_keymap);
             }
-            keymap_actions::READER_NEXT_PAGE => {
-                if matches!(store::route(), Route::MangaReader { .. }) {
-                    store::manga_step_page(1);
-                }
-            }
-            keymap_actions::READER_PREVIOUS_PAGE => {
-                if matches!(store::route(), Route::MangaReader { .. }) {
-                    store::manga_step_page(-1);
-                }
-            }
+            keymap_actions::READER_NEXT_PAGE => match store::route() {
+                Route::MangaReader { .. } => store::manga_step_page(1),
+                Route::NovelReader { .. } => store::novel_step_page(1),
+                _ => {}
+            },
+            keymap_actions::READER_PREVIOUS_PAGE => match store::route() {
+                Route::MangaReader { .. } => store::manga_step_page(-1),
+                Route::NovelReader { .. } => store::novel_step_page(-1),
+                _ => {}
+            },
             keymap_actions::READER_TOGGLE_HUD if store::route().is_reader() => {
                 store::toggle_reader_hud();
             }

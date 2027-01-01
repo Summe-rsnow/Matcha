@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Dual-Platform Targets
 
-**Matcha** (`nsh-app-matcha` `v1.6.1`) is a lightweight, ad-free native online manga & light novel reader built on **Native Shell (NSH 0.9.0)**, **`Bento` (`v2.0.0`)**, and **`Mochi` (`v2.0.0`)**. Both Desktop and Android are treated as first-class targets sharing 100% of business state, storage, caching, and source protocol layers while exposing platform-native shells and interactions.
+**Matcha** (`nsh-app-matcha` `v1.9.0`) is a lightweight, ad-free native online manga & light novel reader built on **Native Shell (NSH 0.12.0)**, **`Bento` (`v2.4.0`)**, and **`Mochi` (`v2.4.0`)**. Both Desktop and Android are treated as first-class targets sharing 100% of business state, storage, caching, and source protocol layers while exposing platform-native shells and interactions.
 
 - **Primary targets**:
   - **Desktop** (Windows / macOS / Linux): `minSize: 960x640`, hidden `48px` native title bar, `208px` **Bookshelf-first** sidebar (`Bookshelf / Discover / Category / Rank / Downloads / History / Settings`), pointer + keyboard-first workflow, right-click context menus (`styled_context_menu`), system tray, and bilingual `zh-CN` / `en-US`.
@@ -160,7 +160,7 @@ Responsible owner for all Matcha-side entries: `matcha` (shared controls delegat
 | --- | --- | --- | --- |
 | Desktop Title Bar & Sidebar (`shell/desktop.rs`) | `reuse` (`Bento` shell) + `migrated` | Verified | `48px` frameless title bar, `desktop_bookshelf_default_sidebar_and_segmented_settings` |
 | Mobile Top Bar, Search, Subtabs & Floating Dock (`shell/mobile.rs`, `ui/mod.rs`) | `migrated` | Verified | `48dp` controls, spring swipe/underline (`drag_release_spring`), `android_compact_shell_*` + `android_orientation_*` |
-| Bookshelf, Discover, Category, Rank, Search (`views/{bookshelf,discover,category,rank,search}.rs`, `ui/work_card.rs`) | `migrated` | Verified | Scoped cards, `virtual_list` zero per-row signals, `SharedCardScope` |
+| `Bookshelf`, `Discover`, `Category`, `Rank`, `Search` (`views/{bookshelf,discover,category,rank,search}.rs`, `ui/work_card.rs`) | `migrated` | Verified | Scoped cards, `list()` zero per-row signals, `SharedCardScope` |
 | Work Detail + Floating Select Bar (`views/detail/{mod,hero,chapters}.rs`) | `migrated` | Verified | Continuously mounted hero cover across preview -> full hydration; `>=48dp` mobile touch wrappers |
 | Downloads & History Virtualized Lists (`views/downloads/*`, `views/history.rs`) | `migrated` | Verified | `list()` with stable `.keys(...)`, zero per-row local signals, `.tabular_nums()` |
 | Settings (`network`, `storage`, `appearance`, `keymap`) | `migrated` + `new` (`keymap.rs`) | Verified | `matcha.keymap.v1` rebind/conflict/reset + `F11` guard, `desktop_keymap_*` |
@@ -219,10 +219,13 @@ Responsible owner for all Matcha-side entries: `matcha` (shared controls delegat
 
 ---
 
-## 8. NSH 0.10.0 & Motion 2.1 Upgrade Notes (`v1.7.0`)
+## 9. NSH 0.12.0 & Motion 2.1 Upgrade Notes (`v1.9.0`)
 
-- **Native Navigation Stack (`ISSUE` / `PLAN-002`)**: `shell/workspace.rs` uses `nsh_base::{nav_stack, nav_page}` for `Detail` push/pop with `.animation(shared_screen_animation())` (`ScreenAnimation::Shared`), predictive swipe-back (`on_dismiss`), and `bind_aux_navigation` (desktop `AuxClickButton::Back`).
+- **Baseline**: `NSH 0.12.0 · Bento v2.4.0 · Mochi v2.4.0 · Matcha v1.9.0`.
+- **Novel Reader Keyboard Flip (`ISSUE-017`)**: `views/novel_reader.rs` wires `NovelReaderHost::on_bind_flip` to `store::set_novel_flip_handler`, so desktop `READER_NEXT_PAGE` / `READER_PREVIOUS_PAGE` shortcuts invoke the animated flip handler in `Route::NovelReader`.
+- **Windows Installer Defaults (`ISSUE-018` / `ISSUE-019`)**: `.github/workflows/release.yml` calls `reusable-release-windows.yml@v2.4.0` with `create-desktop-shortcut: false` (`Flags: unchecked` on `desktopicon`) and `runasoriginaluser` post-install launches.
+- **Native Navigation Stack (`PLAN-002`)**: `shell/workspace.rs` uses `nsh_base::{nav_stack, nav_page}` for `Detail` push/pop with `.animation(shared_screen_animation())` (`ScreenAnimation::Shared`), predictive swipe-back (`on_dismiss`), and `bind_aux_navigation` (desktop `AuxClickButton::Back`).
 - **Mobile & Bottom Sheets (`PLAN-003`)**: Top-right mobile action count is capped at `<= 3`; Detail uses `48dp` circular back/refresh controls, a collapsible `line_clamp(3)` brief with `MotionToken::Layout` spring transitions, and `bento::ui::bottom_sheet` for secondary actions & category filters; Bookshelf supports 2/3-column mobile grid toggles (`bookshelf_mobile_cols`); horizontal filter strips use `horizontal_fading_scroll`.
 - **Virtualization & Responsive Grids (`ISSUE-003`)**: `ui/page.rs` (`paged_work_scroll_container_with_header`) and `bookshelf` use virtualized `list()` backed by `bento::responsive::CardGridSpec::media`.
 - **Settings, Keymap & Search History (`ISSUE-004/011/012/013/014`)**: `bento::ui::shortcut_recorder_button` handles live keycap capture, `Escape` cancel, `F11` reserved reject, conflict replacement, and unbinding; `page_scroll_body_adaptive` keeps scrollbars flush; Settings includes `About` (`about_panel_with_tagline`) and `motion_preference_picker`; `redb` `SEARCH_HISTORY_TABLE` persists deduplicated recent searches (max 20).
-- **Readers & Android Intent (`mochi v2.1.1`)**: Immersive readers bind `mochi::reader_immersive_status_bar` and `mochi::reader_orientation_lock().supported_orientations()`; `App` forwards OS share-sheet text (`next_open_text().await`) straight into search.
+- **Readers & Android Intent (`Mochi v2.4.0`)**: Immersive readers bind `mochi::reader_immersive_status_bar` and `mochi::reader_orientation_lock().supported_orientations()`; `App` forwards OS share-sheet text (`next_open_text().await`) straight into search.
