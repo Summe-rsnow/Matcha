@@ -1922,6 +1922,7 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "opencc-fmmseg",
+ "redb",
  "serde",
 ]
 
@@ -2007,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-matcha"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "aes",
  "bento",

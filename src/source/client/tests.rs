@@ -204,9 +204,30 @@ fn safe_resolver_rejects_blocked_and_mixed_records_and_pins_public_addrs() {
     let addrs: Vec<SocketAddr> = ok.iter().copied().collect();
     assert_eq!(addrs, vec![SocketAddr::new(public_ip, 443)]);
 
+    // Pure Fake-IP TUN DNS responses (e.g. Android Clash/Mihomo/sing-box) are allowed.
+    let fake_v4 = IpAddr::V4(Ipv4Addr::new(198, 18, 0, 12));
+    let fake_v6 = IpAddr::V6("fc00::12".parse().unwrap());
+    let fake_mapped = IpAddr::V6("::ffff:198.18.0.12".parse().unwrap());
+    assert!(validate_resolved_addrs(make_addrs(&[fake_v4])).is_ok());
+    assert!(validate_resolved_addrs(make_addrs(&[fake_v6])).is_ok());
+    assert!(validate_resolved_addrs(make_addrs(&[fake_v4, fake_v6])).is_ok());
+    assert!(validate_resolved_addrs(make_addrs(&[fake_mapped])).is_ok());
+
+    // Mixing Fake-IP with a real loopback/private address MUST still be rejected.
+    let mixed_fake = make_addrs(&[fake_v4, IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))]);
+    assert!(validate_resolved_addrs(mixed_fake).is_err());
+
+    // Literal Fake-IP URLs remain blocked before DNS resolution.
+    let fake_uri: ureq::http::Uri = "https://198.18.0.1:443/a.png".parse().unwrap();
+    let cfg = ureq::config::Config::default();
+    let fake_res = SafeResolver.resolve(&fake_uri, &cfg, NextTimeout::default());
+    assert!(matches!(
+        fake_res,
+        Err(ureq::Error::Io(ref io)) if io.kind() == std::io::ErrorKind::PermissionDenied
+    ));
+
     // Direct SafeResolver::resolve blocks localhost/loopback URIs without connecting.
     let uri: ureq::http::Uri = "https://127.0.0.1:443/a.png".parse().unwrap();
-    let cfg = ureq::config::Config::default();
     let res = SafeResolver.resolve(&uri, &cfg, NextTimeout::default());
     assert!(matches!(
         res,

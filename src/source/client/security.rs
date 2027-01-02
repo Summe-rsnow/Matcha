@@ -229,6 +229,28 @@ pub(super) fn validate_outbound_url(url: &str, check_dns: bool) -> Result<(), St
 #[derive(Debug, Default)]
 pub(super) struct SafeResolver;
 
+/// Returns `true` for virtual Fake-IP ranges commonly assigned by mobile/desktop
+/// TUN VPN clients (Clash/Mihomo/sing-box/Shadowrocket): `198.18.0.0/15` (RFC 2544)
+/// and `fc00::/18` (default IPv6 Fake-IP pool).
+///
+/// Only permitted when returned by OS DNS for a hostname inside [`SafeResolver`];
+/// literal URLs targeting these ranges remain rejected by [`is_blocked_ip`].
+pub(super) fn is_fake_ip_tun_addr(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 198 && (18..=19).contains(&o[1])
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_fake_ip_tun_addr(IpAddr::V4(mapped));
+            }
+            let segs = v6.segments();
+            segs[0] == 0xfc00 && (segs[1] & 0xc000) == 0
+        }
+    }
+}
+
 pub(super) fn validate_resolved_addrs(
     addrs: ResolvedSocketAddrs,
 ) -> Result<ResolvedSocketAddrs, ureq::Error> {
@@ -236,10 +258,11 @@ pub(super) fn validate_resolved_addrs(
         return Err(ureq::Error::HostNotFound);
     }
     for addr in addrs.iter() {
-        if is_blocked_ip(addr.ip()) {
+        let ip = addr.ip();
+        if is_blocked_ip(ip) && !is_fake_ip_tun_addr(ip) {
             return Err(ureq::Error::Io(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                msg("ErrBlockedTargetHost"),
+                format!("{} ({ip})", msg("ErrBlockedTargetHost")),
             )));
         }
     }
